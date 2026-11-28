@@ -310,3 +310,6 @@ output from ADR-0044, ADR-0046, `docs/specification/specification.md` (the
 paragraph of section 2.8, `pack`), `docs/book/support-levels.md`,
 `docs/book/recipes.md` and `docs/book/commands.md`. Fill in the results of this
 note and record the result in the issue.
+
+Done on 2026-11-28 (issue #637): every required check passed in both clients,
+and the sites above no longer call plugin output experimental.

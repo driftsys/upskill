@@ -115,11 +115,14 @@ implemented.
     `upskill pack --all --force --source <source> --out <dir> --catalog .` with
     a released upskill and fails when `git status --porcelain` reports a changed
     or untracked file. `<dir>` holds only packed plugin directories.
-15. **Experimental status.** Plugin output stays experimental until a smoke test
-    with a hosted git marketplace passes in both clients, with one component of
-    each type, the `init` command and a generated catalog. The check of a
-    command in Copilot CLI needs an interactive run, because prompt mode does
-    not process slash commands.
+15. **Exit from experimental status.** Plugin output stayed experimental until a
+    smoke test with a hosted git marketplace passed in both clients, with one
+    component of each type, the `init` command and a generated catalog. The
+    check of a command in Copilot CLI needs an interactive run, because prompt
+    mode does not process slash commands. The condition was met on 2026-11-28
+    (T5: every required check passed in both clients; results in
+    [the T5 technote](../technotes/t5-hosted-marketplace-smoke.md)). Plugin
+    output is no longer experimental.
 
 ## Relation to AD-0040 and AD-0041
 

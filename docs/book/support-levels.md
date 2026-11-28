@@ -196,23 +196,20 @@ updates the table above to match. A test fails when the two differ.
 
 ## Bundle plugin output
 
-`upskill pack` output for Claude Code and GitHub Copilot CLI is experimental
-until a smoke test with a hosted git marketplace passes in both clients. A smoke
-test with a marketplace install passed in both clients on 2026-11-19 (Claude
-Code 2.1.308, Copilot CLI 1.0.112, macOS): skill and agent visibility, init
-execution and the session notice for an available update
+`upskill pack` output for Claude Code and GitHub Copilot CLI is released. A
+smoke test with a hosted git marketplace passed every required check in both
+clients on 2026-11-28 (Claude Code 2.1.308, Copilot CLI 1.0.116, macOS), with
+one component of each type, the `init` skill and a generated catalog
+([technote](https://github.com/driftsys/upskill/blob/main/docs/technotes/t5-hosted-marketplace-smoke.md)).
+An earlier smoke test with a local marketplace directory passed on 2026-11-19
 ([technote](https://github.com/driftsys/upskill/blob/main/docs/technotes/t3-pack-marketplace-smoke.md)).
-It ran the earlier `commands/init.md` layout, which the model could start. The
-current layout, with `init` as a skill that only the user calls, has not passed
-a smoke test yet. The test used a local marketplace directory; a hosted git
-marketplace, other platforms and a plugin update through the client were not
-tested. `doctor` gains no row for plugin output; the item support levels above
-do not qualify marketplace-installed plugins.
+Other platforms and a plugin update through the client were not tested. `doctor`
+gains no row for plugin output; the item support levels above do not qualify
+marketplace-installed plugins.
 
-Command items are rendered only by `pack`, as user-only skills. They share the
-experimental status of plugin output and have no row in the support table or in
-`doctor`.
+Command items are rendered only by `pack`, as user-only skills. They have no row
+in the support table or in `doctor`.
 
 Context hooks and command hooks of hook items are written only by `pack`. They
-share the experimental status of plugin output and have no row in the support
-table or in `doctor`. No smoke test has observed a generated hook yet.
+have no row in the support table or in `doctor`. The T5 smoke test observed a
+generated context hook and command hooks in both clients.
