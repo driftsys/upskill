@@ -1128,10 +1128,13 @@ CLI `bash` command is
 `powershell` command. The Copilot CLI changelog of 1.0.115 lists a fix for
 plugin hooks whose executable path uses `${COPILOT_PLUGIN_ROOT}`, so an earlier
 version may not run this command. No trial has run a packed hook with these
-Copilot paths in a live Copilot CLI session (issue #671). The shell prefix sets
-`UPSKILL_CLIENT` to `claude` or `copilot`. `timeout` is written as `timeout` in
-Claude Code and `timeoutSec` in Copilot CLI, in seconds. A command hook has no
-default matcher, including on `session-start`.
+Copilot paths in a live Copilot CLI session. A fixture plugin with the same
+command forms ran in Copilot CLI 1.0.116, from the project root and from a
+subdirectory, once the project directory was a trusted folder (technote T4,
+section 6; issue #671). The shell prefix sets `UPSKILL_CLIENT` to `claude` or
+`copilot`. `timeout` is written as `timeout` in Claude Code and `timeoutSec` in
+Copilot CLI, in seconds. A command hook has no default matcher, including on
+`session-start`.
 
 Every `run` must name a copied resource. A missing file, an entry file, an
 `ignore` match, a symbolic link, or (on Unix) a file without an executable bit
