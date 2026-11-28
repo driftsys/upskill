@@ -1716,11 +1716,8 @@ upskill pack --all --source owner/repo@v1 --out market/plugins \
 selected marketplace files below `--catalog` when given. It does not install,
 register or publish the plugin. The bundle schema adds the optional `lsps` map
 without changing its version. Build the outputs in a marketplace repository and
-install through the client. Plugin output is experimental until a smoke test
-with a hosted git marketplace passes in both clients. The local-marketplace
-smoke test of 2026-11-19 covered the earlier `commands/init.md` layout; the
-current layout, with `init` as a skill that only the user calls, has not passed
-a smoke test yet. `doctor` gains no row.
+install through the client. A smoke test with a hosted git marketplace passed in
+both clients on 2026-11-28. `doctor` gains no row.
 
 No rule file is included. Init is a user-only skill at `skills/init/SKILL.md`,
 rendered by the command renderer. It instructs the model to run

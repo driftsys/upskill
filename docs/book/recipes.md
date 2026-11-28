@@ -301,10 +301,8 @@ same stderr skip line as command and hook items, unless `--quiet` or a kind
 restriction applies. Run `upskill update` in the project to update the rules
 that init installed; the client marketplace manages plugin content.
 
-Plugin output is experimental until a smoke test with a hosted git marketplace
-passes in both clients. The local-marketplace smoke test of 2026-11-19 ran the
-earlier `commands/init.md` layout; the current layout has not passed a smoke
-test yet. Check for duplicate skills from an existing `add` install and check
-that Copilot does not also load the Claude directory. See
+A smoke test with a hosted git marketplace passed in both clients on 2026-11-28.
+Check for duplicate skills from an existing `add` install and check that Copilot
+does not also load the Claude directory. See
 [pack](commands.md#upskill-pack-bundle---source-source---out-dir) for the output
 layout and limits.
