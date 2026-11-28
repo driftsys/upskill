@@ -103,6 +103,28 @@ Each hook printed `{"additionalContext": "<marker>"}`.
 - The standard input of a `sessionStart` hook is JSON with `sessionId`,
   `timestamp`, `cwd` (the project directory), `source` and `initialPrompt`.
 
+### 6. Hook script paths (follow-up run, issue #671)
+
+Date: 2026-11-28. Client: GitHub Copilot CLI 1.0.116 on macOS, default model,
+prompt mode (`-p`), separate `COPILOT_HOME`, plugin installed by a direct
+install. A fixture plugin in the layout of `upskill pack` had five
+`sessionStart` entries that wrote to a marker file outside the plugin.
+
+- With no trusted folder, no plugin hook ran in prompt mode; a user hook in
+  `settings.json` ran. After the project directory was added to
+  `trustedFolders`, the plugin hooks ran.
+- In a session started from the project root and in one started from a
+  subdirectory of it, each of these entries ran: `./hooks/probe/probe.sh`,
+  `UPSKILL_CLIENT=copilot "${COPILOT_PLUGIN_ROOT}/hooks/probe/probe.sh"`,
+  `cat hooks/context/ctx.json` and
+  `cat "${COPILOT_PLUGIN_ROOT}/hooks/context/ctx.json"`.
+- The working directory of each plugin hook was the installed plugin directory,
+  also for the session started from the subdirectory. `COPILOT_PLUGIN_ROOT` and
+  `PLUGIN_ROOT` held that directory; `COPILOT_PROJECT_DIR` held the project
+  root.
+- The fixture wrote the output of the context entries to the marker file, so
+  this run does not show that the text reached the model.
+
 ## Not tested
 
 - Claude Code. Its facts in the design come from its documentation and from
