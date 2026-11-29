@@ -961,3 +961,42 @@ fn lint_flags_an_unknown_hook_field() {
         Some(("[frontmatter]", "unknown field `audience`")),
     );
 }
+
+/// Issue #617: an unreadable directory under the source holds no bundle and
+/// does not make `lint` fail.
+#[cfg(unix)]
+#[test]
+fn lint_skips_an_unreadable_directory_in_the_source() {
+    use std::os::unix::fs::PermissionsExt;
+
+    /// Restores the mode of the directory on drop, also when the test panics.
+    struct Restore<'a>(&'a Path);
+    impl Drop for Restore<'_> {
+        fn drop(&mut self) {
+            let _ = fs::set_permissions(self.0, fs::Permissions::from_mode(0o755));
+        }
+    }
+
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    let source = tmp.path().join("reg");
+    write(
+        &source.join("skills/one/SKILL.md"),
+        "---\nname: one\ndescription: Skill one.\n---\n\nBody.\n",
+    );
+    let docs = source.join("docs");
+    fs::create_dir_all(&docs).unwrap();
+
+    fs::set_permissions(&docs, fs::Permissions::from_mode(0o000)).unwrap();
+    let _restore = Restore(&docs);
+    if fs::read_dir(&docs).is_ok() {
+        eprintln!("skipped: running as root, the permission has no effect");
+        return;
+    }
+    common::upskill_cmd(&home)
+        .current_dir(tmp.path())
+        .args(["lint", source.to_str().unwrap()])
+        .assert()
+        .success();
+}
