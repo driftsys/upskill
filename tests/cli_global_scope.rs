@@ -80,6 +80,58 @@ fn add_global_writes_under_home_not_cwd() {
     );
 }
 
+/// A global install writes no `CLAUDE.md` and no `.vscode/settings.json`
+/// under `$HOME` (#518): Claude Code reads `~/.claude/rules` and Copilot CLI
+/// reads `~/.copilot/instructions` without them. `update --global` neither
+/// lists them in its preview nor writes them.
+#[test]
+fn global_install_writes_no_claude_md_and_no_vscode_settings() {
+    let tmp = tempfile::tempdir().unwrap();
+    let source = tmp.path().join("source");
+    let home = tmp.path().join("fakehome");
+    let cwd = tmp.path().join("cwd");
+    stage_source(&source);
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(&cwd).unwrap();
+
+    let run = |args: &[&str]| {
+        Command::cargo_bin("upskill")
+            .unwrap()
+            .current_dir(&cwd)
+            .env("HOME", &home)
+            .env("XDG_CONFIG_HOME", home.join(".config"))
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let absent = |when: &str| {
+        assert!(!home.join("CLAUDE.md").exists(), "CLAUDE.md after {when}");
+        assert!(
+            !home.join(".vscode/settings.json").exists(),
+            ".vscode/settings.json after {when}"
+        );
+    };
+
+    let out = run(&["add", "--global", source.to_str().unwrap()]);
+    assert!(out.status.success(), "{out:?}");
+    assert!(home.join(".claude/rules/api-conventions.md").exists());
+    assert!(
+        home.join(".copilot/instructions/api-conventions.instructions.md")
+            .exists()
+    );
+    absent("add");
+
+    let out = run(&["update", "--global", "--dry-run"]);
+    assert!(out.status.success(), "{out:?}");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(!stdout.contains("CLAUDE.md"), "{stdout}");
+    assert!(!stdout.contains("settings.json"), "{stdout}");
+
+    let out = run(&["update", "--global", "--yes"]);
+    assert!(out.status.success(), "{out:?}");
+    absent("update");
+}
+
 #[test]
 fn add_short_g_flag_works_too() {
     let tmp = tempfile::tempdir().unwrap();

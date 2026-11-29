@@ -1555,6 +1555,37 @@ fn add_refuses_an_unowned_file_at_the_destination() {
     assert!(!has_item(tmp.path(), "api-conventions"));
 }
 
+/// A rule that the run skips is not installed, so the run registers no rule
+/// location for it in `opencode.json` or `.vscode/settings.json` (#494).
+/// Once the rule is written, both files get their entry.
+#[test]
+fn a_skipped_rule_registers_no_rule_location() {
+    let (tmp, home) = project();
+    let dest = claude_rule_path(tmp.path());
+    fs::create_dir_all(dest.parent().unwrap()).unwrap();
+    fs::write(&dest, "manual\n").unwrap();
+    let add = || {
+        common::upskill_cmd(&home)
+            .current_dir(tmp.path())
+            .args(["add", "./source", "api-conventions", "--project"])
+            .assert()
+    };
+
+    let out = add().code(1);
+    let stderr = stderr_of(&out);
+    assert!(
+        stderr.contains("skipped rule api-conventions: "),
+        "{stderr}"
+    );
+    assert!(!tmp.path().join("opencode.json").exists());
+    assert!(!tmp.path().join(".vscode/settings.json").exists());
+
+    fs::remove_file(&dest).unwrap();
+    add().success();
+    assert!(tmp.path().join("opencode.json").exists());
+    assert!(tmp.path().join(".vscode/settings.json").exists());
+}
+
 #[test]
 fn add_accepts_an_unowned_file_with_identical_content() {
     let (tmp, home) = project();

@@ -181,6 +181,10 @@ fn apply_pending(pending: Option<PendingWrite>) -> Result<AncillaryAction> {
 /// added or deleted, and is not read when both sets are empty; the path is
 /// relative to `target` when the file is inside it. Neither set is used in
 /// the project scope.
+///
+/// The global scope has no `CLAUDE.md` and no `.vscode/settings.json` (#518):
+/// Claude Code reads `~/.claude/rules` and Copilot CLI reads
+/// `~/.copilot/instructions` without a hand-shake file.
 pub fn pending_handshake_changes(
     target: &Path,
     scope: PluginScope,
@@ -206,20 +210,23 @@ fn pending_handshake_changes_with(
     dropped: &BTreeSet<String>,
     xdg_config_home: Option<std::ffi::OsString>,
 ) -> Result<Vec<PathBuf>> {
-    let opencode_rules = match scope {
-        PluginScope::Project => opencode_rules_pending(target, has_rules)?,
-        PluginScope::User => opencode_global_rules_pending(
-            &opencode_config_dir_with(scope, target, xdg_config_home).join(OPENCODE_JSON),
-            target,
-            opencode_rules,
-            dropped,
-        )?,
+    let pending = match scope {
+        PluginScope::Project => [
+            claude_bridge_pending(target),
+            opencode_rules_pending(target, has_rules)?,
+            vscode_instructions_pending(target, has_rules)?,
+        ],
+        PluginScope::User => [
+            None,
+            opencode_global_rules_pending(
+                &opencode_config_dir_with(scope, target, xdg_config_home).join(OPENCODE_JSON),
+                target,
+                opencode_rules,
+                dropped,
+            )?,
+            None,
+        ],
     };
-    let pending = [
-        claude_bridge_pending(target),
-        opencode_rules,
-        vscode_instructions_pending(target, has_rules)?,
-    ];
     let mut paths: Vec<PathBuf> = pending
         .into_iter()
         .flatten()

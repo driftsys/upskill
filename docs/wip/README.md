@@ -6,6 +6,9 @@ and their implementation plans in `plans/`.
 
 ## Active documents
 
+- [Stage 1 completion lane](plans/2026-11-29-stage1-completion-lane.md). In
+  progress since 2026-11-29: the order of the stage 1 slices, the process for
+  each slice, and the decisions of the current slice (#518, #494).
 - [Plugin MVP design](specs/2026-11-24-plugin-mvp-design.md). Approved on
   2026-11-24. Stories [#632](https://github.com/driftsys/upskill/issues/632)
   (command items and user-only init),
