@@ -1077,3 +1077,72 @@ fn two_requiring_sources_after_the_owner_count_the_dependency_once() {
     two_requiring_sources(true, true);
     two_requiring_sources(true, false);
 }
+
+/// A source `./a` with the skills `one` and `two`, both added by name, and
+/// the bundle `bun` that lists both. The bundle file is then deleted, so the
+/// only change of the source is the drop of the bundle record.
+fn vanished_bundle_only() -> (tempfile::TempDir, PathBuf) {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(tmp.path().join(".git")).unwrap();
+    write_skill(tmp.path(), "a", "one", "One.");
+    write_skill(tmp.path(), "a", "two", "Two.");
+    let bundle = tmp.path().join("a").join("bun.bundle.yaml");
+    fs::write(
+        &bundle,
+        "schema: 1\nname: bun\ndescription: Vanishes.\nitems:\n  skills: [one, two]\n",
+    )
+    .unwrap();
+    for name in ["one", "two", "bun"] {
+        common::upskill_cmd(&home)
+            .current_dir(tmp.path())
+            .args(["add", "./a", name, "--project", "--claude"])
+            .assert()
+            .success();
+    }
+    fs::remove_file(bundle).unwrap();
+    (tmp, home)
+}
+
+fn bundle_names(root: &Path) -> Vec<String> {
+    lockfile(root)["bundles"]
+        .as_array()
+        .map(|b| {
+            b.iter()
+                .map(|b| b["name"].as_str().unwrap().to_string())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+#[test]
+fn yes_drops_the_record_of_a_vanished_bundle_that_is_the_only_change() {
+    let (tmp, home) = vanished_bundle_only();
+    let before = outputs(tmp.path());
+
+    let result = common::update_in_terminal(tmp.path(), &home, &["--project"], "y\n");
+    assert_eq!(result["returncode"], 0, "{result}");
+    assert_eq!(stderr(&result).matches(QUESTION).count(), 1, "{result}");
+    assert!(!stdout(&result).contains("nothing to do"), "{result}");
+    assert!(bundle_names(tmp.path()).is_empty(), "{result}");
+    assert_eq!(outputs(tmp.path()), before);
+}
+
+#[test]
+fn no_keeps_the_record_of_a_vanished_bundle_that_is_the_only_change() {
+    let (tmp, home) = vanished_bundle_only();
+    let before = outputs(tmp.path());
+    let lock_before = fs::read(tmp.path().join(".upskill-lock.json")).unwrap();
+
+    let result = common::update_in_terminal(tmp.path(), &home, &["--project"], "n\n");
+    assert_eq!(result["returncode"], 0, "{result}");
+    assert_eq!(stderr(&result).matches(QUESTION).count(), 1, "{result}");
+    assert!(!stdout(&result).contains("nothing to do"), "{result}");
+    assert_eq!(bundle_names(tmp.path()), ["bun"], "{result}");
+    assert_eq!(outputs(tmp.path()), before);
+    assert_eq!(
+        fs::read(tmp.path().join(".upskill-lock.json")).unwrap(),
+        lock_before
+    );
+}

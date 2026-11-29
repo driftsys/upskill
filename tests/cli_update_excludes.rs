@@ -721,8 +721,8 @@ fn an_exclude_and_remove_leave_the_same_state_for_an_item_installed_by_name_firs
     setup(&removed);
     remove_item(&removed, "d");
 
-    // The lockfile cannot tell `e` installed by name from a pure dependency,
-    // so both commands leave `e` reported as an orphaned dependency.
+    // `doctor` does not read the `direct` field, so both commands leave `e`
+    // reported as an orphaned dependency.
     assert_eq!(
         required_by(&excluded, "e"),
         required_by(&removed, "e"),

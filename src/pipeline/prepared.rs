@@ -172,10 +172,11 @@ pub(super) fn prepare_install(
     } else {
         options
     };
-    // `update`: the direct members of a vanished bundle that are still in the
-    // source stay installed; a name that matches
-    // nothing in the source is dropped from the request, so that the item is
-    // removed as no longer in the source. `nothing_left` marks a request
+    // `update`: the direct members of a vanished bundle, and the direct
+    // entries of the source that a dependency bundle lists
+    // (`direct_requests`), stay installed while the source still holds them;
+    // a name that matches nothing in the source is dropped from the request,
+    // so that the item is removed as no longer in the source. `nothing_left` marks a request
     // that was not empty and has nothing left: the run installs nothing and
     // must not fall back to the whole source (an empty request means the
     // whole source).
@@ -268,6 +269,11 @@ pub(super) fn prepare_install(
             })
             .filter(|(_, n)| items.is_empty() || items.contains(n))
             .filter(|(kind, n)| {
+                // In `update`, `original_names` and the recovered names do not
+                // overlap: every recovered name is listed by a recorded bundle
+                // of the source, and the item filter of `update` leaves those
+                // names out. The first term only states the rule for a name
+                // that the caller requested.
                 original_names.contains(n)
                     || !recovered.iter().any(|(_, name)| name == n)
                     || recovered.contains(&(*kind, n.clone()))
@@ -285,6 +291,10 @@ pub(super) fn prepare_install(
     // zero items). Bundle-file sources own their own resolution too.
     let defer_to_name_resolution = !items.is_empty()
         && !discovery::is_bundle_file(&local_source)
+        // In `update`, an empty `requested` gives an empty plan on the closure
+        // path too, for the inputs that the tests cover. This is not proven
+        // when `closure_source_kinds` is narrower than `kinds`. The condition
+        // is kept so that both commands take the same path.
         && (requested.is_empty()
             // A name that the scan does not list but that names an item
             // directory (a hidden one, installed by name): only the name
@@ -561,6 +571,10 @@ pub(super) fn prepare_install(
         // The name resolution installs every kind of a name. For a name that
         // only the recovery of `update` requests, keep the recorded kinds.
         if options.allow_vanished {
+            // `name` is the installed name, so an aliased item that the
+            // caller requested matches neither set and is kept by the
+            // `recovered` term. The `original_names` term never decides
+            // today (see the note in `requested`).
             let restricted = |kind: ItemKind, name: &str| {
                 !original_names.contains(name)
                     && recovered.iter().any(|(_, n)| n == name)
@@ -1165,6 +1179,10 @@ impl PreparedInstall {
                     .find(|i| i.kind == item.kind && i.name == item.name)
                 {
                     entry.commit = item.commit.take();
+                    // No effect today: only `update` keeps edits
+                    // (`keep_unwithheld_edits`), and `update` passes the
+                    // recorded `direct` (`new_items`). It stays so that an
+                    // `add` that keeps edits would still record its request.
                     entry.direct |= item.direct;
                 }
                 continue;

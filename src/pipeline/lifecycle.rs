@@ -1406,7 +1406,8 @@ fn repair_missing_plugins(
 ///    lockfile entry of the source that the source no longer contains
 ///    through `plan_removal`, as a [`PreviewAction::Remove`] item; and
 ///    [`SourcePreview::vanished_bundles`], the recorded bundles that the
-///    source no longer holds.
+///    source no longer holds and whose records the apply drops
+///    (`droppable_vanished`).
 /// 5. `observer.preview` decides. With `dry_run`, the decision is ignored
 ///    and nothing is applied.
 /// 6. On [`SourceDecision::Apply`]: `PreparedInstall::commit` decides the
@@ -1592,7 +1593,8 @@ pub fn update(
     // it, or, when no plan provides it, the group of a root source, which
     // removes it. Each entry carries the union of the root sources of every
     // dependency bundle that lists it. An entry that a bundle resolved as a
-    // root also lists stays in its group.
+    // root also lists stays in its group, and a direct entry never leaves
+    // its group.
     let mut dependency_entries: Vec<(
         crate::lockfile::LockedItem,
         std::collections::BTreeSet<String>,
@@ -2731,10 +2733,13 @@ fn droppable_vanished(
         .collect()
 }
 
-/// Drops the records of the bundles `names` of `source` from the lockfile,
-/// and the plugin records of those bundles, as `remove` does. Returns the
-/// dropped names. The caller has removed the members that nothing keeps (the
-/// orphans); direct members stay installed (issue #649).
+/// Drops from the lockfile the records of the bundles of `names` of `source`
+/// that `droppable_vanished` accepts, and the plugin records of those
+/// bundles, as `remove` does. The other bundles of `names` keep their
+/// records. A plugin record stays when a recorded bundle of the same name in
+/// another source remains. Returns the dropped names. The caller has removed
+/// the members that nothing keeps (the orphans); direct members stay
+/// installed (issue #649).
 fn drop_vanished_bundles(at: &ScopeRoot, source: &str, names: &[String]) -> Result<Vec<String>> {
     if names.is_empty() {
         return Ok(Vec::new());
@@ -2936,6 +2941,103 @@ mod tests {
             return lock2;
         }
         lock
+    }
+
+    fn opencode_plugin(bundle: &str, status: &str) -> crate::lockfile::LockedPlugin {
+        serde_json::from_value(serde_json::json!({
+            "name": "p",
+            "client": "opencode",
+            "identifier": "file:///plugin.js",
+            "bundle": bundle,
+            "status": status,
+        }))
+        .unwrap()
+    }
+
+    fn project_with_plugin_uri() -> (tempfile::TempDir, ScopeRoot) {
+        let tmp = tempfile::tempdir().unwrap();
+        let at = ScopeRoot {
+            scope: Scope::Project,
+            root: tmp.path().to_path_buf(),
+        };
+        let outcome = crate::ancillary::write_opencode_plugin_uri(
+            &at.root,
+            crate::plugin::PluginScope::of(at.scope),
+            "file:///plugin.js",
+        );
+        assert!(
+            plugin_uri_listed_at(&at.root),
+            "the URI was not written: {outcome:?}"
+        );
+        (tmp, at)
+    }
+
+    fn plugin_uri_listed_at(root: &Path) -> bool {
+        crate::ancillary::opencode_plugin_listed(
+            root,
+            crate::plugin::PluginScope::of(Scope::Project),
+            "file:///plugin.js",
+        )
+    }
+
+    fn plugin_uri_listed(at: &ScopeRoot) -> bool {
+        crate::ancillary::opencode_plugin_listed(
+            &at.root,
+            crate::plugin::PluginScope::of(at.scope),
+            "file:///plugin.js",
+        )
+    }
+
+    /// A staying record of the same opencode plugin that was not installed
+    /// (skipped) does not keep the config entry of a dropped installed one.
+    #[test]
+    fn drop_bundle_plugins_removes_the_uri_when_only_a_skipped_record_stays() {
+        let (_tmp, at) = project_with_plugin_uri();
+        let mut lock = crate::lockfile::Lockfile::new();
+        lock.plugins.push(opencode_plugin("gone", "installed"));
+        lock.plugins.push(opencode_plugin("stays", "skipped"));
+        assert!(plugin_uri_listed(&at));
+        drop_bundle_plugins(&at, &mut lock, &["gone".to_string()]);
+        assert!(!plugin_uri_listed(&at));
+        assert_eq!(lock.plugins.len(), 1);
+        assert_eq!(lock.plugins[0].bundle, "stays");
+    }
+
+    /// A dropped plugin record that was not installed (skipped) does not
+    /// remove a config entry that the file already holds.
+    #[test]
+    fn drop_bundle_plugins_keeps_the_uri_of_a_dropped_skipped_record() {
+        let (_tmp, at) = project_with_plugin_uri();
+        let mut lock = crate::lockfile::Lockfile::new();
+        lock.plugins.push(opencode_plugin("gone", "skipped"));
+        drop_bundle_plugins(&at, &mut lock, &["gone".to_string()]);
+        assert!(lock.plugins.is_empty());
+        assert!(plugin_uri_listed(&at));
+    }
+
+    /// A vanished bundle whose name a bundle of another source also has: its
+    /// record is dropped, and the plugin records of that name stay.
+    #[test]
+    fn drop_vanished_bundles_keeps_the_plugins_of_a_same_name_bundle_of_another_source() {
+        let (_tmp, at) = project_with_plugin_uri();
+        let mut lock = lock_with_bundle("local:/one", None);
+        lock.bundles.push(crate::lockfile::LockedBundle {
+            name: "oc".into(),
+            source: "local:/two".into(),
+            git_ref: None,
+            items: vec![],
+            kinds: vec![],
+            required_by: vec![],
+        });
+        lock.plugins.push(opencode_plugin("oc", "installed"));
+        lock.save(&at.root).unwrap();
+        let dropped = drop_vanished_bundles(&at, "local:/one", &["oc".to_string()]).unwrap();
+        assert_eq!(dropped, ["oc"]);
+        let lock = crate::lockfile::Lockfile::load(&at.root).unwrap();
+        assert_eq!(lock.bundles.len(), 1);
+        assert_eq!(lock.bundles[0].source, "local:/two");
+        assert_eq!(lock.plugins.len(), 1);
+        assert!(plugin_uri_listed(&at));
     }
 
     #[test]
