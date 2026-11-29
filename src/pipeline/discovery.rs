@@ -32,7 +32,7 @@ pub(crate) fn effective_name(
 /// Probe an entrypoint's frontmatter `name` cheaply, falling back to the
 /// folder name on any read/parse failure (validation belongs to lint, not
 /// discovery). Keeps `(kind, name)` identity consistent everywhere.
-pub(super) fn probe_effective_name(entry_path: &Path, kind: ItemKind, folder: &str) -> String {
+pub(crate) fn probe_effective_name(entry_path: &Path, kind: ItemKind, folder: &str) -> String {
     if kind == ItemKind::Skill {
         return folder.to_string();
     }
@@ -659,7 +659,7 @@ fn is_kind_dir(path: &Path) -> bool {
 /// `kind_root` that cannot be listed is an error, and so is a category
 /// directory that cannot be listed when `kind_root` is a kind directory
 /// (see [`is_kind_dir`]); other unreadable directories are skipped.
-pub(super) fn iter_item_dirs(kind_root: &Path) -> Result<Vec<(String, PathBuf)>> {
+pub(crate) fn iter_item_dirs(kind_root: &Path) -> Result<Vec<(String, PathBuf)>> {
     walk_item_dirs(kind_root, false)
 }
 

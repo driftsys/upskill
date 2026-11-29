@@ -1006,3 +1006,246 @@ fn lint_skips_an_unreadable_directory_in_the_source() {
         .success()
         .stdout(predicates::str::contains("2 file(s) checked"));
 }
+
+/// Issue #663: `lint` checks the items that `pack` finds one category level
+/// down (`<dir>/items/<name>/`), not only the bundle file at the root.
+#[test]
+fn lint_checks_items_in_a_category_directory() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    let source = tmp.path().join("reg");
+    write(
+        &source.join("items/good/SKILL.md"),
+        "---\nname: good\ndescription: Skill good.\n---\n\nBody.\n",
+    );
+    write(
+        &source.join("items/bad/SKILL.md"),
+        "---\nname: other\ndescription: Skill bad.\n---\n\nBody.\n",
+    );
+    write(
+        &source.join("reg.bundle.yaml"),
+        "schema: 1\nname: reg\ndescription: bundle reg.\nitems:\n  skills:\n    - good\n",
+    );
+    common::upskill_cmd(&home)
+        .current_dir(tmp.path())
+        .args(["lint", source.to_str().unwrap()])
+        .assert()
+        .failure()
+        .stdout(predicates::str::contains("3 file(s) checked"))
+        .stdout(predicates::str::contains("name-matches-dir"))
+        .stdout(predicates::str::contains(
+            Path::new("items")
+                .join("bad")
+                .join("SKILL.md")
+                .display()
+                .to_string(),
+        ));
+}
+
+/// Issue #663: the `name-collision` check also sees an item in a category
+/// directory.
+#[test]
+fn lint_reports_a_bundle_name_that_collides_with_an_item_in_a_category_directory() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    let source = tmp.path().join("reg");
+    write(
+        &source.join("items/dup/SKILL.md"),
+        "---\nname: dup\ndescription: Skill dup.\n---\n\nBody.\n",
+    );
+    write(
+        &source.join("dup.bundle.yaml"),
+        "schema: 1\nname: dup\ndescription: bundle dup.\nitems:\n  skills:\n    - dup\n",
+    );
+    common::upskill_cmd(&home)
+        .current_dir(tmp.path())
+        .args(["lint", source.to_str().unwrap()])
+        .assert()
+        .failure()
+        .stdout(predicates::str::contains("name-collision"))
+        .stdout(predicates::str::contains("collides with skill 'dup'"));
+}
+
+/// An item in a hidden directory is checked, because `pack` finds it.
+#[test]
+fn lint_checks_an_item_in_a_hidden_directory() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    let source = tmp.path().join("reg");
+    write(
+        &source.join("good/SKILL.md"),
+        "---\nname: good\ndescription: Skill good.\n---\n\nBody.\n",
+    );
+    for hidden in [".x/bad/SKILL.md", ".y/SKILL.md", "items/.draft/SKILL.md"] {
+        write(
+            &source.join(hidden),
+            "---\nname: other\ndescription: Skill bad.\n---\n\nBody.\n",
+        );
+    }
+    common::upskill_cmd(&home)
+        .current_dir(tmp.path())
+        .args(["lint", source.to_str().unwrap()])
+        .assert()
+        .failure()
+        .stdout(predicates::str::contains("4 file(s) checked"))
+        .stdout(predicates::str::contains(".draft"));
+}
+
+/// A bundle named like a hidden item collides with it.
+#[test]
+fn lint_reports_a_bundle_name_that_collides_with_an_item_in_a_hidden_directory() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    let source = tmp.path().join("reg");
+    write(
+        &source.join(".x/dup/SKILL.md"),
+        "---\nname: dup\ndescription: Skill dup.\n---\n\nBody.\n",
+    );
+    write(
+        &source.join("dup.bundle.yaml"),
+        "schema: 1\nname: dup\ndescription: bundle dup.\nitems:\n  skills:\n    - dup\n",
+    );
+    common::upskill_cmd(&home)
+        .current_dir(tmp.path())
+        .args(["lint", source.to_str().unwrap()])
+        .assert()
+        .failure()
+        .stdout(predicates::str::contains("collides with skill 'dup'"));
+}
+
+/// A rule or agent is named by its frontmatter `name`, as `add` names it: a
+/// bundle named like the folder does not collide, a bundle named like the
+/// declared name does, and the message names the kind.
+#[test]
+fn lint_name_collision_uses_the_declared_name_of_a_rule_or_agent() {
+    for (file, kind) in [("RULE.md", "rule"), ("AGENT.md", "agent")] {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        fs::create_dir_all(&home).unwrap();
+        let source = tmp.path().join("reg");
+        write(
+            &source.join("items/folder").join(file),
+            "---\nname: declared\ndescription: An item.\n---\n\nBody.\n",
+        );
+        write(
+            &source.join("folder.bundle.yaml"),
+            "schema: 1\nname: folder\ndescription: bundle.\nitems:\n  skills:\n    - x\n",
+        );
+        common::upskill_cmd(&home)
+            .current_dir(tmp.path())
+            .args(["lint", source.to_str().unwrap()])
+            .assert()
+            .stdout(predicates::str::contains("name-collision").not());
+
+        write(
+            &source.join("declared.bundle.yaml"),
+            "schema: 1\nname: declared\ndescription: bundle.\nitems:\n  skills:\n    - x\n",
+        );
+        common::upskill_cmd(&home)
+            .current_dir(tmp.path())
+            .args(["lint", source.to_str().unwrap()])
+            .assert()
+            .failure()
+            .stdout(predicates::str::contains(format!(
+                "collides with {kind} 'declared'"
+            )));
+    }
+}
+
+/// The bundle walk does not follow symbolic links, as in `pack` and `add`:
+/// a linked bundle file is not checked.
+#[cfg(unix)]
+#[test]
+fn lint_does_not_follow_a_symbolic_link_to_a_bundle_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    let source = tmp.path().join("reg");
+    let outside = tmp.path().join("outside");
+    write(
+        &outside.join("x.bundle.yaml"),
+        "schema: 1\nname: x\ndescription: bundle x.\nitems:\n  skills:\n    - one\n",
+    );
+    write(
+        &source.join("one/SKILL.md"),
+        "---\nname: one\ndescription: Skill one.\n---\n\nBody.\n",
+    );
+    std::os::unix::fs::symlink(outside.join("x.bundle.yaml"), source.join("x.bundle.yaml"))
+        .unwrap();
+    std::os::unix::fs::symlink(&outside, source.join("linked")).unwrap();
+    common::upskill_cmd(&home)
+        .current_dir(tmp.path())
+        .args(["lint", source.to_str().unwrap()])
+        .assert()
+        .success()
+        .stdout(predicates::str::contains("1 file(s) checked"));
+}
+
+/// An unreadable `skills`, `rules` or `agents` directory is an error, as in
+/// `pack`, because the items in it would not be checked.
+#[cfg(unix)]
+#[test]
+fn lint_fails_on_an_unreadable_kind_directory() {
+    use std::os::unix::fs::PermissionsExt;
+
+    struct Restore<'a>(&'a Path);
+    impl Drop for Restore<'_> {
+        fn drop(&mut self) {
+            let _ = fs::set_permissions(self.0, fs::Permissions::from_mode(0o755));
+        }
+    }
+
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    let source = tmp.path().join("reg");
+    write(
+        &source.join("one/SKILL.md"),
+        "---\nname: one\ndescription: Skill one.\n---\n\nBody.\n",
+    );
+    for kind_dir in ["skills", "rules", "agents"] {
+        let dir = source.join(kind_dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o000)).unwrap();
+        let _restore = Restore(&dir);
+        if fs::read_dir(&dir).is_ok() {
+            eprintln!("skipped: running as root, the permission has no effect");
+            return;
+        }
+        common::upskill_cmd(&home)
+            .current_dir(tmp.path())
+            .args(["lint", source.to_str().unwrap()])
+            .assert()
+            .failure()
+            .stderr(predicates::str::contains(kind_dir));
+        drop(_restore);
+        fs::remove_dir(&dir).unwrap();
+    }
+}
+
+/// A skill is named by its folder, whatever its frontmatter `name` says.
+#[test]
+fn lint_name_collision_names_a_skill_by_its_folder() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    let source = tmp.path().join("reg");
+    write(
+        &source.join("items/folder/SKILL.md"),
+        "---\nname: declared\ndescription: A skill.\n---\n\nBody.\n",
+    );
+    write(
+        &source.join("folder.bundle.yaml"),
+        "schema: 1\nname: folder\ndescription: bundle.\nitems:\n  skills:\n    - x\n",
+    );
+    common::upskill_cmd(&home)
+        .current_dir(tmp.path())
+        .args(["lint", source.to_str().unwrap()])
+        .assert()
+        .failure()
+        .stdout(predicates::str::contains("collides with skill 'folder'"));
+}

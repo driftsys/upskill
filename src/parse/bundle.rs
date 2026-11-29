@@ -74,9 +74,7 @@ pub fn discover(source_root: &Path) -> Result<Vec<(PathBuf, Bundle)>> {
     if !source_root.exists() {
         return Ok(out);
     }
-    let mut paths = Vec::new();
-    walk(source_root, &mut paths, true)?;
-    for path in paths {
+    for path in bundle_files(source_root)? {
         let Some(bundle) = load_if_bundle(&path)? else {
             continue;
         };
@@ -133,6 +131,16 @@ fn has_schema_field(raw: &str) -> bool {
         .as_mapping()
         .and_then(|m| m.get(serde_yaml_ng::Value::String("schema".into())))
         .is_some_and(|v| v.is_u64() || v.is_i64())
+}
+
+/// Paths of the `*.bundle.yaml` files under `root`, at any depth, without
+/// parsing them. Hidden directories are skipped. A `root` that cannot be
+/// listed is an error; a subdirectory that cannot be listed is skipped
+/// (issue #611). `lint` uses the same walk (issue #691).
+pub(crate) fn bundle_files(root: &Path) -> Result<Vec<PathBuf>> {
+    let mut paths = Vec::new();
+    walk(root, &mut paths, true)?;
+    Ok(paths)
 }
 
 /// Collect the bundle files under `dir`. A read error of the root is

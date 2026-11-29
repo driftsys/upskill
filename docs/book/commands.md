@@ -1843,6 +1843,19 @@ upskill lint my-skill/      # lint a single item directory
 upskill lint --strict       # CI mode: warnings become errors
 ```
 
+For a directory path, `lint` checks the entry files of the path itself, of each
+item directory below it (`<path>/<item>/`), and of each item directory one
+category level down (`<path>/<category>/<item>/`, for example `items/<name>/`),
+hidden directories included: these are the item directories that `pack` finds.
+It finds bundle files at any depth, as `pack` does: it skips hidden directories
+and does not follow symbolic links to bundle files or to directories that hold
+them. A path that cannot be read is an error. So is a `skills`, `rules` or
+`agents` directory directly below the path that cannot be read, and, when the
+path is itself such a directory, a directory directly below it that cannot be
+read. Another directory that cannot be read is skipped. The `name-collision`
+rule names a skill by its folder, and a rule or agent by its frontmatter `name`
+when present, as `add` does. `fmt` uses the same search.
+
 ### `upskill fmt [paths...]`
 
 Canonicalise YAML frontmatter (key order, indentation, alphabetised unknown
