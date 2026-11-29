@@ -76,7 +76,8 @@ After 0.9.0:
 - 0.9.1 added `upskill pack`, which builds a bundle as a Claude Code or Copilot
   CLI plugin
   ([ADR-0044](https://github.com/driftsys/upskill/blob/main/docs/adr/0044-plugin-output-of-a-bundle.md)).
-  Plugin output was experimental until the smoke test of stage 2 passed (0.9.8).
+  Plugin output was experimental until the smoke test of stage 2 passed on
+  2026-11-28; 0.9.8 documents it as no longer experimental.
 - 0.9.1 and 0.9.2 fixed the OpenCode plugin check and OpenCode global installs.
   OpenCode stays experimental: no smoke run has passed.
 - 0.9.3 (2026-11-23) fixed `doctor`, the discovery of unreadable directories and
@@ -106,10 +107,11 @@ closed. Stage 2 is complete, so stage 1 is now the only stage that blocks stage
   lists the other documents with three open points.
 - Delete the unused Python gate harness (#540). Done.
 
-## Stage 2 — Finish plugin distribution — Released
+## Stage 2 — Finish plugin distribution
 
-Released in 0.9.4 to 0.9.8. Every item below is implemented, and the
-hosted-marketplace smoke test passed in 0.9.8 (#637).
+Released in 0.9.4 to 0.9.8. Every item below is implemented. The
+hosted-marketplace smoke test passed on 2026-11-28 with upskill 0.9.7 (#637),
+and 0.9.8 documents plugin output as no longer experimental.
 
 This stage is the plugin MVP and ran in parallel with stage 1. A plugin cannot
 hold an always-loaded rule file, so a bundle needs hooks and commands to be
@@ -137,8 +139,9 @@ bundles, `--all` and the marketplace files in `pack` are implemented in #635.
   bundle, with `upskill add --kind rule --project`. `pack` already writes it
   (ADR-0044). Implemented in #632 as the user-only skill `skills/init/SKILL.md`.
   In the plugin MVP, `init` copies only rules (ADR-0046), and the smoke test
-  qualifies it. `init` never writes `AGENTS.md`: the user owns it, and upskill
-  only creates a `CLAUDE.md` that holds `@AGENTS.md` when no `CLAUDE.md` exists.
+  qualified it (checks C12 and P12 passed). `init` never writes `AGENTS.md`: the
+  user owns it, and upskill only creates a `CLAUDE.md` that holds `@AGENTS.md`
+  when no `CLAUDE.md` exists.
 - **MCP servers in the plugin.** `pack` writes the MCP servers that a bundle
   declares into the plugin, so the client installs and removes them with the
   plugin. Implemented in #633: `pack` writes them to `.mcp.json` at the plugin
