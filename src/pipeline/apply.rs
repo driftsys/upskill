@@ -31,12 +31,24 @@ pub(super) type RecordedFiles = BTreeMap<(ItemKind, String), Vec<OwnedFile>>;
 const CLIENT_ROOTS: [&str; 5] = [".claude", ".github", ".agents", ".opencode", ".copilot"];
 
 /// State of a destination that blocks the write of an item.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConflictState {
     /// upskill recorded the path, and its content changed since.
     Modified,
     /// The path exists and upskill has no record of it.
     Unowned,
+    /// Another item records a case variant of this same file on disk.
+    OwnedBy { kind: ItemKind, name: String },
+}
+
+impl std::fmt::Display for ConflictState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Modified => f.write_str("was modified"),
+            Self::Unowned => f.write_str("exists and is not managed by upskill"),
+            Self::OwnedBy { kind, name } => write!(f, "is owned by {kind} {name}"),
+        }
+    }
 }
 
 /// A path that stops `add` or `update` from writing an item, because the
@@ -92,6 +104,8 @@ pub(super) struct ItemChanges {
     pub files: Vec<OwnedFile>,
     /// Stale files to delete.
     pub delete: Vec<PathBuf>,
+    /// Records transferred from other entries after this item is written.
+    pub takeovers: Vec<(ItemKind, String, String)>,
     /// Stale files that are kept, with their previous records.
     pub kept: Vec<(PathBuf, Vec<OwnedFile>)>,
     /// Destinations that stop the write of this item.
@@ -159,7 +173,8 @@ pub(super) fn apply_plan(
 ///
 /// Conflicts: every destination of every item is classified with
 /// [`classify`] before anything is written. A destination whose content
-/// already equals the planned bytes is not a conflict, in any state; at a
+/// already equals the planned bytes is not a conflict, except for a case-only
+/// path owned by another source or source folder (see below); at a
 /// `Modified` destination, a CRLF variant of the planned bytes (see
 /// [`matches_recorded`]) also counts as equal. A destination that is
 /// `Modified` or `Unowned` is a conflict. An item without a conflict, or
@@ -183,6 +198,15 @@ pub(super) fn apply_plan(
 ///   for example `clients`, would change);
 /// - the item has no stale file, to delete or to keep;
 /// - every planned file that is not a conflict is `unchanged`.
+///
+/// Case-only paths: when another entry records a different case of the same
+/// file on disk, equal source and source-folder fields allow a takeover.
+/// Its hashes are used for the modified-file check. Otherwise an `OwnedBy`
+/// conflict names that entry, even when the planned bytes match. A written
+/// takeover deletes the old spelling and empty directories before writing,
+/// and journals transferred records under the incoming item before the first
+/// deletion, dropping the previous entry only when both its `files` and
+/// `pending` are empty.
 ///
 /// An `Owned` destination is `unchanged`: it is not rewritten when its
 /// bytes equal the planned bytes, or when
@@ -307,6 +331,7 @@ pub(super) fn decide_plan(
         }
 
         let mut delete = Vec::new();
+        let mut takeovers = Vec::new();
         let mut kept = Vec::new();
         let mut conflicts = Vec::new();
         let mut unchanged = BTreeSet::new();
@@ -337,7 +362,57 @@ pub(super) fn decide_plan(
 
         for file in &item.files {
             let path = rel_to_record(&file.rel)?;
-            let records = recorded_for(&path);
+            let mut records = recorded_for(&path);
+            let owners = case_owners(target, lock, item, &path)?;
+            let incoming = new_entries.and_then(|entries| {
+                entries
+                    .iter()
+                    .find(|e| e.kind == item.kind && e.name == item.name)
+            });
+            for (owner, old) in &owners {
+                let same_source_folder = incoming.is_some_and(|new| {
+                    new.source == owner.source
+                        && match (&new.group, &owner.group) {
+                            (Some(a), Some(b)) => same_case(a, b),
+                            (None, None) => true,
+                            _ => false,
+                        }
+                });
+                if same_source_folder {
+                    records.push((*old).clone());
+                } else {
+                    conflicts.push(FileConflict {
+                        kind: item.kind,
+                        name: item.name.clone(),
+                        path: file.rel.clone(),
+                        state: ConflictState::OwnedBy {
+                            kind: owner.kind,
+                            name: owner.name.clone(),
+                        },
+                    });
+                }
+                // Only a written item applies these deletions and transfers.
+                // Resolve the directory spelling too: deleting the last file
+                // must remove `Tool/` before creating `tool/`.
+                if let Some(rel) = disk_spelling(target, Path::new(&old.path))? {
+                    check_no_item_symlink(target, &rel)?;
+                    if !delete.contains(&rel) {
+                        delete.push(rel);
+                    }
+                }
+                takeovers.push((owner.kind, owner.name.clone(), old.path.clone()));
+            }
+            // A previous takeover may have saved pending ownership but
+            // stopped before deleting the old spelling. Journal paths use
+            // the incoming layout; recover the spelling from disk.
+            if !records.is_empty() {
+                if let Some(actual) = disk_spelling(target, &file.rel)? {
+                    if actual != file.rel && !delete.contains(&actual) {
+                        check_no_item_symlink(target, &actual)?;
+                        delete.push(actual);
+                    }
+                }
+            }
             let hashes: Vec<&str> = records.iter().map(|f| f.sha256.as_str()).collect();
             // Skip the write when the bytes are equal, or are a CRLF variant
             // of planned bytes whose hash is in the `files` record (the
@@ -350,7 +425,12 @@ pub(super) fn decide_plan(
                     .iter()
                     .any(|f| f.path == path && f.sha256 == planned_hash)
             });
-            if state_of(target, &file.rel, &path, &hashes)? == FileState::Owned
+            let deletes_alias = delete.iter().any(|rel| {
+                rel_to_record(rel).is_ok_and(|old| old != path && same_case(&old, &path))
+            });
+            if owners.is_empty()
+                && !deletes_alias
+                && state_of(target, &file.rel, &path, &hashes)? == FileState::Owned
                 && fs::read(target.join(&file.rel)).is_ok_and(|current| {
                     current == file.bytes
                         || (planned_recorded && matches_recorded(&current, &[&planned_hash]))
@@ -358,9 +438,12 @@ pub(super) fn decide_plan(
             {
                 unchanged.insert(file.rel.clone());
             }
-            if let Some(state) =
-                destination_conflict(target, &file.rel, &path, &hashes, &file.bytes)?
-            {
+            let conflict = destination_conflict(target, &file.rel, &path, &hashes, &file.bytes)?;
+            if let Some(state) = conflict.filter(|_| {
+                !conflicts
+                    .iter()
+                    .any(|c| c.path == file.rel && matches!(c.state, ConflictState::OwnedBy { .. }))
+            }) {
                 conflicts.push(FileConflict {
                     kind: item.kind,
                     name: item.name.clone(),
@@ -414,6 +497,7 @@ pub(super) fn decide_plan(
             name: item.name.clone(),
             files,
             delete,
+            takeovers,
             kept,
             conflicts,
             unchanged,
@@ -456,7 +540,9 @@ pub(super) fn decide_plan(
 ///    so a path and hash of a previous failed run stay recorded until the
 ///    promotion of step 4. An item that has no entry yet is inserted from
 ///    `new_entries`, with an empty `files` record. The lockfile is saved
-///    when at least one item got a `pending` record.
+///    when at least one item got a `pending` record. Case-only takeover
+///    records move from the previous owner into the incoming item's `pending`
+///    record in that same save, before any deletion.
 /// 3. For each item, after the save of step 2: its stale files are deleted
 ///    first ([`decide_plan`] judges each planned path against the state
 ///    after that deletion), then each file that is not `unchanged` (see
@@ -540,6 +626,29 @@ pub(super) fn execute_plan(
                     }
                 }
             }
+            // Persist the transfer with the existing pending journal before
+            // deleting anything. Old hashes use the incoming layout path,
+            // so recorded-path validation also accepts an interrupted run.
+            let transferred = give_up_files(lock, &changes.takeovers)
+                .into_iter()
+                .map(|mut old| {
+                    if let Some(new) = changes.files.iter().find(|f| same_case(&f.path, &old.path))
+                    {
+                        old.path = new.path.clone();
+                    }
+                    old
+                });
+            if let Some(entry) = lock
+                .items
+                .iter_mut()
+                .find(|e| e.kind == item.kind && e.name == item.name)
+            {
+                entry.pending.extend(transferred);
+                entry
+                    .pending
+                    .sort_by(|a, b| (&a.client, &a.path).cmp(&(&b.client, &b.path)));
+                entry.pending.dedup();
+            }
         }
         if any_pending {
             lock.save(target)?;
@@ -554,6 +663,7 @@ pub(super) fn execute_plan(
             name,
             files: _,
             delete,
+            takeovers,
             kept,
             conflicts,
             unchanged,
@@ -604,6 +714,10 @@ pub(super) fn execute_plan(
             write_staged(&full, &file.bytes, file.mode)?;
         }
 
+        // Give up only the transferred files, keeping other client copies
+        // and resources owned by the previous entry.
+        give_up_files(lock, &takeovers);
+
         outcome.kept.extend(kept.into_iter().map(|(rel, _)| rel));
 
         if let Some(entry) = lock
@@ -620,6 +734,105 @@ pub(super) fn execute_plan(
         lock.save(target)?;
     }
     Ok(outcome)
+}
+
+/// Removes transferred records, retaining other files of the old owner.
+/// The caller journals the returned records under the incoming item.
+fn give_up_files(lock: &mut Lockfile, takeovers: &[(ItemKind, String, String)]) -> Vec<OwnedFile> {
+    let mut transferred = Vec::new();
+    for (kind, name, path) in takeovers {
+        if let Some(owner) = lock
+            .items
+            .iter_mut()
+            .find(|e| e.kind == *kind && e.name == *name)
+        {
+            transferred.extend(
+                owner
+                    .files
+                    .iter()
+                    .chain(&owner.pending)
+                    .filter(|f| f.path == *path)
+                    .cloned(),
+            );
+            owner.files.retain(|f| f.path != *path);
+            owner.pending.retain(|f| f.path != *path);
+            if owner.files.is_empty() && owner.pending.is_empty() {
+                lock.remove(*kind, name);
+            }
+        }
+    }
+    transferred
+}
+
+fn same_case(a: &str, b: &str) -> bool {
+    a.to_lowercase() == b.to_lowercase()
+}
+
+/// Existing spelling of a relative path, read component by component.
+/// `canonicalize` does not recover directory-entry case on every platform.
+fn disk_spelling(target: &Path, rel: &Path) -> Result<Option<PathBuf>> {
+    if !target.join(rel).try_exists()? {
+        return Ok(None);
+    }
+    let mut actual = PathBuf::new();
+    for part in rel.components() {
+        let Component::Normal(name) = part else {
+            return Ok(None);
+        };
+        let mut folded = None;
+        let mut exact = None;
+        for entry in fs::read_dir(target.join(&actual))? {
+            let entry = entry?;
+            let candidate = entry.file_name();
+            if candidate == name {
+                exact = Some(candidate);
+                break;
+            }
+            if candidate
+                .to_str()
+                .zip(name.to_str())
+                .is_some_and(|(a, b)| same_case(a, b))
+            {
+                folded = Some(candidate);
+            }
+        }
+        let Some(name) = exact.or(folded) else {
+            return Ok(None);
+        };
+        actual.push(name);
+    }
+    Ok(Some(actual))
+}
+
+/// Other entries whose differently cased path is this same file on disk.
+/// Checking existence and directory entries avoids conflating two distinct
+/// files on a case-sensitive file system.
+fn case_owners<'a>(
+    target: &Path,
+    lock: &'a Lockfile,
+    item: &PlannedItem,
+    path: &str,
+) -> Result<Vec<(&'a LockedItem, &'a OwnedFile)>> {
+    let candidates: Vec<_> = lock
+        .items
+        .iter()
+        .filter(|e| e.kind != item.kind || e.name != item.name)
+        .flat_map(|e| e.files.iter().chain(&e.pending).map(move |f| (e, f)))
+        .filter(|(_, f)| f.path != path && same_case(&f.path, path))
+        .collect();
+    if candidates.is_empty() {
+        return Ok(Vec::new());
+    }
+    let Some(actual) = disk_spelling(target, Path::new(path))? else {
+        return Ok(Vec::new());
+    };
+    let mut owners = Vec::new();
+    for (owner, file) in candidates {
+        if disk_spelling(target, Path::new(&file.path))?.as_ref() == Some(&actual) {
+            owners.push((owner, file));
+        }
+    }
+    Ok(owners)
 }
 
 /// Whether `a` and `b` are equal in every field except `files`, `pending`,
@@ -819,6 +1032,7 @@ fn destination_conflict(
         && fs::read(&full).is_ok_and(|current| match state {
             ConflictState::Modified => matches_recorded(&current, &[&planned]),
             ConflictState::Unowned => current == bytes,
+            ConflictState::OwnedBy { .. } => false,
         });
     Ok((!same).then_some(state))
 }

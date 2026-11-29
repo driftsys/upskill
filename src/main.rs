@@ -410,10 +410,7 @@ fn run_add(args: AddArgs) -> i32 {
 /// hint. Printed to stderr, so `-q/--quiet` does not hide it.
 fn print_conflicts(conflicts: &[upskill::pipeline::FileConflict]) {
     for conflict in conflicts {
-        let reason = match conflict.state {
-            upskill::pipeline::ConflictState::Modified => "was modified",
-            upskill::pipeline::ConflictState::Unowned => "exists and is not managed by upskill",
-        };
+        let reason = &conflict.state;
         eprintln!(
             "skipped {} {}: {} {reason}",
             conflict.kind,
