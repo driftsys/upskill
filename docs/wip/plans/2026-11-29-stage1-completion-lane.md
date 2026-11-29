@@ -26,12 +26,14 @@ A fresh session finishes the lane with this setup:
 - **Review:** a hybrid of Claude Sonnet review seats and a Codex `sol` seat,
   then the driver verifies each finding against the code. Two passes per PR at
   most.
-- **Merge:** an admin squash merge after CI passes
-  (`gh pr checks --watch
-  --fail-fast`, then `gh pr merge --admin --squash` as
-  a separate command). The driftsys admin rules require the maintainer to ask
-  for the merge of each PR in the session; a standing instruction in the first
-  prompt of the session covers that.
+- **Merge:** the maintainer gave a standing permission on 2026-11-29: the driver
+  merges each slice's PR without asking, when all three conditions hold. CI
+  passes, the review is done (pass 1, and pass 2 when it runs), and every K0
+  finding is fixed, with each other finding fixed or filed as a debt issue. The
+  merge is an admin squash merge: `gh pr checks --watch --fail-fast`, then
+  `gh pr merge --admin --squash` as a separate command. The first prompt of the
+  fresh session repeats this permission, because the driftsys admin rules ask
+  for it in the session.
 
 Tools: run `just`, `gh`, `cargo` and `codex` through `bash -lc`, because the
 default PATH of the agent shell lacks them. Use `cargo test --no-fail-fast` to
@@ -53,8 +55,8 @@ progress (see the slice 4 progress list).
 5. Review pass 1. Fix the K0 findings in the PR. File K1 and K2 findings that
    are not fixed as debt issues under the epic of the slice. Run pass 2 when
    pass 1 found a Critical or Important finding.
-6. Merge, then remove the worktree, delete the local and remote branch, and pull
-   `main`.
+6. Merge under the standing permission above, then remove the worktree, delete
+   the local and remote branch, and pull `main`.
 7. Tick the slice in the table below in the same PR or in the next one.
 
 ## Slices
