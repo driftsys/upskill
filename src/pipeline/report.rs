@@ -797,8 +797,10 @@ pub struct SourcePreview {
     /// Recorded bundles of this source that the source no longer holds and
     /// whose records applying the source drops (issue #649): a vanished
     /// bundle with a member that only the bundle explains (for example an
-    /// unselected one in `update <name>`) is not listed, and its record stays. Their members
-    /// that the source still holds stay installed. A non-empty list is a
+    /// unselected one in `update <name>`) is not listed, and its record
+    /// stays. A member that the source still holds stays installed when it
+    /// is direct, another recorded bundle lists it, or an installed item
+    /// requires it; the other members are removed. A non-empty list is a
     /// change of the preview.
     pub vanished_bundles: Vec<String>,
 }

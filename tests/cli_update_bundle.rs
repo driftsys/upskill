@@ -3850,6 +3850,11 @@ fn update_by_name_keeps_a_vanished_record_whose_member_loses_its_only_requirer()
 
     let dry = update_args(consumer.path(), &["a", "c", "--dry-run"]);
     assert!(!dry.contains("bundle bun"), "{dry}");
+    assert!(
+        dry.lines()
+            .any(|l| l.split_whitespace().take(3).eq(["remove", "skill", "c"])),
+        "{dry}"
+    );
 
     update_args(consumer.path(), &["a", "c", "--yes"]);
     assert!(!consumer.path().join(".claude/skills/c").exists());
@@ -3984,6 +3989,21 @@ fn update_keeps_the_direct_member_of_a_dependency_bundle_that_a_root_still_requi
             &format!("---\nschema: 1\nname: {name}\ndescription: Changed.\n---\nChanged {name}.\n"),
         );
     }
+    // The direct entry stays in the group of its own source: the preview
+    // has a block for that source, which updates `a`.
+    let dry = update_args(consumer.path(), &["--dry-run"]);
+    let lines: Vec<&str> = dry.lines().collect();
+    let block = lines
+        .iter()
+        .position(|l| l.starts_with("local:") && l.ends_with("dep-source"))
+        .unwrap_or_else(|| panic!("no dep-source block: {dry}"));
+    assert!(
+        lines[block + 1]
+            .split_whitespace()
+            .take(3)
+            .eq(["update", "skill", "a"]),
+        "{dry}"
+    );
     update_named_bundle(consumer.path());
     for name in ["a", "b"] {
         let body = fs::read_to_string(
@@ -4048,9 +4068,8 @@ fn update_removes_every_member_of_a_vanished_bundle_from_a_lockfile_without_dire
 }
 
 /// The direct kind of a shared name left the source together with the
-/// bundle; the other kind stays in the source. The run requests no item, and
-/// does not fall back to the whole source: the rule is removed, and neither
-/// the skill of that name nor another skill of the source is installed.
+/// bundle; the other kind stays in the source. `update` removes the rule and
+/// installs neither the skill of that name nor another skill of the source.
 #[test]
 fn update_installs_nothing_when_the_direct_kind_of_a_shared_name_left_the_source() {
     let consumer = tempfile::tempdir().unwrap();
@@ -4087,4 +4106,54 @@ fn update_installs_nothing_when_the_direct_kind_of_a_shared_name_left_the_source
     assert!(!consumer.path().join(".claude/skills/shared").exists());
     assert!(!consumer.path().join(".claude/skills/other").exists());
     assert!(recorded_bundles(consumer.path()).is_empty());
+}
+
+/// An aliased hidden item added by name (`add <src> .x --as .x=y`) goes
+/// through the name resolution, which returns it under its alias. A vanished
+/// bundle of the same source does not make `update` remove it.
+#[test]
+fn update_keeps_an_aliased_hidden_direct_item_beside_a_vanished_bundle() {
+    let consumer = tempfile::tempdir().unwrap();
+    let registry = tempfile::tempdir().unwrap();
+    setup_kind_registry(registry.path());
+    write_skill(registry.path(), ".x");
+    add_named_bundle(consumer.path(), registry.path(), &[]);
+    common::upskill_cmd(&fake_home(consumer.path()))
+        .current_dir(consumer.path())
+        .args([
+            "add",
+            registry.path().to_str().unwrap(),
+            ".x",
+            "--as",
+            ".x=y",
+            "--project",
+            "--claude",
+        ])
+        .assert()
+        .success();
+    assert!(consumer.path().join(".claude/skills/y/SKILL.md").exists());
+    fs::remove_file(registry.path().join("bun.bundle.yaml")).unwrap();
+    update_named_bundle(consumer.path());
+    assert!(consumer.path().join(".claude/skills/y/SKILL.md").exists());
+    assert_eq!(locked_item(consumer.path(), "y")["direct"], true);
+    assert!(!consumer.path().join(".claude/skills/a").exists());
+    assert!(recorded_bundles(consumer.path()).is_empty());
+}
+
+/// `add <src> foo`, where `foo` is a bundle in a category directory that
+/// lists the skill `foo` of that directory: the name requests the bundle, so
+/// the skill is recorded as a member, not as a direct item.
+#[test]
+fn add_of_a_bundle_that_lists_an_item_of_its_name_does_not_record_the_item_direct() {
+    let consumer = tempfile::tempdir().unwrap();
+    let registry = tempfile::tempdir().unwrap();
+    write_skill(&registry.path().join("skills"), "foo");
+    write(
+        &registry.path().join("skills/foo.bundle.yaml"),
+        "schema: 1\nname: foo\ndescription: Same name.\nitems:\n  skills: [foo]\n",
+    );
+    add_direct(consumer.path(), registry.path(), "foo");
+    assert_eq!(recorded_bundles(consumer.path()), ["foo"]);
+    let entry = locked_item(consumer.path(), "foo");
+    assert!(entry.get("direct").is_none(), "{entry}");
 }

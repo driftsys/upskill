@@ -654,27 +654,28 @@ source, unless its update is skipped, and any other entry keeps its commit. If a
 recorded root bundle is missing from a directory source, for example after a
 rename, `update` drops its record, even if an item has that name, and reports
 `bundle <name> removed — no longer in source`. A member of that bundle stays
-installed when you also added it by name (the lockfile marks it `direct`), when
-another recorded bundle that stays lists it, or when an installed item requires
-it; every other member is removed (`removed — no longer in source`). The record
-goes once every member is reconciled: `update <name>` of one member keeps the
-record while another member that nothing explains stays installed, and the next
-full `update` removes that member and drops the record. A lockfile entry written
-before upskill recorded `direct` is never direct, so an item that you added by
-name before that change is removed when its bundle vanishes; run
-`upskill add <source> <item>` again to keep it. Add the renamed bundle again
-with `upskill add <source> <bundle>`. The MCP records of the bundle are kept:
-`upskill doctor` reports them, and `upskill remove-mcp <name>` removes an MCP
-server. The run reads every directory that its walk reaches (the source root and
-the directories one and two levels below it, also hidden ones; every bundle file
-below the root, outside hidden directories and symbolic links; every root of the
-dependency sources) and stops before any write when one cannot be inspected or
-when an entry file of a rule or agent cannot be read or parsed; it does not
-remove an item that it could not look up. A dependency bundle that a full update
-resolves through its roots is not looked up by name (see below). For a source
-that is not applied, only a changed commit value, or a changed `required_by`
-value, causes a lockfile write. This write is not a change: it does not count in
-the output above, and `update --dry-run` and a declined source record no commit.
+installed when the source still holds it and you also added it by name (the
+lockfile marks it `direct`), when another recorded bundle that stays lists it,
+or when an installed item requires it; every other member is removed
+(`removed — no longer in source`). The record goes once every member is
+reconciled: `update <name>` of one member keeps the record while another member
+that nothing explains stays installed, and the next full `update` removes that
+member and drops the record. A lockfile entry written before upskill recorded
+`direct` is never direct, so an item that you added by name before that change
+is removed when its bundle vanishes; run `upskill add <source> <item>` again to
+keep it. Add the renamed bundle again with `upskill add <source> <bundle>`. The
+MCP records of the bundle are kept: `upskill doctor` reports them, and
+`upskill remove-mcp <name>` removes an MCP server. The run reads every directory
+that its walk reaches (the source root and the directories one and two levels
+below it, also hidden ones; every bundle file below the root, outside hidden
+directories and symbolic links; every root of the dependency sources) and stops
+before any write when one cannot be inspected or when an entry file of a rule or
+agent cannot be read or parsed; it does not remove an item that it could not
+look up. A dependency bundle that a full update resolves through its roots is
+not looked up by name (see below). For a source that is not applied, only a
+changed commit value, or a changed `required_by` value, causes a lockfile write.
+This write is not a change: it does not count in the output above, and
+`update --dry-run` and a declined source record no commit.
 
 **Dependency bundles.** `add` records in the lockfile, for each bundle that a
 bundle's `requires:` reached, the requiring bundles (`required_by`). A bundle
