@@ -231,22 +231,11 @@ fn discover_self_entrypoints(dir: &Path, out: &mut Vec<PathBuf>) {
 }
 
 /// The item directories below `root`: `<root>/<item>/` and
-/// `<root>/<category>/<item>/`. This is the walk that `pack` uses to find
-/// items (`pipeline::iter_item_dirs`), so `lint` checks the items that `pack`
-/// would find (issue #663), except that an item in a hidden directory is
-/// skipped, as the item scan of `add` skips it. An unreadable `skills`,
-/// `rules` or `agents` directory is an error, as in `pack`.
+/// `<root>/<category>/<item>/`, hidden directories included. This is the walk
+/// that `pack` uses to find items (`pipeline::iter_item_dirs`), so `lint`
+/// checks the items that `pack` would find (issue #663).
 fn item_dirs(root: &Path) -> Result<Vec<(String, PathBuf)>> {
-    Ok(crate::pipeline::iter_item_dirs(root)?
-        .into_iter()
-        .filter(|(_, dir)| {
-            !dir.strip_prefix(root).unwrap_or(dir).components().any(|c| {
-                c.as_os_str()
-                    .to_str()
-                    .is_some_and(|name| name.starts_with('.'))
-            })
-        })
-        .collect())
+    crate::pipeline::iter_item_dirs(root)
 }
 
 /// Collect every `RULE.md`, `SKILL.md`, `AGENT.md`, `COMMAND.md`, and
