@@ -685,6 +685,27 @@ mod tests {
     }
 
     #[test]
+    fn check_hook_names_an_entry_file_found_under_another_spelling() {
+        let tmp = tempfile::tempdir().unwrap();
+        write_script(&tmp.path().join("HOOK.md"));
+        if !tmp.path().join("hook.md").is_file() {
+            // Case-sensitive filesystem: `hook.md` names no file, and
+            // `check_hook_compares_a_run_file_name_byte_for_byte` covers it.
+            return;
+        }
+        let hook: Hook = serde_yaml_ng::from_str(
+            "name: guard\ndescription: d\nevents: { post-tool: { run: hook.md } }\n",
+        )
+        .unwrap();
+        let problems = check_hook(&hook, "", tmp.path());
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert_eq!(
+            problems[0].message,
+            "event `post-tool`: run file `hook.md` is not copied by pack: it is an entry file"
+        );
+    }
+
+    #[test]
     fn check_hook_does_not_repeat_a_body_directive_error_for_each_event() {
         let tmp = tempfile::tempdir().unwrap();
         let hook: Hook = serde_yaml_ng::from_str(

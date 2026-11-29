@@ -1,7 +1,11 @@
 //! Item entry files and their kinds (format-spec §2.1).
 //!
 //! An item directory holds one entry file per item kind that it defines.
-//! This module is the one place that names those files.
+//! This module holds the one list of entry files ([`ENTRY_FILES`]) and the
+//! one function that maps an entry file name to its kind
+//! ([`EntryKind::from_file_name`]). Other literals of these names in the
+//! crate name one file for one purpose, or the subset of kinds that `add`
+//! installs.
 
 /// The kind of item that an entry file defines.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

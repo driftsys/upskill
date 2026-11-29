@@ -36,7 +36,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::lint::{FileKind, discover, is_consumer_project};
-use crate::model::{Agent, Bundle, Command, Hook, Rule, Skill};
+use crate::model::{Agent, Bundle, Command, EntryKind, Hook, Rule, Skill};
 use crate::parse::frontmatter;
 
 // ── Canonical key-order tables (mirror struct field declarations) ────
@@ -193,10 +193,7 @@ fn format_file(path: &Path) -> Result<bool> {
 /// are pure YAML (§2.2, ADR-0007), so the file
 /// content is the canonical YAML verbatim, no `---` wrapping.
 fn canonicalise(raw: &str, path: &Path) -> Result<String> {
-    let kind = path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .and_then(FileKind::from_filename)
+    let kind = FileKind::from_path(path)
         .ok_or_else(|| anyhow!("{}: unknown entrypoint filename", path.display()))?;
 
     match kind {
@@ -206,11 +203,13 @@ fn canonicalise(raw: &str, path: &Path) -> Result<String> {
                 .with_context(|| format!("validate bundle {}", path.display()))?;
             Ok(reordered)
         }
-        FileKind::Skill => canonicalise_item::<Skill>(raw, path, SKILL_KEY_ORDER),
-        FileKind::Rule => canonicalise_item::<Rule>(raw, path, RULE_KEY_ORDER),
-        FileKind::Agent => canonicalise_item::<Agent>(raw, path, AGENT_KEY_ORDER),
-        FileKind::Command => canonicalise_item::<Command>(raw, path, COMMAND_KEY_ORDER),
-        FileKind::Hook => canonicalise_item::<Hook>(raw, path, HOOK_KEY_ORDER),
+        FileKind::Entry(EntryKind::Skill) => canonicalise_item::<Skill>(raw, path, SKILL_KEY_ORDER),
+        FileKind::Entry(EntryKind::Rule) => canonicalise_item::<Rule>(raw, path, RULE_KEY_ORDER),
+        FileKind::Entry(EntryKind::Agent) => canonicalise_item::<Agent>(raw, path, AGENT_KEY_ORDER),
+        FileKind::Entry(EntryKind::Command) => {
+            canonicalise_item::<Command>(raw, path, COMMAND_KEY_ORDER)
+        }
+        FileKind::Entry(EntryKind::Hook) => canonicalise_item::<Hook>(raw, path, HOOK_KEY_ORDER),
     }
 }
 
@@ -734,6 +733,53 @@ mod tests {
         let d = yaml.find("description:").unwrap();
         let l = yaml.find("license:").unwrap();
         assert!(s < n && n < d && d < l, "wrong order:\n{yaml}");
+    }
+
+    /// The frontmatter of `out`, without the `---` lines.
+    fn frontmatter_of(out: &str) -> &str {
+        &out[4..out[4..].find("\n---\n").unwrap() + 4]
+    }
+
+    #[test]
+    fn canonicalise_uses_the_rule_key_order_for_rule_md() {
+        // Only the rule key order places `scope` before `metadata`.
+        let raw = concat!(
+            "---\n",
+            "schema: 1\n",
+            "description: a rule.\n",
+            "metadata:\n",
+            "  version: 1.0.0\n",
+            "scope:\n",
+            "  paths:\n",
+            "    - src/**\n",
+            "---\n",
+            "body\n",
+        );
+        let out = canonicalise(raw, Path::new("r/RULE.md")).unwrap();
+        let yaml = frontmatter_of(&out);
+        let scope = yaml.find("scope:").unwrap();
+        let metadata = yaml.find("metadata:").unwrap();
+        assert!(scope < metadata, "rule key order not used:\n{yaml}");
+    }
+
+    #[test]
+    fn canonicalise_uses_the_agent_key_order_for_agent_md() {
+        // Only the agent key order places `mode` before `metadata`.
+        let raw = concat!(
+            "---\n",
+            "schema: 1\n",
+            "description: an agent.\n",
+            "metadata:\n",
+            "  version: 1.0.0\n",
+            "mode: subagent\n",
+            "---\n",
+            "body\n",
+        );
+        let out = canonicalise(raw, Path::new("a/AGENT.md")).unwrap();
+        let yaml = frontmatter_of(&out);
+        let mode = yaml.find("mode:").unwrap();
+        let metadata = yaml.find("metadata:").unwrap();
+        assert!(mode < metadata, "agent key order not used:\n{yaml}");
     }
 
     #[test]

@@ -154,11 +154,9 @@ pub(crate) fn is_consumer_project(root: &Path) -> bool {
 /// validator and the frontmatter parser to use. Shared with `crate::fmt`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FileKind {
-    Skill,
-    Rule,
-    Agent,
-    Command,
-    Hook,
+    /// An item entry file (`RULE.md`, `SKILL.md`, ...).
+    Entry(EntryKind),
+    /// A `*.bundle.yaml` file.
     Bundle,
 }
 
@@ -167,22 +165,18 @@ impl FileKind {
     /// when `name` is neither.
     pub(crate) fn from_filename(name: &str) -> Option<Self> {
         match EntryKind::from_file_name(name) {
-            Some(kind) => Some(kind.into()),
+            Some(kind) => Some(Self::Entry(kind)),
             None if name.ends_with(crate::parse::bundle::BUNDLE_SUFFIX) => Some(Self::Bundle),
             None => None,
         }
     }
-}
 
-impl From<EntryKind> for FileKind {
-    fn from(kind: EntryKind) -> Self {
-        match kind {
-            EntryKind::Rule => Self::Rule,
-            EntryKind::Skill => Self::Skill,
-            EntryKind::Agent => Self::Agent,
-            EntryKind::Command => Self::Command,
-            EntryKind::Hook => Self::Hook,
-        }
+    /// [`FileKind::from_filename`] of the file name of `path`; `None` when
+    /// `path` has no file name or the name is not UTF-8.
+    pub(crate) fn from_path(path: &Path) -> Option<Self> {
+        path.file_name()
+            .and_then(|n| n.to_str())
+            .and_then(Self::from_filename)
     }
 }
 
@@ -197,11 +191,7 @@ impl From<EntryKind> for FileKind {
 pub(crate) fn discover(root: &Path) -> Result<Vec<PathBuf>> {
     let mut out = Vec::new();
     if root.is_file() {
-        if root
-            .file_name()
-            .and_then(|n| n.to_str())
-            .is_some_and(|name| FileKind::from_filename(name).is_some())
-        {
+        if FileKind::from_path(root).is_some() {
             out.push(root.to_path_buf());
         }
         return Ok(out);
@@ -308,13 +298,10 @@ fn walk_bundles_inner(root: &Path, out: &mut Vec<PathBuf>, is_root: bool) -> Res
 /// `out`.
 fn check_file(file: &Path, out: &mut Vec<Finding>) -> Result<()> {
     let raw = fs::read_to_string(file).with_context(|| format!("read {}", file.display()))?;
-    let kind = file
-        .file_name()
-        .and_then(|n| n.to_str())
-        .and_then(FileKind::from_filename)
+    let kind = FileKind::from_path(file)
         .ok_or_else(|| anyhow!("{}: unknown entrypoint filename", file.display()))?;
 
-    if kind == FileKind::Command && file.with_file_name("SKILL.md").is_file() {
+    if kind == FileKind::Entry(EntryKind::Command) && file.with_file_name("SKILL.md").is_file() {
         let dir = item_dir_name(file).unwrap_or_default();
         out.push(Finding {
             rule_id: "command-with-skill",
@@ -346,7 +333,7 @@ fn check_file(file: &Path, out: &mut Vec<Finding>) -> Result<()> {
         }
     };
 
-    if let FileKind::Hook = kind {
+    if let FileKind::Entry(EntryKind::Hook) = kind {
         let (hook, _) = frontmatter::parse::<Hook>(&raw)?;
         let absolute =
             fs::canonicalize(file).with_context(|| format!("resolve {}", file.display()))?;
@@ -388,23 +375,23 @@ fn check_file(file: &Path, out: &mut Vec<Finding>) -> Result<()> {
 /// body-rules become no-ops.
 fn parse_kind(raw: &str, kind: FileKind) -> Result<(Option<String>, &str)> {
     match kind {
-        FileKind::Skill => {
+        FileKind::Entry(EntryKind::Skill) => {
             let (item, body) = frontmatter::parse::<Skill>(raw)?;
             Ok((item.name, body))
         }
-        FileKind::Rule => {
+        FileKind::Entry(EntryKind::Rule) => {
             let (item, body) = frontmatter::parse::<Rule>(raw)?;
             Ok((item.name, body))
         }
-        FileKind::Agent => {
+        FileKind::Entry(EntryKind::Agent) => {
             let (item, body) = frontmatter::parse::<Agent>(raw)?;
             Ok((item.name, body))
         }
-        FileKind::Command => {
+        FileKind::Entry(EntryKind::Command) => {
             let (item, body) = frontmatter::parse::<Command>(raw)?;
             Ok((Some(item.name), body))
         }
-        FileKind::Hook => {
+        FileKind::Entry(EntryKind::Hook) => {
             let (item, body) = frontmatter::parse::<Hook>(raw)?;
             Ok((item.name, body))
         }
@@ -467,7 +454,7 @@ fn check_name_matches_dir(file: &Path, name: Option<&str>, kind: FileKind, out: 
                 });
             }
         }
-        FileKind::Skill | FileKind::Command => {
+        FileKind::Entry(EntryKind::Skill | EntryKind::Command) => {
             let Some(name) = name else {
                 return;
             };
@@ -481,7 +468,7 @@ fn check_name_matches_dir(file: &Path, name: Option<&str>, kind: FileKind, out: 
                     path: file.to_path_buf(),
                     line: None,
                     message: match kind {
-                        FileKind::Command => format!(
+                        FileKind::Entry(EntryKind::Command) => format!(
                             "command `name: {name}` must equal directory `{dir}`"
                         ),
                         _ => format!(
@@ -491,7 +478,7 @@ fn check_name_matches_dir(file: &Path, name: Option<&str>, kind: FileKind, out: 
                 });
             }
         }
-        FileKind::Rule | FileKind::Agent | FileKind::Hook => {}
+        FileKind::Entry(EntryKind::Rule | EntryKind::Agent | EntryKind::Hook) => {}
     }
 }
 
@@ -693,6 +680,52 @@ mod tests {
             report.findings
         );
         assert_eq!(report.files_checked, 1);
+    }
+
+    #[test]
+    fn lint_checks_hook_md_in_an_item_dir_passed_as_root() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("guard");
+        write(
+            &dir.join("HOOK.md"),
+            "---\nschema: 1\nname: guard\ndescription: d\nevents:\n  session-start:\n---\nText.\n",
+        );
+        let report = lint(&[dir], false).unwrap();
+        assert_eq!(report.files_checked, 1, "{:?}", report.findings);
+    }
+
+    #[test]
+    fn lint_parses_rule_md_with_the_rule_model() {
+        // `scope` must be a map for a rule; another model would keep the
+        // integer as an unknown key.
+        let tmp = tempfile::tempdir().unwrap();
+        write(
+            &tmp.path().join("r/RULE.md"),
+            "---\nschema: 1\ndescription: a rule.\nscope: 5\n---\nText.\n",
+        );
+        let report = lint(&[tmp.path().to_path_buf()], false).unwrap();
+        assert!(
+            report.findings.iter().any(|f| f.rule_id == "frontmatter"),
+            "{:?}",
+            report.findings
+        );
+    }
+
+    #[test]
+    fn lint_parses_agent_md_with_the_agent_model() {
+        // `mode` must be a known agent mode; another model would keep the
+        // value as an unknown key.
+        let tmp = tempfile::tempdir().unwrap();
+        write(
+            &tmp.path().join("a/AGENT.md"),
+            "---\nschema: 1\ndescription: an agent.\nmode: bogus\n---\nText.\n",
+        );
+        let report = lint(&[tmp.path().to_path_buf()], false).unwrap();
+        assert!(
+            report.findings.iter().any(|f| f.rule_id == "frontmatter"),
+            "{:?}",
+            report.findings
+        );
     }
 
     #[test]
