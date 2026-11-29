@@ -2941,6 +2941,78 @@ mod tests {
         lock
     }
 
+    fn opencode_plugin(bundle: &str, status: &str) -> crate::lockfile::LockedPlugin {
+        serde_json::from_value(serde_json::json!({
+            "name": "p",
+            "client": "opencode",
+            "identifier": "file:///plugin.js",
+            "bundle": bundle,
+            "status": status,
+        }))
+        .unwrap()
+    }
+
+    fn project_with_plugin_uri() -> (tempfile::TempDir, ScopeRoot) {
+        let tmp = tempfile::tempdir().unwrap();
+        let at = ScopeRoot {
+            scope: Scope::Project,
+            root: tmp.path().to_path_buf(),
+        };
+        let _ = crate::ancillary::write_opencode_plugin_uri(
+            &at.root,
+            crate::plugin::PluginScope::of(at.scope),
+            "file:///plugin.js",
+        );
+        (tmp, at)
+    }
+
+    fn plugin_uri_listed(at: &ScopeRoot) -> bool {
+        crate::ancillary::opencode_plugin_listed(
+            &at.root,
+            crate::plugin::PluginScope::of(at.scope),
+            "file:///plugin.js",
+        )
+    }
+
+    /// A staying record of the same opencode plugin that was not installed
+    /// (skipped) does not keep the config entry of a dropped installed one.
+    #[test]
+    fn drop_bundle_plugins_removes_the_uri_when_only_a_skipped_record_stays() {
+        let (_tmp, at) = project_with_plugin_uri();
+        let mut lock = crate::lockfile::Lockfile::new();
+        lock.plugins.push(opencode_plugin("gone", "installed"));
+        lock.plugins.push(opencode_plugin("stays", "skipped"));
+        drop_bundle_plugins(&at, &mut lock, &["gone".to_string()]);
+        assert!(!plugin_uri_listed(&at));
+        assert_eq!(lock.plugins.len(), 1);
+        assert_eq!(lock.plugins[0].bundle, "stays");
+    }
+
+    /// A vanished bundle whose name a bundle of another source also has: its
+    /// record is dropped, and the plugin records of that name stay.
+    #[test]
+    fn drop_vanished_bundles_keeps_the_plugins_of_a_same_name_bundle_of_another_source() {
+        let (_tmp, at) = project_with_plugin_uri();
+        let mut lock = lock_with_bundle("local:/one", None);
+        lock.bundles.push(crate::lockfile::LockedBundle {
+            name: "oc".into(),
+            source: "local:/two".into(),
+            git_ref: None,
+            items: vec![],
+            kinds: vec![],
+            required_by: vec![],
+        });
+        lock.plugins.push(opencode_plugin("oc", "installed"));
+        lock.save(&at.root).unwrap();
+        let dropped = drop_vanished_bundles(&at, "local:/one", &["oc".to_string()]).unwrap();
+        assert_eq!(dropped, ["oc"]);
+        let lock = crate::lockfile::Lockfile::load(&at.root).unwrap();
+        assert_eq!(lock.bundles.len(), 1);
+        assert_eq!(lock.bundles[0].source, "local:/two");
+        assert_eq!(lock.plugins.len(), 1);
+        assert!(plugin_uri_listed(&at));
+    }
+
     #[test]
     fn remove_mcp_command_quotes_the_name_and_separates_a_leading_dash() {
         assert_eq!(
