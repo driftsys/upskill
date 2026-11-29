@@ -1,7 +1,7 @@
 //! Hook body sections and validation shared by author commands.
 
 use crate::generate::{Client, directives};
-use crate::lint::ENTRYPOINTS;
+use crate::model::ENTRY_FILES;
 use crate::model::hook::is_run_file_name;
 use crate::model::{Hook, HookEvent, Matcher};
 use crate::pipeline::filter_ignored;
@@ -255,7 +255,7 @@ pub fn check_hook(hook: &Hook, body: &str, dir: &Path) -> Vec<HookProblem> {
                         "`run: {run}` must be the name of one file in the item directory, without a path or arguments"
                     ),
                 );
-            } else if ENTRYPOINTS.contains(&run) {
+            } else if ENTRY_FILES.contains(&run) {
                 push(
                     "hook-run",
                     None,
@@ -290,7 +290,7 @@ pub fn check_hook(hook: &Hook, body: &str, dir: &Path) -> Vec<HookProblem> {
             } else if let Some(actual) = case_mismatch(dir, run) {
                 // A case-insensitive filesystem finds the file under another
                 // spelling, but pack copies it under its real name.
-                let message = if ENTRYPOINTS.contains(&actual.as_str()) {
+                let message = if ENTRY_FILES.contains(&actual.as_str()) {
                     format!(
                         "event `{key}`: run file `{run}` is not copied by pack: it is an entry file"
                     )
@@ -682,6 +682,27 @@ mod tests {
             assert_eq!(problems.len(), 1, "{run}: {problems:?}");
             assert_eq!(problems[0].rule_id, "hook-run", "{run}");
         }
+    }
+
+    #[test]
+    fn check_hook_names_an_entry_file_found_under_another_spelling() {
+        let tmp = tempfile::tempdir().unwrap();
+        write_script(&tmp.path().join("HOOK.md"));
+        if !tmp.path().join("hook.md").is_file() {
+            // Case-sensitive filesystem: `hook.md` names no file, and
+            // `check_hook_compares_a_run_file_name_byte_for_byte` covers it.
+            return;
+        }
+        let hook: Hook = serde_yaml_ng::from_str(
+            "name: guard\ndescription: d\nevents: { post-tool: { run: hook.md } }\n",
+        )
+        .unwrap();
+        let problems = check_hook(&hook, "", tmp.path());
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert_eq!(
+            problems[0].message,
+            "event `post-tool`: run file `hook.md` is not copied by pack: it is an entry file"
+        );
     }
 
     #[test]
