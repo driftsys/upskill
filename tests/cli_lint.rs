@@ -1006,3 +1006,58 @@ fn lint_skips_an_unreadable_directory_in_the_source() {
         .success()
         .stdout(predicates::str::contains("2 file(s) checked"));
 }
+
+/// Issue #663: `lint` checks the items that `pack` finds one category level
+/// down (`<dir>/items/<name>/`), not only the bundle file at the root.
+#[test]
+fn lint_checks_items_in_a_category_directory() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    let source = tmp.path().join("reg");
+    write(
+        &source.join("items/good/SKILL.md"),
+        "---\nname: good\ndescription: Skill good.\n---\n\nBody.\n",
+    );
+    write(
+        &source.join("items/bad/SKILL.md"),
+        "---\nname: other\ndescription: Skill bad.\n---\n\nBody.\n",
+    );
+    write(
+        &source.join("reg.bundle.yaml"),
+        "schema: 1\nname: reg\ndescription: bundle reg.\nitems:\n  skills:\n    - good\n",
+    );
+    common::upskill_cmd(&home)
+        .current_dir(tmp.path())
+        .args(["lint", source.to_str().unwrap()])
+        .assert()
+        .failure()
+        .stdout(predicates::str::contains("3 file(s) checked"))
+        .stdout(predicates::str::contains("name-matches-dir"))
+        .stdout(predicates::str::contains("items/bad/SKILL.md"));
+}
+
+/// Issue #663: the `name-collision` check also sees an item in a category
+/// directory.
+#[test]
+fn lint_reports_a_bundle_name_that_collides_with_an_item_in_a_category_directory() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    let source = tmp.path().join("reg");
+    write(
+        &source.join("items/dup/SKILL.md"),
+        "---\nname: dup\ndescription: Skill dup.\n---\n\nBody.\n",
+    );
+    write(
+        &source.join("dup.bundle.yaml"),
+        "schema: 1\nname: dup\ndescription: bundle dup.\nitems:\n  skills:\n    - dup\n",
+    );
+    common::upskill_cmd(&home)
+        .current_dir(tmp.path())
+        .args(["lint", source.to_str().unwrap()])
+        .assert()
+        .failure()
+        .stdout(predicates::str::contains("name-collision"))
+        .stdout(predicates::str::contains("collides with skill 'dup'"));
+}

@@ -182,8 +182,10 @@ impl FileKind {
 
 /// Walk `root` (file or directory) and return every entrypoint file
 /// the lint should inspect. SSOT items are detected by the
-/// `<root>/<name>/<KIND>.md` layout per format-spec §2.1; bundles by
-/// the `*.bundle.yaml` suffix. Shared with `crate::fmt`.
+/// `<root>/<name>/<KIND>.md` and `<root>/<category>/<name>/<KIND>.md`
+/// layouts (format-spec §2.1, §2.2), the same walk that `pack` uses;
+/// bundles by the `*.bundle.yaml` suffix at any depth. Shared with
+/// `crate::fmt`.
 ///
 /// When `root` is itself an item directory (directly contains
 /// `RULE.md`/`SKILL.md`/`AGENT.md`/`COMMAND.md`/`HOOK.md`), those files are
@@ -212,7 +214,7 @@ pub(crate) fn discover(root: &Path) -> Result<Vec<PathBuf>> {
     // above; still walk subdirectories so a mixed layout works (e.g. a
     // registry root that also happens to contain a bundle).
     discover_items(root, &mut out)?;
-    walk_bundles(root, &mut out)?;
+    out.extend(crate::parse::bundle::bundle_files(root)?);
     Ok(out)
 }
 
@@ -228,68 +230,16 @@ fn discover_self_entrypoints(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// Walk one level deep under `root`, collecting every `RULE.md`,
-/// `SKILL.md`, `AGENT.md`, `COMMAND.md`, and `HOOK.md` found in a subdirectory.
-/// Hidden directories are skipped. A single item directory may contribute
+/// Collect every `RULE.md`, `SKILL.md`, `AGENT.md`, `COMMAND.md`, and
+/// `HOOK.md` of the item directories below `root`: `<root>/<item>/` and
+/// `<root>/<category>/<item>/`. This is the walk that `pack` and `add` use to
+/// find items (`pipeline::iter_item_dirs`), so `lint` checks the items that
+/// `pack` would find (issue #663). A single item directory may contribute
 /// more than one entrypoint when it holds multiple co-located kinds
 /// (format-spec §2.1).
 fn discover_items(root: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
-    for entry in fs::read_dir(root)
-        .with_context(|| format!("read {}", root.display()))?
-        .flatten()
-    {
-        let path = entry.path();
-        if !path.is_dir() {
-            continue;
-        }
-        if path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .is_some_and(|n| n.starts_with('.'))
-        {
-            continue;
-        }
-        for entrypoint in ENTRY_FILES {
-            let entry_path = path.join(entrypoint);
-            if entry_path.is_file() {
-                out.push(entry_path);
-            }
-        }
-    }
-    Ok(())
-}
-
-/// Recurse into `root` looking for `*.bundle.yaml` files. Skips hidden
-/// directories (`.git`, `.upskill-…`, etc.) so the scan stays cheap.
-/// A subdirectory that cannot be read is skipped; an unreadable `root` is an
-/// error (same rule as `parse::bundle`, issue #617).
-fn walk_bundles(root: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
-    walk_bundles_inner(root, out, true)
-}
-
-fn walk_bundles_inner(root: &Path, out: &mut Vec<PathBuf>, is_root: bool) -> Result<()> {
-    let entries = match fs::read_dir(root) {
-        Ok(entries) => entries,
-        Err(_) if !is_root => return Ok(()),
-        Err(e) => return Err(e).with_context(|| format!("read {}", root.display())),
-    };
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        let name_str = name.to_string_lossy();
-        if name_str.starts_with('.') {
-            continue;
-        }
-        let path = entry.path();
-        if path.is_dir() {
-            walk_bundles_inner(&path, out, false)?;
-        } else if path.is_file()
-            && path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|filename| filename.ends_with(crate::parse::bundle::BUNDLE_SUFFIX))
-        {
-            out.push(path);
-        }
+    for (_, dir) in crate::pipeline::iter_item_dirs(root)? {
+        discover_self_entrypoints(&dir, out);
     }
     Ok(())
 }
@@ -577,42 +527,36 @@ fn check_body_format(file: &Path, frontmatter: &str, body: &str, out: &mut Vec<F
 }
 
 /// Cross-file lint: detect when a bundle's `name:` collides with an item
-/// directory name in the same registry.
+/// directory name in the same registry. Items are found with the walk of
+/// [`discover_items`].
 fn check_bundle_item_name_collisions(root: &Path, out: &mut Vec<Finding>) -> Result<()> {
-    // Collect item names (directories containing SKILL.md/RULE.md/AGENT.md).
-    let mut item_names: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
-    if let Ok(entries) = fs::read_dir(root) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if !path.is_dir() {
-                continue;
-            }
-            let dirname = entry.file_name().to_string_lossy().to_string();
-            if dirname.starts_with('.') {
-                continue;
-            }
-            if path.join("SKILL.md").is_file()
-                || path.join("RULE.md").is_file()
-                || path.join("AGENT.md").is_file()
-            {
-                item_names.insert(dirname);
-            }
-        }
+    // Item names (directories containing SKILL.md/RULE.md/AGENT.md), with the
+    // kind used in the message.
+    let mut items: std::collections::BTreeMap<String, &'static str> =
+        std::collections::BTreeMap::new();
+    for (name, dir) in crate::pipeline::iter_item_dirs(root).unwrap_or_default() {
+        let kind = if dir.join("SKILL.md").is_file() {
+            "skill"
+        } else if dir.join("RULE.md").is_file() {
+            "rule"
+        } else if dir.join("AGENT.md").is_file() {
+            "agent"
+        } else {
+            continue;
+        };
+        items.entry(name).or_insert(kind);
     }
 
-    if item_names.is_empty() {
+    if items.is_empty() {
         return Ok(());
     }
 
-    // Discover bundles and check for collisions.
-    let mut bundle_files: Vec<PathBuf> = Vec::new();
-    walk_bundles(root, &mut bundle_files)?;
-
-    for bundle_path in bundle_files {
+    for bundle_path in crate::parse::bundle::bundle_files(root)? {
         let raw = fs::read_to_string(&bundle_path)
             .with_context(|| format!("read {}", bundle_path.display()))?;
-        if let Some(name) = extract_bundle_name(&raw).filter(|name| item_names.contains(name)) {
-            let item_kind = detect_item_kind(root, &name);
+        if let Some((name, item_kind)) =
+            extract_bundle_name(&raw).and_then(|name| items.get_key_value(&name))
+        {
             out.push(Finding {
                 rule_id: "name-collision",
                 severity: Severity::Error,
@@ -633,20 +577,6 @@ fn check_bundle_item_name_collisions(root: &Path, out: &mut Vec<Finding>) -> Res
 fn extract_bundle_name(raw: &str) -> Option<String> {
     let parsed: Result<crate::model::Bundle, _> = serde_yaml_ng::from_str(raw);
     parsed.ok().map(|b| b.name)
-}
-
-/// Detect what kind of item a name corresponds to, for error messages.
-fn detect_item_kind(root: &Path, name: &str) -> &'static str {
-    let dir = root.join(name);
-    if dir.join("SKILL.md").is_file() {
-        "skill"
-    } else if dir.join("RULE.md").is_file() {
-        "rule"
-    } else if dir.join("AGENT.md").is_file() {
-        "agent"
-    } else {
-        "item"
-    }
 }
 
 #[cfg(test)]

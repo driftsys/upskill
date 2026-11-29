@@ -659,7 +659,7 @@ fn is_kind_dir(path: &Path) -> bool {
 /// `kind_root` that cannot be listed is an error, and so is a category
 /// directory that cannot be listed when `kind_root` is a kind directory
 /// (see [`is_kind_dir`]); other unreadable directories are skipped.
-pub(super) fn iter_item_dirs(kind_root: &Path) -> Result<Vec<(String, PathBuf)>> {
+pub(crate) fn iter_item_dirs(kind_root: &Path) -> Result<Vec<(String, PathBuf)>> {
     walk_item_dirs(kind_root, false)
 }
 

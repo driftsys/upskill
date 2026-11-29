@@ -1843,6 +1843,12 @@ upskill lint my-skill/      # lint a single item directory
 upskill lint --strict       # CI mode: warnings become errors
 ```
 
+A directory path is searched the way `pack` and `add` search a source: `lint`
+checks the entry files of the path itself, of each item directory below it
+(`<path>/<item>/`), and of each item directory one category level down
+(`<path>/<category>/<item>/`, for example `items/<name>/`). It finds bundle
+files at any depth, except in hidden directories. `fmt` uses the same search.
+
 ### `upskill fmt [paths...]`
 
 Canonicalise YAML frontmatter (key order, indentation, alphabetised unknown
