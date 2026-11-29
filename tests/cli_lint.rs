@@ -1249,3 +1249,110 @@ fn lint_name_collision_names_a_skill_by_its_folder() {
         .failure()
         .stdout(predicates::str::contains("collides with skill 'folder'"));
 }
+
+/// Issue #642: `lint` reports each name in `items` of a bundle that resolves
+/// to no item directory, matched as `add` matches it: a skill or command by
+/// its folder, a rule or agent by its frontmatter `name`, and a name only by
+/// an item of its own kind. The bundle is in `bundles/` and the items in
+/// `skills/`; relative paths to the registry, to `bundles/` and to the
+/// bundle file, and absolute paths to the registry and to the bundle file,
+/// give the same findings, and a valid bundle gives none.
+#[test]
+fn lint_reports_a_bundle_item_that_no_item_directory_provides() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    let source = tmp.path().join("reg");
+    for (rel, body) in [
+        ("skills/alpha/SKILL.md", "name: alpha"),
+        ("skills/skdir/SKILL.md", "name: other"),
+        ("skills/folder/RULE.md", "name: declared"),
+        ("skills/agdir/AGENT.md", "name: agname"),
+    ] {
+        write(
+            &source.join(rel),
+            &format!("---\n{body}\ndescription: An item.\n---\n\nBody.\n"),
+        );
+    }
+    write(
+        &source.join("bundles/b.bundle.yaml"),
+        "schema: 1\nname: b\ndescription: bundle b.\nitems:\n  skills: [alpha, skdir, other]\n  rules: [declared, folder]\n  agents: [agname, agdir]\n  commands: [alpha, nocmd]\n  hooks: [nohook]\n",
+    );
+    write(
+        &source.join("bundles/g.bundle.yaml"),
+        "schema: 1\nname: g\ndescription: bundle g.\nitems:\n  skills: [alpha, skdir]\n  rules: [declared]\n  agents: [agname]\n",
+    );
+    let bundle = Path::new("bundles").join("b.bundle.yaml");
+    let absolute = source.join(&bundle);
+    let paths: [&Path; 5] = [
+        Path::new("."),
+        Path::new("bundles"),
+        &bundle,
+        &source,
+        &absolute,
+    ];
+    for path in paths {
+        let assert = common::upskill_cmd(&home)
+            .current_dir(&source)
+            .args(["lint", path.to_str().unwrap()])
+            .assert()
+            .failure();
+        let stdout = String::from_utf8(assert.get_output().stdout.clone()).unwrap();
+        let reported: Vec<&str> = stdout
+            .lines()
+            .filter(|line| line.contains("[bundle-item]"))
+            .collect();
+        for missing in [
+            "rule 'folder'",
+            "skill 'other'",
+            "agent 'agdir'",
+            "command 'alpha'",
+            "command 'nocmd'",
+            "hook 'nohook'",
+        ] {
+            assert!(
+                reported
+                    .iter()
+                    .any(|line| line.contains(&format!("bundle 'b' lists {missing}"))),
+                "{missing} not reported for {}:\n{stdout}",
+                path.display()
+            );
+        }
+        assert_eq!(reported.len(), 6, "{}:\n{stdout}", path.display());
+    }
+    common::upskill_cmd(&home)
+        .current_dir(source.join("bundles"))
+        .args(["lint", "g.bundle.yaml"])
+        .assert()
+        .success()
+        .stdout(predicates::str::contains("1 file(s) checked, 0 findings"));
+}
+
+/// Issue #642: `lint` searches the registry root that `add <bundle file>`
+/// uses. For a bundle in a hidden directory whose tree holds no item, that
+/// root is the directory that holds its `bundles` directory, not an ancestor
+/// with items, so an item of that ancestor does not resolve the name.
+#[test]
+fn lint_uses_the_registry_root_of_add_for_a_bundle_file_in_a_hidden_directory() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    let source = tmp.path().join("reg");
+    write(
+        &source.join("skills/alpha/SKILL.md"),
+        "---\nname: alpha\ndescription: Skill alpha.\n---\n\nBody.\n",
+    );
+    let bundle = source.join(".grp/bundles/b.bundle.yaml");
+    write(
+        &bundle,
+        "schema: 1\nname: b\ndescription: bundle b.\nitems:\n  skills: [alpha]\n",
+    );
+    common::upskill_cmd(&home)
+        .current_dir(&source)
+        .args(["lint", bundle.to_str().unwrap()])
+        .assert()
+        .failure()
+        .stdout(predicates::str::contains(
+            "[bundle-item] bundle 'b' lists skill 'alpha'",
+        ));
+}

@@ -4157,3 +4157,43 @@ fn add_of_a_bundle_that_lists_an_item_of_its_name_does_not_record_the_item_direc
     let entry = locked_item(consumer.path(), "foo");
     assert!(entry.get("direct").is_none(), "{entry}");
 }
+
+/// Issue #642: a bundle that lists an item that no item directory of its
+/// source provides stops `update`, and the installed items stay.
+#[test]
+fn update_stops_when_the_bundle_lists_an_item_that_no_item_directory_provides() {
+    let consumer = tempfile::tempdir().unwrap();
+    let registry = tempfile::tempdir().unwrap();
+    setup_kind_registry(registry.path());
+    add_named_bundle(consumer.path(), registry.path(), &[]);
+    let lock = consumer.path().join(".upskill-lock.json");
+    let lock_before = fs::read(&lock).unwrap();
+    write_kind_bundle(registry.path(), true);
+    common::upskill_cmd(&fake_home(consumer.path()))
+        .current_dir(consumer.path())
+        .args(["update", "--yes", "--project"])
+        .assert()
+        .failure()
+        .stderr(predicates::str::contains(
+            "bundle `bun` lists items that no item directory",
+        ))
+        .stderr(predicates::str::contains("provides: rule `r2`"));
+    assert_eq!(fs::read(&lock).unwrap(), lock_before);
+    assert!(!consumer.path().join(".claude/rules/r2.md").exists());
+    assert!(consumer.path().join(".claude/rules/r.md").exists());
+    assert!(consumer.path().join(".claude/skills/a/SKILL.md").exists());
+}
+
+/// Issue #642: a listed item that the record excludes is not checked, so
+/// `update` goes on when the source deletes it.
+#[test]
+fn update_accepts_a_listed_item_that_the_record_excludes_and_the_source_deleted() {
+    let consumer = tempfile::tempdir().unwrap();
+    let registry = tempfile::tempdir().unwrap();
+    setup_kind_registry(registry.path());
+    add_named_bundle(consumer.path(), registry.path(), &["--exclude", "r"]);
+    fs::remove_dir_all(registry.path().join("r")).unwrap();
+    update_named_bundle(consumer.path());
+    assert!(consumer.path().join(".claude/skills/a/SKILL.md").exists());
+    assert!(!consumer.path().join(".claude/rules/r.md").exists());
+}

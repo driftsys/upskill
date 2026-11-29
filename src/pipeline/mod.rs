@@ -55,9 +55,12 @@ pub use bundle_plan::{
 pub use check::{
     CheckedSource, GitRemote, LookupError, RemoteLookup, ScopedCheck, SourceStatus, check_scopes,
 };
-pub(crate) use discovery::{iter_item_dirs, normalize_lexically, probe_effective_name};
+pub(crate) use discovery::{
+    iter_item_dirs, normalize_lexically, probe_effective_name, unresolved_bundle_items,
+};
 pub use git::{FetchedSource, fetch_ssot, install_from_git_url, install_from_source};
 pub(crate) use hash::hash_item_dir;
+pub(crate) use install::bundle_file_root;
 pub use install::install_from_local_path;
 pub use lifecycle::{doctor, doctor_scopes, installed_names, list, list_scopes, remove, update};
 pub use report::*;

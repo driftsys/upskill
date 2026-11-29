@@ -729,6 +729,54 @@ fn walk_item_dirs(kind_root: &Path, strict: bool) -> Result<Vec<(String, PathBuf
     Ok(out)
 }
 
+/// The names that `items` lists and that no item directory under `root`
+/// provides, as `(kind, name)` pairs in list order (issue #642). Item
+/// directories are found with [`iter_item_dirs`], the walk of the install and
+/// of `pack`. A skill or command is named by its folder; a rule, agent or hook
+/// by its frontmatter `name` when present, else by its folder.
+pub(crate) fn unresolved_bundle_items(
+    root: &Path,
+    items: &crate::model::BundleItems,
+) -> Result<Vec<(&'static str, String)>> {
+    let mut provided: std::collections::BTreeSet<(&'static str, String)> =
+        std::collections::BTreeSet::new();
+    for (folder, dir) in iter_item_dirs(root)? {
+        for (file, kind, by_folder) in [
+            ("RULE.md", "rule", false),
+            ("SKILL.md", "skill", true),
+            ("AGENT.md", "agent", false),
+            ("COMMAND.md", "command", true),
+            ("HOOK.md", "hook", false),
+        ] {
+            let entry = dir.join(file);
+            if !entry.is_file() {
+                continue;
+            }
+            let name = if by_folder {
+                folder.clone()
+            } else {
+                probe_effective_name(&entry, ItemKind::Rule, &folder)
+            };
+            provided.insert((kind, name));
+        }
+    }
+    let mut out = Vec::new();
+    for (kind, names) in [
+        ("rule", &items.rules),
+        ("skill", &items.skills),
+        ("agent", &items.agents),
+        ("command", &items.commands),
+        ("hook", &items.hooks),
+    ] {
+        for name in names {
+            if !provided.contains(&(kind, name.clone())) {
+                out.push((kind, name.clone()));
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// The first item directory named `name` that holds a `COMMAND.md`.
 pub(super) fn find_command_dir(root: &Path, name: &str) -> Result<Option<PathBuf>> {
     Ok(iter_item_dirs(root)?

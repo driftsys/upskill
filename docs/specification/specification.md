@@ -944,8 +944,14 @@ behaviour:
 
 - **Items.** Every entry in `items.rules`, `items.skills`, `items.agents` is
   resolved against the same source repository and installed. Entries of
-  `items.commands` and `items.hooks` are not installed. Each distinct name per
-  kind of the resolved bundles is counted on stderr, for example:
+  `items.commands` and `items.hooks` are not installed. `add`, `update` and
+  `pack` fail before any write when a bundle of the resolved closure lists a
+  name, of any of the five kinds, that no item directory of its source provides,
+  and the message names each one (issue #642). A skill or command is matched by
+  its folder name, a rule, agent or hook by its frontmatter `name` when present,
+  else by its folder name. A name that the run or the lockfile record excludes
+  is not checked. Each distinct name per kind of the resolved bundles is counted
+  on stderr, for example:
 
   ```text
   skipped N command item(s), M hook item(s): only `upskill pack` writes them

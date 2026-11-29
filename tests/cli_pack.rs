@@ -1102,8 +1102,8 @@ fn pack_refuses_a_listed_command_without_a_command_md() {
         &f,
         "missing",
         &[
-            "command `missing` of bundle `missing`",
-            "no directory `missing` with a COMMAND.md",
+            "bundle `missing` lists items that no item directory",
+            "provides: command `missing`",
         ],
     );
 }
@@ -1592,7 +1592,10 @@ fn pack_refuses_a_listed_hook_without_a_hook_md() {
     f.hook_bundle("missinghook", "missing", "");
     f.hook_error(
         "missinghook",
-        &["no directory with a HOOK.md for the hook `missing`"],
+        &[
+            "bundle `missinghook` lists items that no item directory",
+            "provides: hook `missing`",
+        ],
     );
 }
 
