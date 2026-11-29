@@ -1406,7 +1406,8 @@ fn repair_missing_plugins(
 ///    lockfile entry of the source that the source no longer contains
 ///    through `plan_removal`, as a [`PreviewAction::Remove`] item; and
 ///    [`SourcePreview::vanished_bundles`], the recorded bundles that the
-///    source no longer holds.
+///    source no longer holds and whose records the apply drops
+///    (`droppable_vanished`).
 /// 5. `observer.preview` decides. With `dry_run`, the decision is ignored
 ///    and nothing is applied.
 /// 6. On [`SourceDecision::Apply`]: `PreparedInstall::commit` decides the
@@ -1592,7 +1593,8 @@ pub fn update(
     // it, or, when no plan provides it, the group of a root source, which
     // removes it. Each entry carries the union of the root sources of every
     // dependency bundle that lists it. An entry that a bundle resolved as a
-    // root also lists stays in its group.
+    // root also lists stays in its group, and a direct entry never leaves
+    // its group.
     let mut dependency_entries: Vec<(
         crate::lockfile::LockedItem,
         std::collections::BTreeSet<String>,
@@ -2731,9 +2733,10 @@ fn droppable_vanished(
         .collect()
 }
 
-/// Drops the records of the bundles `names` of `source` from the lockfile,
-/// and the plugin records of those bundles, as `remove` does. Returns the
-/// dropped names. The caller has removed the members that nothing keeps (the
+/// Drops from the lockfile the records of the bundles of `names` of `source`
+/// that `droppable_vanished` accepts, and the plugin records of those
+/// bundles, as `remove` does. The other bundles of `names` keep their
+/// records. Returns the dropped names. The caller has removed the members that nothing keeps (the
 /// orphans); direct members stay installed (issue #649).
 fn drop_vanished_bundles(at: &ScopeRoot, source: &str, names: &[String]) -> Result<Vec<String>> {
     if names.is_empty() {

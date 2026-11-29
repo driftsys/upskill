@@ -172,7 +172,8 @@ pub(super) fn prepare_install(
     } else {
         options
     };
-    // `update`: the direct members of a vanished bundle that are still in the
+    // `update`: the direct members of a vanished bundle, and the direct
+    // entries of the source (`direct_requests`), that are still in the
     // source stay installed; a name that matches
     // nothing in the source is dropped from the request, so that the item is
     // removed as no longer in the source. `nothing_left` marks a request
@@ -1165,6 +1166,10 @@ impl PreparedInstall {
                     .find(|i| i.kind == item.kind && i.name == item.name)
                 {
                     entry.commit = item.commit.take();
+                    // No effect today: only `update` keeps edits
+                    // (`keep_unwithheld_edits`), and `update` passes the
+                    // recorded `direct` (`new_items`). It stays so that an
+                    // `add` that keeps edits would still record its request.
                     entry.direct |= item.direct;
                 }
                 continue;

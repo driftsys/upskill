@@ -499,17 +499,17 @@ changes.
   file; otherwise the update fails before any write (below). Before it decides
   that anything is no longer in source, `update` walks the source root and the
   directories one and two levels below it (hidden ones included), every
-  directory for bundle files, and every root of the dependency sources, and
-  reads the entry file of every rule and agent it scans; an error other than
-  not-found, or an entry file that does not parse, stops the run before any
-  write. A dependency bundle that the run resolves through its roots is not
-  looked up by name: when no root reaches it any more, its record is dropped
-  (§2.6). Each reinstalled entry gets the commit of its own source (an entry
-  from another source gets that source's commit), unless its update is skipped,
-  and any other entry keeps its recorded commit. The lockfile is saved only when
-  a value differs. This write is not a change of the source (see the preview
-  above) and does not count in the output. A dry run, a declined source and a
-  stopped run record no commit.
+  directory for bundle files (hidden directories and symbolic links excluded),
+  and every root of the dependency sources, and reads the entry file of every
+  rule and agent it scans; an error other than not-found, or an entry file that
+  does not parse, stops the run before any write. A dependency bundle that the
+  run resolves through its roots is not looked up by name: when no root reaches
+  it any more, its record is dropped (§2.6). Each reinstalled entry gets the
+  commit of its own source (an entry from another source gets that source's
+  commit), unless its update is skipped, and any other entry keeps its recorded
+  commit. The lockfile is saved only when a value differs. This write is not a
+  change of the source (see the preview above) and does not count in the output.
+  A dry run, a declined source and a stopped run record no commit.
 - **`--dry-run`.** `update` prints the same blocks, asks nothing, writes nothing
   and does not adopt a `schema: 1` lockfile (the previews use an adoption held
   in memory). It then prints `Dry-run: would update <n> of <m> item(s)` (`<n>`

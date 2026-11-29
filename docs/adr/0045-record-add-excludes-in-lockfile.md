@@ -174,10 +174,12 @@ condition for an orphaned dependency, shared as
 requirer keeps the earlier behaviour: when that requirer no longer requires the
 entry in the source, `update` still removes the entry as `no longer in source`.
 
-Known limit: the lockfile cannot tell an item installed by name before it was
-required (`add e`, then `add d`) from a pure dependency. After the exclude of
-`d`, or after `remove d`, `e` has `required_by: ["skill:d"]` and `doctor`
-reports it as an orphaned dependency; the user decides what to do.
+Known limit (resolved later): when this amendment was written, the lockfile
+could not tell an item installed by name before it was required (`add e`, then
+`add d`) from a pure dependency. After the exclude of `d`, or after `remove d`,
+`e` had `required_by: ["skill:d"]` and `doctor` reported it as an orphaned
+dependency. The `direct` field of a lockfile entry (issue #649) now tells them
+apart; an entry written before that field existed still has the limit.
 
 A lockfile from which an earlier `add --exclude` already deleted links is not
 repaired: the deleted links do not return.

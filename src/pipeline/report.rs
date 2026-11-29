@@ -794,8 +794,10 @@ pub struct SourcePreview {
     pub handshake: Vec<PathBuf>,
     /// Paths adopted from a `schema: 1` lockfile just before this preview.
     pub adopted: Option<Vec<String>>,
-    /// Recorded bundles of this source that the source no longer holds;
-    /// applying the source drops their records (issue #649). Their members
+    /// Recorded bundles of this source that the source no longer holds and
+    /// whose records applying the source drops (issue #649): a vanished
+    /// bundle with a member that only the bundle explains (for example an
+    /// unselected one in `update <name>`) is not listed, and its record stays. Their members
     /// that the source still holds stay installed. A non-empty list is a
     /// change of the preview.
     pub vanished_bundles: Vec<String>,
