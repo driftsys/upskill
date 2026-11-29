@@ -292,8 +292,9 @@ pub(super) fn prepare_install(
     let defer_to_name_resolution = !items.is_empty()
         && !discovery::is_bundle_file(&local_source)
         // In `update`, an empty `requested` gives an empty plan on the closure
-        // path too; deferring changes nothing there, and is kept so that both
-        // commands take the same path.
+        // path too, for the inputs that the tests cover. This is not proven
+        // when `closure_source_kinds` is narrower than `kinds`. The condition
+        // is kept so that both commands take the same path.
         && (requested.is_empty()
             // A name that the scan does not list but that names an item
             // directory (a hidden one, installed by name): only the name

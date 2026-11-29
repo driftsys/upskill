@@ -179,8 +179,8 @@ required (`add e`, then `add d`) from a pure dependency. After the exclude of
 `d`, or after `remove d`, `e` has `required_by: ["skill:d"]` and `doctor`
 reports it as an orphaned dependency; the user decides what to do. The `direct`
 field of a lockfile entry (issue #649), added later, records that `e` was
-installed by name, but only `update` reads it; `doctor`
-(`Lockfile::is_orphaned_dependency`) does not.
+installed by name. `update` uses it to decide which items stay, but `doctor`
+(`Lockfile::is_orphaned_dependency`) does not read it.
 
 A lockfile from which an earlier `add --exclude` already deleted links is not
 repaired: the deleted links do not return.

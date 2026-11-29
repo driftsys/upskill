@@ -692,11 +692,11 @@ removes each of its items that no remaining bundle provides
 (`removed — no longer in source`). An item that another bundle still provides is
 kept, and an item outside the kind restriction is kept unchanged. An item that
 you also added by name (the lockfile marks it `direct`) stays when the
-dependency is dropped. A lockfile entry written before upskill recorded `direct`
-is never direct, so an item that you added by name before that change is removed
-with the dependency; run `upskill add <source> <item>` again to keep it.
-`update <name>` resolves a dependency bundle from its own record and drops
-nothing.
+dependency is dropped, while its source still holds it. A lockfile entry written
+before upskill recorded `direct` is never direct, so an item that you added by
+name before that change is removed with the dependency; run
+`upskill add <source> <item>` again to keep it. `update <name>` resolves a
+dependency bundle from its own record and drops nothing.
 
 A lockfile written before upskill recorded `required_by` treats every bundle as
 a root, so `update` keeps a dependency that its root no longer requires. To drop
