@@ -1914,6 +1914,12 @@ fn add_that_removes_an_excluded_bundle_member_keeps_the_plugin_entries() {
     };
     assert!(has_item(&env.lock(), "beta"), "{}", env.lock());
     assert!(has_uri(&env.opencode_json()));
+    let plugins_before = env.lock()["plugins"].clone();
+    assert_eq!(
+        plugins_before.as_array().unwrap().len(),
+        1,
+        "{plugins_before}"
+    );
 
     let bundle = env.bundle.to_str().unwrap().to_string();
     env.run(&["add", &bundle, "--project", "--exclude", "beta"])
@@ -1922,8 +1928,6 @@ fn add_that_removes_an_excluded_bundle_member_keeps_the_plugin_entries() {
     let lock = env.lock();
     assert!(!has_item(&lock, "beta"), "{lock}");
     assert!(has_item(&lock, "alpha"), "{lock}");
-    let plugins = lock["plugins"].as_array().unwrap();
-    assert_eq!(plugins.len(), 1, "{lock}");
-    assert_eq!(plugins[0]["name"], "superpowers", "{lock}");
+    assert_eq!(lock["plugins"], plugins_before, "{lock}");
     assert!(has_uri(&env.opencode_json()), "{}", env.opencode_json());
 }

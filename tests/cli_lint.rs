@@ -982,8 +982,13 @@ fn lint_skips_an_unreadable_directory_in_the_source() {
     fs::create_dir_all(&home).unwrap();
     let source = tmp.path().join("reg");
     write(
-        &source.join("skills/one/SKILL.md"),
+        &source.join("one/SKILL.md"),
         "---\nname: one\ndescription: Skill one.\n---\n\nBody.\n",
+    );
+    // A bundle in a readable sibling directory: lint must still find it.
+    write(
+        &source.join("zz/x.bundle.yaml"),
+        "schema: 1\nname: x\ndescription: bundle x.\nitems:\n  skills:\n    - one\n",
     );
     let docs = source.join("docs");
     fs::create_dir_all(&docs).unwrap();
@@ -998,5 +1003,6 @@ fn lint_skips_an_unreadable_directory_in_the_source() {
         .current_dir(tmp.path())
         .args(["lint", source.to_str().unwrap()])
         .assert()
-        .success();
+        .success()
+        .stdout(predicates::str::contains("2 file(s) checked"));
 }
