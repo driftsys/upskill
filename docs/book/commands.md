@@ -1843,11 +1843,15 @@ upskill lint my-skill/      # lint a single item directory
 upskill lint --strict       # CI mode: warnings become errors
 ```
 
-A directory path is searched the way `pack` and `add` search a source: `lint`
-checks the entry files of the path itself, of each item directory below it
-(`<path>/<item>/`), and of each item directory one category level down
-(`<path>/<category>/<item>/`, for example `items/<name>/`). It finds bundle
-files at any depth, except in hidden directories. `fmt` uses the same search.
+For a directory path, `lint` checks the entry files of the path itself, of each
+item directory below it (`<path>/<item>/`), and of each item directory one
+category level down (`<path>/<category>/<item>/`, for example `items/<name>/`),
+the item directories that `pack` finds. It finds bundle files at any depth. It
+skips hidden directories and does not follow symbolic links to bundle files or
+to directories that hold them. A `skills`, `rules` or `agents` directory that
+cannot be read is an error, as in `pack`; another directory that cannot be read
+is skipped. The `name-collision` rule names a rule or agent by its frontmatter
+`name` when present, as `add` does. `fmt` uses the same search.
 
 ### `upskill fmt [paths...]`
 

@@ -396,3 +396,30 @@ fn fmt_formats_the_body_of_a_hook() {
         "---\nschema: 1\nname: guard\ndescription: Test hook\nevents:\n  session-start:\n---\n\n- one\n- two\n"
     );
 }
+
+/// Issue #663: `fmt` formats an item one category level down
+/// (`<dir>/items/<name>/`), and leaves an item in a hidden directory alone.
+#[test]
+fn fmt_formats_an_item_in_a_category_directory_and_skips_a_hidden_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    let scrambled = "---\ndescription: Shuffled keys.\nname: deep\n---\n\nBody.\n";
+    let item = tmp.path().join("reg/items/deep/SKILL.md");
+    let hidden = tmp.path().join("reg/.cache/deep/SKILL.md");
+    write(&item, scrambled);
+    write(&hidden, scrambled);
+
+    common::upskill_cmd(&home)
+        .current_dir(tmp.path())
+        .args(["fmt", "reg"])
+        .assert()
+        .success();
+
+    let after = fs::read_to_string(&item).unwrap();
+    assert!(
+        after.find("name:").unwrap() < after.find("description:").unwrap(),
+        "{after}"
+    );
+    assert_eq!(fs::read_to_string(&hidden).unwrap(), scrambled);
+}

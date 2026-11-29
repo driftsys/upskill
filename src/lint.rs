@@ -38,7 +38,7 @@ use crate::generate::Client;
 use crate::generate::directives;
 use crate::model::{Agent, Command, ENTRY_FILES, EntryKind, Hook, Rule, Skill};
 use crate::parse::frontmatter;
-use crate::pipeline::normalize_lexically;
+use crate::pipeline::{ItemKind, normalize_lexically};
 
 /// Severity of a [`Finding`]. `--strict` promotes every `Warning` to
 /// `Error` at the report level.
@@ -183,8 +183,8 @@ impl FileKind {
 /// Walk `root` (file or directory) and return every entrypoint file
 /// the lint should inspect. SSOT items are detected by the
 /// `<root>/<name>/<KIND>.md` and `<root>/<category>/<name>/<KIND>.md`
-/// layouts (format-spec §2.1, §2.2), the same walk that `pack` uses;
-/// bundles by the `*.bundle.yaml` suffix at any depth. Shared with
+/// layouts (see [`item_dirs`]); bundles by the `*.bundle.yaml` suffix at any
+/// depth, with the walk of `parse::bundle::bundle_files`. Shared with
 /// `crate::fmt`.
 ///
 /// When `root` is itself an item directory (directly contains
@@ -230,15 +230,31 @@ fn discover_self_entrypoints(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// The item directories below `root`: `<root>/<item>/` and
+/// `<root>/<category>/<item>/`. This is the walk that `pack` uses to find
+/// items (`pipeline::iter_item_dirs`), so `lint` checks the items that `pack`
+/// would find (issue #663), except that an item in a hidden directory is
+/// skipped, as the item scan of `add` skips it. An unreadable `skills`,
+/// `rules` or `agents` directory is an error, as in `pack`.
+fn item_dirs(root: &Path) -> Result<Vec<(String, PathBuf)>> {
+    Ok(crate::pipeline::iter_item_dirs(root)?
+        .into_iter()
+        .filter(|(_, dir)| {
+            !dir.strip_prefix(root).unwrap_or(dir).components().any(|c| {
+                c.as_os_str()
+                    .to_str()
+                    .is_some_and(|name| name.starts_with('.'))
+            })
+        })
+        .collect())
+}
+
 /// Collect every `RULE.md`, `SKILL.md`, `AGENT.md`, `COMMAND.md`, and
-/// `HOOK.md` of the item directories below `root`: `<root>/<item>/` and
-/// `<root>/<category>/<item>/`. This is the walk that `pack` and `add` use to
-/// find items (`pipeline::iter_item_dirs`), so `lint` checks the items that
-/// `pack` would find (issue #663). A single item directory may contribute
-/// more than one entrypoint when it holds multiple co-located kinds
-/// (format-spec §2.1).
+/// `HOOK.md` of the directories of [`item_dirs`]. A single item directory
+/// may contribute more than one entrypoint when it holds multiple co-located
+/// kinds.
 fn discover_items(root: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
-    for (_, dir) in crate::pipeline::iter_item_dirs(root)? {
+    for (_, dir) in item_dirs(root)? {
         discover_self_entrypoints(&dir, out);
     }
     Ok(())
@@ -527,24 +543,25 @@ fn check_body_format(file: &Path, frontmatter: &str, body: &str, out: &mut Vec<F
 }
 
 /// Cross-file lint: detect when a bundle's `name:` collides with an item
-/// directory name in the same registry. Items are found with the walk of
-/// [`discover_items`].
+/// name in the same registry. Items are found with [`item_dirs`]; a rule or
+/// agent is named by its frontmatter `name` when present, as `add` names it.
 fn check_bundle_item_name_collisions(root: &Path, out: &mut Vec<Finding>) -> Result<()> {
-    // Item names (directories containing SKILL.md/RULE.md/AGENT.md), with the
-    // kind used in the message.
+    // Effective item names, with the kind used in the message. The first
+    // item found keeps a name.
     let mut items: std::collections::BTreeMap<String, &'static str> =
         std::collections::BTreeMap::new();
-    for (name, dir) in crate::pipeline::iter_item_dirs(root).unwrap_or_default() {
-        let kind = if dir.join("SKILL.md").is_file() {
-            "skill"
-        } else if dir.join("RULE.md").is_file() {
-            "rule"
-        } else if dir.join("AGENT.md").is_file() {
-            "agent"
-        } else {
-            continue;
-        };
-        items.entry(name).or_insert(kind);
+    for (folder, dir) in item_dirs(root)? {
+        for (file, kind, label) in [
+            ("SKILL.md", ItemKind::Skill, "skill"),
+            ("RULE.md", ItemKind::Rule, "rule"),
+            ("AGENT.md", ItemKind::Agent, "agent"),
+        ] {
+            let entry = dir.join(file);
+            if entry.is_file() {
+                let name = crate::pipeline::probe_effective_name(&entry, kind, &folder);
+                items.entry(name).or_insert(label);
+            }
+        }
     }
 
     if items.is_empty() {

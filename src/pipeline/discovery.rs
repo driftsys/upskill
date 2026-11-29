@@ -32,7 +32,7 @@ pub(crate) fn effective_name(
 /// Probe an entrypoint's frontmatter `name` cheaply, falling back to the
 /// folder name on any read/parse failure (validation belongs to lint, not
 /// discovery). Keeps `(kind, name)` identity consistent everywhere.
-pub(super) fn probe_effective_name(entry_path: &Path, kind: ItemKind, folder: &str) -> String {
+pub(crate) fn probe_effective_name(entry_path: &Path, kind: ItemKind, folder: &str) -> String {
     if kind == ItemKind::Skill {
         return folder.to_string();
     }
