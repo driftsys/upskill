@@ -35,7 +35,7 @@ use serde::de::DeserializeOwned;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::lint::{discover, is_consumer_project};
+use crate::lint::{FileKind, discover, is_consumer_project};
 use crate::model::{Agent, Bundle, Command, Hook, Rule, Skill};
 use crate::parse::frontmatter;
 
@@ -193,21 +193,24 @@ fn format_file(path: &Path) -> Result<bool> {
 /// are pure YAML (§2.2, ADR-0007), so the file
 /// content is the canonical YAML verbatim, no `---` wrapping.
 fn canonicalise(raw: &str, path: &Path) -> Result<String> {
-    let kind = file_kind(path)
+    let kind = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .and_then(FileKind::from_filename)
         .ok_or_else(|| anyhow!("{}: unknown entrypoint filename", path.display()))?;
 
     match kind {
-        EntryKind::Bundle => {
+        FileKind::Bundle => {
             let reordered = reorder_yaml_keys(raw, BUNDLE_KEY_ORDER);
             validate::<Bundle>(&reordered)
                 .with_context(|| format!("validate bundle {}", path.display()))?;
             Ok(reordered)
         }
-        EntryKind::Skill => canonicalise_item::<Skill>(raw, path, SKILL_KEY_ORDER),
-        EntryKind::Rule => canonicalise_item::<Rule>(raw, path, RULE_KEY_ORDER),
-        EntryKind::Agent => canonicalise_item::<Agent>(raw, path, AGENT_KEY_ORDER),
-        EntryKind::Command => canonicalise_item::<Command>(raw, path, COMMAND_KEY_ORDER),
-        EntryKind::Hook => canonicalise_item::<Hook>(raw, path, HOOK_KEY_ORDER),
+        FileKind::Skill => canonicalise_item::<Skill>(raw, path, SKILL_KEY_ORDER),
+        FileKind::Rule => canonicalise_item::<Rule>(raw, path, RULE_KEY_ORDER),
+        FileKind::Agent => canonicalise_item::<Agent>(raw, path, AGENT_KEY_ORDER),
+        FileKind::Command => canonicalise_item::<Command>(raw, path, COMMAND_KEY_ORDER),
+        FileKind::Hook => canonicalise_item::<Hook>(raw, path, HOOK_KEY_ORDER),
     }
 }
 
@@ -514,28 +517,6 @@ fn block_sort_key(block: &KeyBlock, key_order: &[&str]) -> (usize, String) {
             // but if it does, put it first.
             (0, String::new())
         }
-    }
-}
-
-#[derive(Debug, Clone, Copy)]
-enum EntryKind {
-    Skill,
-    Rule,
-    Agent,
-    Command,
-    Hook,
-    Bundle,
-}
-
-fn file_kind(path: &Path) -> Option<EntryKind> {
-    match path.file_name().and_then(|n| n.to_str())? {
-        "SKILL.md" => Some(EntryKind::Skill),
-        "RULE.md" => Some(EntryKind::Rule),
-        "AGENT.md" => Some(EntryKind::Agent),
-        "COMMAND.md" => Some(EntryKind::Command),
-        "HOOK.md" => Some(EntryKind::Hook),
-        n if n.ends_with(crate::parse::bundle::BUNDLE_SUFFIX) => Some(EntryKind::Bundle),
-        _ => None,
     }
 }
 

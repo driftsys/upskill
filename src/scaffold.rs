@@ -31,6 +31,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use std::path::{Path, PathBuf};
 
 use crate::lint::is_consumer_project;
+use crate::model::EntryKind;
 use crate::parse::hook::RESERVED_CONTEXT_NAME_MESSAGE;
 
 /// Item kind to scaffold. Maps 1:1 to format-spec entrypoint files.
@@ -135,19 +136,14 @@ pub fn scaffold(root: &Path, kind: NewKind, name: &str) -> Result<ScaffoldReport
     })
 }
 
-/// Every entrypoint filename paired with whether its kind requires
-/// `name == dir` (§2.1).
+/// Whether an entry file of `kind` requires `name == dir` (§2.1).
 ///
 /// Skill / Command: MUST match the directory name (§2.1).
 /// Rule / Agent / Hook: MAY diverge — no check performed, mirroring
 /// `lint.rs::check_name_matches_dir`.
-const ENTRYPOINT_SKILL_MATCH: &[(&str, bool)] = &[
-    ("RULE.md", false),
-    ("SKILL.md", true),
-    ("AGENT.md", false),
-    ("COMMAND.md", true),
-    ("HOOK.md", false),
-];
+fn must_match_dir(kind: EntryKind) -> bool {
+    matches!(kind, EntryKind::Skill | EntryKind::Command)
+}
 
 /// Verify that `dir` is a co-locatable item directory for `name`: it
 /// contains at least one recognised entrypoint, and every skill or command
@@ -168,13 +164,13 @@ fn validate_existing_item_dir_for_coloc(dir: &Path, name: &str, kind: NewKind) -
     }
 
     let mut saw_entrypoint = false;
-    for &(entrypoint, must_match_dir) in ENTRYPOINT_SKILL_MATCH {
-        let path = dir.join(entrypoint);
+    for entry_kind in EntryKind::ALL {
+        let path = dir.join(entry_kind.file_name());
         if !path.is_file() {
             continue;
         }
         saw_entrypoint = true;
-        if !must_match_dir {
+        if !must_match_dir(entry_kind) {
             // Rule / Agent / Hook: name may diverge from the folder — no check.
             continue;
         }
@@ -183,7 +179,7 @@ fn validate_existing_item_dir_for_coloc(dir: &Path, name: &str, kind: NewKind) -
         // Only an explicit divergent name conflicts with co-location.
         // Lint separately checks that a command declares its required name.
         if let Some(existing_name) = read_name_field(&raw, &path)?.filter(|n| n != name) {
-            if entrypoint == "COMMAND.md" {
+            if entry_kind == EntryKind::Command {
                 bail!(
                     "{}: existing command entrypoint declares `name: {existing_name}` — a command must have the name of its directory `{name}`",
                     path.display()

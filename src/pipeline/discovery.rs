@@ -12,9 +12,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use super::ItemKind;
+use crate::model::ENTRY_FILES;
 use crate::parse::frontmatter;
-
-const ENTRYPOINTS: [&str; 5] = ["RULE.md", "SKILL.md", "AGENT.md", "COMMAND.md", "HOOK.md"];
 
 /// Effective identity name for an item (§2.1). Skills always take the
 /// folder name (Agent Skills standard mandates name == dir); rules/agents
@@ -64,7 +63,7 @@ fn name_from_content_strict(raw: &str, folder: &str) -> Result<String> {
 /// Returns true when the directory contains at least one SSOT entrypoint
 /// file (`RULE.md`, `SKILL.md`, `AGENT.md`, `COMMAND.md`, or `HOOK.md`).
 pub(super) fn is_item_dir(path: &Path) -> bool {
-    ENTRYPOINTS.iter().any(|entry| path.join(entry).is_file())
+    ENTRY_FILES.iter().any(|entry| path.join(entry).is_file())
 }
 
 /// Refuse an `add` source directory that is itself an item directory (issues
@@ -445,7 +444,7 @@ fn check_file(path: &Path, strict: bool) -> Result<bool> {
 /// readable one.
 fn has_entrypoint(path: &Path, strict: bool) -> Result<bool> {
     let mut found = false;
-    for entry in ENTRYPOINTS {
+    for entry in ENTRY_FILES {
         if check_file(&path.join(entry), strict)? {
             found = true;
             if !strict {
@@ -808,7 +807,7 @@ fn walk_files_into(dir: &Path, out: &mut Vec<PathBuf>) {
 /// True when `fname` is one of the entrypoint file names
 /// (`SKILL.md`, `RULE.md`, `AGENT.md`, `COMMAND.md`, `HOOK.md`).
 fn is_entrypoint(fname: &str) -> bool {
-    ENTRYPOINTS.contains(&fname)
+    ENTRY_FILES.contains(&fname)
 }
 
 #[cfg(test)]

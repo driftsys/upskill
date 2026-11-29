@@ -1,7 +1,7 @@
 //! Hook body sections and validation shared by author commands.
 
 use crate::generate::{Client, directives};
-use crate::lint::ENTRYPOINTS;
+use crate::model::ENTRY_FILES;
 use crate::model::hook::is_run_file_name;
 use crate::model::{Hook, HookEvent, Matcher};
 use crate::pipeline::filter_ignored;
@@ -255,7 +255,7 @@ pub fn check_hook(hook: &Hook, body: &str, dir: &Path) -> Vec<HookProblem> {
                         "`run: {run}` must be the name of one file in the item directory, without a path or arguments"
                     ),
                 );
-            } else if ENTRYPOINTS.contains(&run) {
+            } else if ENTRY_FILES.contains(&run) {
                 push(
                     "hook-run",
                     None,
@@ -290,7 +290,7 @@ pub fn check_hook(hook: &Hook, body: &str, dir: &Path) -> Vec<HookProblem> {
             } else if let Some(actual) = case_mismatch(dir, run) {
                 // A case-insensitive filesystem finds the file under another
                 // spelling, but pack copies it under its real name.
-                let message = if ENTRYPOINTS.contains(&actual.as_str()) {
+                let message = if ENTRY_FILES.contains(&actual.as_str()) {
                     format!(
                         "event `{key}`: run file `{run}` is not copied by pack: it is an entry file"
                     )

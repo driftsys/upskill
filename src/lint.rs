@@ -36,7 +36,7 @@ use std::path::{Path, PathBuf};
 
 use crate::generate::Client;
 use crate::generate::directives;
-use crate::model::{Agent, Command, Hook, Rule, Skill};
+use crate::model::{Agent, Command, ENTRY_FILES, EntryKind, Hook, Rule, Skill};
 use crate::parse::frontmatter;
 use crate::pipeline::normalize_lexically;
 
@@ -151,9 +151,9 @@ pub(crate) fn is_consumer_project(root: &Path) -> bool {
 }
 
 /// Inputs to [`check_file`] — the kind drives both the dir-name
-/// validator and the frontmatter parser to use.
+/// validator and the frontmatter parser to use. Shared with `crate::fmt`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum FileKind {
+pub(crate) enum FileKind {
     Skill,
     Rule,
     Agent,
@@ -163,15 +163,25 @@ enum FileKind {
 }
 
 impl FileKind {
-    fn from_filename(name: &str) -> Option<Self> {
-        match name {
-            "SKILL.md" => Some(Self::Skill),
-            "RULE.md" => Some(Self::Rule),
-            "AGENT.md" => Some(Self::Agent),
-            "COMMAND.md" => Some(Self::Command),
-            "HOOK.md" => Some(Self::Hook),
-            n if n.ends_with(crate::parse::bundle::BUNDLE_SUFFIX) => Some(Self::Bundle),
-            _ => None,
+    /// The kind of the entry file or bundle file named `name`, or `None`
+    /// when `name` is neither.
+    pub(crate) fn from_filename(name: &str) -> Option<Self> {
+        match EntryKind::from_file_name(name) {
+            Some(kind) => Some(kind.into()),
+            None if name.ends_with(crate::parse::bundle::BUNDLE_SUFFIX) => Some(Self::Bundle),
+            None => None,
+        }
+    }
+}
+
+impl From<EntryKind> for FileKind {
+    fn from(kind: EntryKind) -> Self {
+        match kind {
+            EntryKind::Rule => Self::Rule,
+            EntryKind::Skill => Self::Skill,
+            EntryKind::Agent => Self::Agent,
+            EntryKind::Command => Self::Command,
+            EntryKind::Hook => Self::Hook,
         }
     }
 }
@@ -216,14 +226,11 @@ pub(crate) fn discover(root: &Path) -> Result<Vec<PathBuf>> {
     Ok(out)
 }
 
-pub(crate) const ENTRYPOINTS: [&str; 5] =
-    ["RULE.md", "SKILL.md", "AGENT.md", "COMMAND.md", "HOOK.md"];
-
 /// Collect entrypoint files (`RULE.md`, `SKILL.md`, `AGENT.md`,
 /// `COMMAND.md`, `HOOK.md`) that exist directly inside `dir`. This also handles
 /// an item directory passed as the root.
 fn discover_self_entrypoints(dir: &Path, out: &mut Vec<PathBuf>) {
-    for entrypoint in ENTRYPOINTS {
+    for entrypoint in ENTRY_FILES {
         let path = dir.join(entrypoint);
         if path.is_file() {
             out.push(path);
@@ -252,7 +259,7 @@ fn discover_items(root: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
         {
             continue;
         }
-        for entrypoint in ENTRYPOINTS {
+        for entrypoint in ENTRY_FILES {
             let entry_path = path.join(entrypoint);
             if entry_path.is_file() {
                 out.push(entry_path);

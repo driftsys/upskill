@@ -70,6 +70,7 @@ src/
 │
 ├── model/               SSOT data model:
 │                        Rule, Skill, Agent, Command, Hook, Bundle + common
+│                        + entry files (`entry.rs`: names and kinds)
 ├── parse/               SSOT parsing: YAML frontmatter + bundle loader/discovery
 │                        + HOOK.md body sections
 ├── generate/            SSOT → per-client rendering:

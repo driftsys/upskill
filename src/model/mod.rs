@@ -4,6 +4,7 @@ pub mod agent;
 pub mod bundle;
 pub mod command;
 pub mod common;
+pub mod entry;
 pub mod hook;
 pub mod requires;
 pub mod rule;
@@ -17,6 +18,7 @@ pub use bundle::{
 };
 pub use command::Command;
 pub use common::{Audience, CURRENT_SCHEMA, License, Metadata, SchemaVersion};
+pub use entry::{ENTRY_FILES, EntryKind};
 pub use hook::{ClientMatcher, Hook, HookEvent, HookSettings, Matcher};
 pub use requires::{ItemRequires, RequireRef};
 pub use rule::{Rule, Scope};
