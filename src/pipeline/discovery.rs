@@ -557,7 +557,7 @@ fn scan_items(source: &Path, strict: bool) -> Result<Vec<(ItemKind, String)>> {
 /// (bundle and items in the same dir) still works. The walk fails, instead
 /// of continuing, when a directory on it holds a kind directory that cannot
 /// be listed (see [`has_ssot_layout`]).
-pub(crate) fn find_registry_root(bundle_path: &Path) -> Result<PathBuf> {
+pub(super) fn find_registry_root(bundle_path: &Path) -> Result<PathBuf> {
     let parent = bundle_path
         .parent()
         .ok_or_else(|| anyhow!("bundle path {} has no parent", bundle_path.display()))?;

@@ -585,8 +585,9 @@ fn check_bundle_item_name_collisions(root: &Path, out: &mut Vec<Finding>) -> Res
 /// Cross-file lint: report each name in `items` of a bundle under `root`
 /// (or of `root` itself, when it is a bundle file) that resolves to no item
 /// directory of the bundle's registry root (issue #642). The registry root
-/// is found as `add` finds it. A bundle that does not parse is skipped; the
-/// per-file checks report it.
+/// is the one that `add <bundle file>` uses (`pipeline::bundle_file_root`),
+/// found from the absolute path of the bundle file. A bundle that does not
+/// parse is skipped; the per-file checks report it.
 fn check_bundle_items_resolve(root: &Path, out: &mut Vec<Finding>) -> Result<()> {
     let bundles = if root.is_dir() {
         crate::parse::bundle::bundle_files(root)?
@@ -601,7 +602,9 @@ fn check_bundle_items_resolve(root: &Path, out: &mut Vec<Finding>) -> Result<()>
         let Ok(bundle) = serde_yaml_ng::from_str::<crate::model::Bundle>(&raw) else {
             continue;
         };
-        let registry = crate::pipeline::find_registry_root(&bundle_path)?;
+        let absolute = std::path::absolute(&bundle_path)
+            .with_context(|| format!("resolve {}", bundle_path.display()))?;
+        let registry = crate::pipeline::bundle_file_root(&absolute)?;
         for (kind, item) in crate::pipeline::unresolved_bundle_items(&registry, &bundle.items)? {
             out.push(Finding {
                 rule_id: "bundle-item",

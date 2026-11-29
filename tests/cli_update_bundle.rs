@@ -4166,6 +4166,8 @@ fn update_stops_when_the_bundle_lists_an_item_that_no_item_directory_provides() 
     let registry = tempfile::tempdir().unwrap();
     setup_kind_registry(registry.path());
     add_named_bundle(consumer.path(), registry.path(), &[]);
+    let lock = consumer.path().join(".upskill-lock.json");
+    let lock_before = fs::read(&lock).unwrap();
     write_kind_bundle(registry.path(), true);
     common::upskill_cmd(&fake_home(consumer.path()))
         .current_dir(consumer.path())
@@ -4176,6 +4178,8 @@ fn update_stops_when_the_bundle_lists_an_item_that_no_item_directory_provides() 
             "bundle `bun` lists items that no item directory",
         ))
         .stderr(predicates::str::contains("provides: rule `r2`"));
+    assert_eq!(fs::read(&lock).unwrap(), lock_before);
+    assert!(!consumer.path().join(".claude/rules/r2.md").exists());
     assert!(consumer.path().join(".claude/rules/r.md").exists());
     assert!(consumer.path().join(".claude/skills/a/SKILL.md").exists());
 }

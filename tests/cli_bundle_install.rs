@@ -379,17 +379,13 @@ fn add_refuses_a_bundle_with_an_invalid_lsp_entry() {
     assert!(!tmp.path().join(".claude").exists());
 }
 
-/// Issue #642: `add` of a bundle that lists names that no item directory of
-/// its source provides fails, names each one, and installs nothing. A rule
-/// is found by its frontmatter `name`, not by its folder.
-#[test]
-fn bundle_install_errors_on_a_listed_item_that_no_item_directory_provides() {
-    let tmp = tempfile::tempdir().unwrap();
-    let home = tmp.path().join("home");
-    let registry = tmp.path().join("reg");
-    let project = tmp.path().join("proj");
-    fs::create_dir_all(&home).unwrap();
-    fs::create_dir_all(&project).unwrap();
+/// Write a registry for the issue #642 tests: items whose folder and
+/// frontmatter names differ, and `b.bundle.yaml`, which lists names that
+/// resolve (`alpha`, `skdir`, `declared`, `agname`) and names that do not.
+/// A skill or command is matched by its folder, a rule or agent by its
+/// frontmatter `name`, and a name only by an item of its own kind (`alpha`
+/// is a skill, not a command). `c.bundle.yaml` requires `b`.
+fn stage_unresolved_registry(registry: &Path) {
     let write = |rel: &str, body: &str| {
         let path = registry.join(rel);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -400,21 +396,60 @@ fn bundle_install_errors_on_a_listed_item_that_no_item_directory_provides() {
         "---\nname: alpha\ndescription: Skill alpha.\n---\n\nBody.\n",
     );
     write(
+        "skdir/SKILL.md",
+        "---\nname: other\ndescription: A skill.\n---\n\nBody.\n",
+    );
+    write(
         "folder/RULE.md",
         "---\nname: declared\ndescription: A rule.\n---\n\nBody.\n",
     );
     write(
-        "b.bundle.yaml",
-        "schema: 1\nname: b\ndescription: bundle b.\nitems:\n  skills: [alpha, nope]\n  rules: [declared, folder]\n  agents: [noagent]\n  commands: [nocmd]\n  hooks: [nohook]\n",
+        "agdir/AGENT.md",
+        "---\nname: agname\ndescription: An agent.\n---\n\nBody.\n",
     );
-    common::upskill_cmd(&home)
-        .current_dir(&project)
-        .args(["add", registry.to_str().unwrap(), "b", "--project", "--claude"])
-        .assert()
-        .code(1)
-        .stderr(predicates::str::contains(
-            "provides: rule `folder`, skill `nope`, agent `noagent`, command `nocmd`, hook `nohook`",
-        ));
-    assert!(!project.join(".claude").exists());
-    assert!(!project.join(".upskill-lock.json").exists());
+    write(
+        "b.bundle.yaml",
+        "schema: 1\nname: b\ndescription: bundle b.\nitems:\n  skills: [alpha, skdir, other]\n  rules: [declared, folder]\n  agents: [agname, agdir]\n  commands: [alpha, nocmd]\n  hooks: [nohook]\n",
+    );
+    write(
+        "c.bundle.yaml",
+        "schema: 1\nname: c\ndescription: bundle c.\nitems:\n  skills: [alpha]\nrequires:\n  - name: b\n",
+    );
+}
+
+const UNRESOLVED: &str = "provides: rule `folder`, skill `other`, agent `agdir`, command `alpha`, command `nocmd`, hook `nohook`";
+
+/// Issue #642: `add` of a bundle that lists names that no item directory of
+/// its source provides fails, names each one, and writes nothing. This
+/// holds for the bundle requested by name, for a bundle reached through
+/// `requires`, for a request that also names an item, and for a bundle file.
+#[test]
+fn bundle_install_errors_on_a_listed_item_that_no_item_directory_provides() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let registry = tmp.path().join("reg");
+    let project = tmp.path().join("proj");
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(&project).unwrap();
+    stage_unresolved_registry(&registry);
+    let reg = registry.to_str().unwrap().to_string();
+    let file = registry.join("b.bundle.yaml").to_str().unwrap().to_string();
+    for args in [
+        vec![reg.as_str(), "b"],
+        vec![reg.as_str(), "c"],
+        vec![reg.as_str(), "b", "alpha"],
+        vec![file.as_str()],
+    ] {
+        common::upskill_cmd(&home)
+            .current_dir(&project)
+            .arg("add")
+            .args(&args)
+            .args(["--project", "--claude"])
+            .assert()
+            .code(1)
+            .stderr(predicates::str::contains("bundle `b` lists items"))
+            .stderr(predicates::str::contains(UNRESOLVED));
+        assert!(!project.join(".claude").exists(), "{args:?}");
+        assert!(!project.join(".upskill-lock.json").exists(), "{args:?}");
+    }
 }

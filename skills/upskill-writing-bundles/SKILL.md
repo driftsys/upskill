@@ -258,6 +258,8 @@ Common findings:
 - `name-collision` — bundle name matches an item directory name (a directory
   that holds only `COMMAND.md` or only `HOOK.md` is excluded)
 - `command-with-skill` — one directory holds both `COMMAND.md` and `SKILL.md`
+- `bundle-item` — a name in `items` resolves to no item directory of its kind
+  (`add`, `update` and `pack` refuse the bundle)
 - Schema parse error — missing required field or invalid YAML
 - Filename/name mismatch — stem doesn't match `name:` field
 

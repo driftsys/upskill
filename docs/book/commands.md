@@ -69,6 +69,14 @@ directory in it cannot be listed, fails with exit code 1, writes nothing, and
 prints an error that names the directory. Any other unreadable directory in the
 source is skipped.
 
+`add` of a bundle, by name, as a bundle file, or reached through `requires`,
+fails with exit code 1 and writes nothing when the bundle lists a name, of any
+of the five kinds, that no item directory of its source provides. The error
+names the bundle and each such name. A skill or command is matched by its
+folder, a rule, agent or hook by its frontmatter `name` when present, and a name
+only by an item of its own kind. A name excluded with `--exclude` is not
+checked. `upskill lint` reports the same names (rule `bundle-item`).
+
 A local path whose directory is itself an item directory (it holds `SKILL.md`,
 `RULE.md` or `AGENT.md` at its root) is refused when it has no item in its child
 or grandchild directories, holds no `*.bundle.yaml` file, and no item name given
@@ -506,12 +514,12 @@ Updated 2 of 12 item(s) from 1 of 2 source(s).
 A block starts with the source label. It has one line per item that applying the
 source changes or skips, with one of these actions:
 
-| Action     | Meaning                                                                                                                                                                          |
-| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `update`   | Files of the item are written or deleted, or only its lockfile record changes (the line then ends with `record only`).                                                           |
-| `complete` | The item has an interrupted `add` or `update` (a non-empty `pending` record, see [State files](#state-files)) and its source hash did not change.                                |
-| `remove`   | The source no longer contains the item (`no longer in source`). A line `remove   bundle <name>   no longer in source (<source>)` announces the drop of a vanished bundle record. |
-| `skip`     | The item is not written: `modified or not managed by upskill: <path>, ...` names the files that cause the skip.                                                                  |
+| Action     | Meaning                                                                                                                                                                                                                                                         |
+| ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `update`   | Files of the item are written or deleted, or only its lockfile record changes (the line then ends with `record only`).                                                                                                                                          |
+| `complete` | The item has an interrupted `add` or `update` (a non-empty `pending` record, see [State files](#state-files)) and its source hash did not change.                                                                                                               |
+| `remove`   | The source no longer contains the item (`no longer in source`). A line `remove   bundle <name>   no longer in source (<source>)` announces the drop of a vanished bundle record. A recorded bundle that still lists the item stops the run instead (see below). |
+| `skip`     | The item is not written: `modified or not managed by upskill: <path>, ...` names the files that cause the skip.                                                                                                                                                 |
 
 An item line counts the files that are written or deleted (`1 file`,
 `<n> files`). It names each modified file that is kept (`keeps modified <path>`)
@@ -671,11 +679,13 @@ below it, also hidden ones; every bundle file below the root, outside hidden
 directories and symbolic links; every root of the dependency sources) and stops
 before any write when one cannot be inspected or when an entry file of a rule or
 agent cannot be read or parsed; it does not remove an item that it could not
-look up. A dependency bundle that a full update resolves through its roots is
-not looked up by name (see below). For a source that is not applied, only a
-changed commit value, or a changed `required_by` value, causes a lockfile write.
-This write is not a change: it does not count in the output above, and
-`update --dry-run` and a declined source record no commit.
+look up. It also stops before any write when a bundle that it resolves lists a
+name that no item directory of its source provides and that the lockfile record
+does not exclude, as `add` does. A dependency bundle that a full update resolves
+through its roots is not looked up by name (see below). For a source that is not
+applied, only a changed commit value, or a changed `required_by` value, causes a
+lockfile write. This write is not a change: it does not count in the output
+above, and `update --dry-run` and a declined source record no commit.
 
 **Dependency bundles.** `add` records in the lockfile, for each bundle that a
 bundle's `requires:` reached, the requiring bundles (`required_by`). A bundle
@@ -1858,8 +1868,14 @@ rule names a skill by its folder, and a rule or agent by its frontmatter `name`
 when present, as `add` does. `fmt` uses the same search.
 
 The `bundle-item` rule reports each name in `items` of a bundle that no item
-directory of the bundle's registry root provides, matched as `add` matches it.
-`add`, `update` and `pack` refuse such a bundle.
+directory provides. It searches the registry root that
+`upskill add <bundle
+file>` uses for that bundle, so `add <source> <bundle>`
+with another source root can find other items. A skill or command is matched by
+its folder, a rule, agent or hook by its frontmatter `name` when present, and a
+name only by an item of its own kind. `add`, `update` and `pack` refuse such a
+bundle, unless the name is excluded for that run or in the lockfile record (see
+[`add`](#upskill-add-source-items)).
 
 ### `upskill fmt [paths...]`
 

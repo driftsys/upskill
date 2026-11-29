@@ -135,7 +135,10 @@ pub(super) fn collect_source_items(
 
 /// Find the registry root of `bundle_path` and resolve the bundle against
 /// its sibling bundles.
-fn resolve_bundle_file(bundle_path: &Path) -> Result<(PathBuf, crate::bundle::Resolved)> {
+fn resolve_bundle_file(
+    bundle_path: &Path,
+    excludes: &[String],
+) -> Result<(PathBuf, crate::bundle::Resolved)> {
     let registry_root = find_registry_root(bundle_path).with_context(|| {
         format!(
             "find SSOT registry root containing skills/, rules/, agents/, or bundles/ \
@@ -159,7 +162,41 @@ fn resolve_bundle_file(bundle_path: &Path) -> Result<(PathBuf, crate::bundle::Re
         .collect();
 
     let resolved = crate::bundle::resolve(&entry, &available)?;
+    check_bundle_items(
+        &registry_root,
+        &resolved.bundles,
+        &registry_root.display().to_string(),
+        &|item| excludes.iter().any(|e| e == item),
+    )?;
     Ok((registry_root, resolved))
+}
+
+/// Fail when a bundle of `bundles` lists a name, of any kind, that no item
+/// directory under `root` provides and that `excludes` does not hold
+/// (issue #642). The message names the bundle, the source `label` and each
+/// unresolved name.
+fn check_bundle_items(
+    root: &Path,
+    bundles: &[crate::model::Bundle],
+    label: &str,
+    excludes: &dyn Fn(&str) -> bool,
+) -> Result<()> {
+    for bundle in bundles {
+        let unresolved: Vec<String> =
+            super::discovery::unresolved_bundle_items(root, &bundle.items)?
+                .into_iter()
+                .filter(|(_, item)| !excludes(item))
+                .map(|(kind, item)| format!("{kind} `{item}`"))
+                .collect();
+        if !unresolved.is_empty() {
+            anyhow::bail!(
+                "bundle `{}` lists items that no item directory of source `{label}` provides: {}",
+                bundle.name,
+                unresolved.join(", ")
+            );
+        }
+    }
+    Ok(())
 }
 
 /// Plans the items of the bundle at `bundle_path` and its resolved
@@ -170,7 +207,7 @@ pub(super) fn install_bundle_file(
     names: &PlanNames,
     scope: Scope,
 ) -> Result<InstallReport> {
-    let (registry_root, resolved) = resolve_bundle_file(bundle_path)?;
+    let (registry_root, resolved) = resolve_bundle_file(bundle_path, &names.excludes)?;
 
     let mut report = InstallReport {
         bundles: resolved.bundles.clone(),
@@ -202,7 +239,8 @@ pub(super) fn collect_name_resolution_items(
     let mut item_names = Vec::new();
     for name in names {
         if let Some(bundle_path) = find_bundle_by_name(local_source, name) {
-            let (registry_root, resolved) = resolve_bundle_file(&bundle_path)?;
+            let (registry_root, resolved) =
+                resolve_bundle_file(&bundle_path, &plan_names.excludes)?;
             collect_source_items(&registry_root, Some(&resolved.items), plan_names, out)?;
         } else {
             item_names.push(name.clone());
@@ -865,18 +903,9 @@ impl BundleResolver {
         // Every listed item that is not excluded must resolve to an item
         // directory of the bundle's source (issue #642).
         let root = &self.sources.get(label).expect("source present").root;
-        let unresolved: Vec<String> =
-            super::discovery::unresolved_bundle_items(root, &bundle.items)?
-                .into_iter()
-                .filter(|(_, item)| !self.excludes.contains(item))
-                .map(|(kind, item)| format!("{kind} `{item}`"))
-                .collect();
-        if !unresolved.is_empty() {
-            anyhow::bail!(
-                "bundle `{name}` lists items that no item directory of source `{label}` provides: {}",
-                unresolved.join(", ")
-            );
-        }
+        check_bundle_items(root, std::slice::from_ref(&bundle), label, &|item| {
+            self.excludes.contains(item)
+        })?;
 
         // Accumulate this bundle's items into its source, detecting conflicts.
         for (kind, item_name) in bundle_item_identities(&bundle) {
@@ -1040,7 +1069,7 @@ pub(super) fn resolve_bundle_closure(
 /// holds items can be the intended registry root (items in `<root>/skills/`
 /// and the bundle in `<root>/<group>/bundles/`), and this function cannot
 /// tell that layout from an unrelated ancestor.
-pub(super) fn bundle_file_root(bundle_path: &Path) -> Result<PathBuf> {
+pub(crate) fn bundle_file_root(bundle_path: &Path) -> Result<PathBuf> {
     let root = find_registry_root(bundle_path)?;
     let reachable = bundle_path.strip_prefix(&root).is_ok_and(|rel| {
         !rel.components()
