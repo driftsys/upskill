@@ -1034,7 +1034,13 @@ fn lint_checks_items_in_a_category_directory() {
         .failure()
         .stdout(predicates::str::contains("3 file(s) checked"))
         .stdout(predicates::str::contains("name-matches-dir"))
-        .stdout(predicates::str::contains("items/bad/SKILL.md"));
+        .stdout(predicates::str::contains(
+            Path::new("items")
+                .join("bad")
+                .join("SKILL.md")
+                .display()
+                .to_string(),
+        ));
 }
 
 /// Issue #663: the `name-collision` check also sees an item in a category
