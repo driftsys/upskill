@@ -1,9 +1,9 @@
 # Upskill roadmap
 
-Updated: **2026-11-23**. Status: **planned delivery scope**. The MVP is released
-(0.9.0 to 0.9.3). The stages after it are listed in delivery order and are not
-implemented unless a stage says so. Release numbers and dates of these stages
-will be assigned separately.
+Updated: **2026-11-29**. Status: **planned delivery scope**. The MVP is released
+(0.9.0 to 0.9.3), and stage 2 is released (0.9.4 to 0.9.8). The other stages are
+listed in delivery order and are not implemented unless a stage says so. Release
+numbers and dates of these stages will be assigned separately.
 
 ## Direction
 
@@ -76,7 +76,7 @@ After 0.9.0:
 - 0.9.1 added `upskill pack`, which builds a bundle as a Claude Code or Copilot
   CLI plugin
   ([ADR-0044](https://github.com/driftsys/upskill/blob/main/docs/adr/0044-plugin-output-of-a-bundle.md)).
-  Plugin output stays experimental until the smoke test of stage 2 passes.
+  Plugin output was experimental until the smoke test of stage 2 passed (0.9.8).
 - 0.9.1 and 0.9.2 fixed the OpenCode plugin check and OpenCode global installs.
   OpenCode stays experimental: no smoke run has passed.
 - 0.9.3 (2026-11-23) fixed `doctor`, the discovery of unreadable directories and
@@ -90,18 +90,28 @@ Fix or close the review debt that the MVP and `pack` left open. This work runs
 in parallel with stage 2. A debt item that touches the code of a stage 2 change
 is fixed in that change or before it.
 
-- Fix the K1 debt (#570, #613).
+Status on 2026-11-29: the K1 debt, the K2 triage, the `docs/wip/` triage and the
+harness deletion are done. Stage 1 is complete when the K2 issues that the
+triage kept open, and the debt filed by the stage 2 reviews, are fixed or
+closed. Stage 2 is complete, so stage 1 is now the only stage that blocks stage
+3.
+
+- Fix the K1 debt (#570, #613). Done.
 - Triage the K2 debt filed against #283: fix the items that change behavior,
-  close or merge the others.
+  close or merge the others. The triage (#624) is done; the issues it kept open
+  remain.
 - Triage the working documents in `docs/wip/` (#536). Done on 2026-11-23: only
   the hook item kind design stayed there, and the
   [archive](https://github.com/driftsys/upskill/blob/main/docs/archive/README.md#triage-of-2026-11-23)
   lists the other documents with three open points.
-- Delete the unused Python gate harness (#540).
+- Delete the unused Python gate harness (#540). Done.
 
-## Stage 2 — Finish plugin distribution
+## Stage 2 — Finish plugin distribution — Released
 
-This stage is the plugin MVP and runs in parallel with stage 1. A plugin cannot
+Released in 0.9.4 to 0.9.8. Every item below is implemented, and the
+hosted-marketplace smoke test passed in 0.9.8 (#637).
+
+This stage is the plugin MVP and ran in parallel with stage 1. A plugin cannot
 hold an always-loaded rule file, so a bundle needs hooks and commands to be
 complete as a plugin. This stage started with one design session. Its decision
 record,
@@ -145,8 +155,11 @@ bundles, `--all` and the marketplace files in `pack` are implemented in #635.
   the bundles of a registry, so they match the packed plugins. Implemented in
   #635 with `pack --catalog`.
 - **Hosted-marketplace smoke test** in both clients, with hooks, commands, MCP
-  servers, LSP servers, the `init` command and a generated catalog. When it
-  passes, plugin output is no longer experimental.
+  servers, LSP servers, the `init` command and a generated catalog. Passed in
+  Claude Code 2.1.308 and Copilot CLI 1.0.116 (#637,
+  [technote T5](https://github.com/driftsys/upskill/blob/main/docs/technotes/t5-hosted-marketplace-smoke.md)).
+  Plugin output is no longer experimental since 0.9.8. The packed plugins are
+  committed in `driftsys/metapowers` (#636).
 
 The plugin MVP holds the component types that both Claude Code and Copilot CLI
 load from a plugin. Component types that only one client loads (Claude Code
