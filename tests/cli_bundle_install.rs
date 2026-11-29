@@ -378,3 +378,43 @@ fn add_refuses_a_bundle_with_an_invalid_lsp_entry() {
     );
     assert!(!tmp.path().join(".claude").exists());
 }
+
+/// Issue #642: `add` of a bundle that lists names that no item directory of
+/// its source provides fails, names each one, and installs nothing. A rule
+/// is found by its frontmatter `name`, not by its folder.
+#[test]
+fn bundle_install_errors_on_a_listed_item_that_no_item_directory_provides() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let registry = tmp.path().join("reg");
+    let project = tmp.path().join("proj");
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(&project).unwrap();
+    let write = |rel: &str, body: &str| {
+        let path = registry.join(rel);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, body).unwrap();
+    };
+    write(
+        "alpha/SKILL.md",
+        "---\nname: alpha\ndescription: Skill alpha.\n---\n\nBody.\n",
+    );
+    write(
+        "folder/RULE.md",
+        "---\nname: declared\ndescription: A rule.\n---\n\nBody.\n",
+    );
+    write(
+        "b.bundle.yaml",
+        "schema: 1\nname: b\ndescription: bundle b.\nitems:\n  skills: [alpha, nope]\n  rules: [declared, folder]\n  agents: [noagent]\n  commands: [nocmd]\n  hooks: [nohook]\n",
+    );
+    common::upskill_cmd(&home)
+        .current_dir(&project)
+        .args(["add", registry.to_str().unwrap(), "b", "--project", "--claude"])
+        .assert()
+        .code(1)
+        .stderr(predicates::str::contains(
+            "provides: rule `folder`, skill `nope`, agent `noagent`, command `nocmd`, hook `nohook`",
+        ));
+    assert!(!project.join(".claude").exists());
+    assert!(!project.join(".upskill-lock.json").exists());
+}

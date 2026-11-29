@@ -557,7 +557,7 @@ fn scan_items(source: &Path, strict: bool) -> Result<Vec<(ItemKind, String)>> {
 /// (bundle and items in the same dir) still works. The walk fails, instead
 /// of continuing, when a directory on it holds a kind directory that cannot
 /// be listed (see [`has_ssot_layout`]).
-pub(super) fn find_registry_root(bundle_path: &Path) -> Result<PathBuf> {
+pub(crate) fn find_registry_root(bundle_path: &Path) -> Result<PathBuf> {
     let parent = bundle_path
         .parent()
         .ok_or_else(|| anyhow!("bundle path {} has no parent", bundle_path.display()))?;
@@ -726,6 +726,54 @@ fn walk_item_dirs(kind_root: &Path, strict: bool) -> Result<Vec<(String, PathBuf
         }
     }
     out.sort_by(|a, b| a.0.cmp(&b.0));
+    Ok(out)
+}
+
+/// The names that `items` lists and that no item directory under `root`
+/// provides, as `(kind, name)` pairs in list order (issue #642). Item
+/// directories are found with [`iter_item_dirs`], the walk of the install and
+/// of `pack`. A skill or command is named by its folder; a rule, agent or hook
+/// by its frontmatter `name` when present, else by its folder.
+pub(crate) fn unresolved_bundle_items(
+    root: &Path,
+    items: &crate::model::BundleItems,
+) -> Result<Vec<(&'static str, String)>> {
+    let mut provided: std::collections::BTreeSet<(&'static str, String)> =
+        std::collections::BTreeSet::new();
+    for (folder, dir) in iter_item_dirs(root)? {
+        for (file, kind, by_folder) in [
+            ("RULE.md", "rule", false),
+            ("SKILL.md", "skill", true),
+            ("AGENT.md", "agent", false),
+            ("COMMAND.md", "command", true),
+            ("HOOK.md", "hook", false),
+        ] {
+            let entry = dir.join(file);
+            if !entry.is_file() {
+                continue;
+            }
+            let name = if by_folder {
+                folder.clone()
+            } else {
+                probe_effective_name(&entry, ItemKind::Rule, &folder)
+            };
+            provided.insert((kind, name));
+        }
+    }
+    let mut out = Vec::new();
+    for (kind, names) in [
+        ("rule", &items.rules),
+        ("skill", &items.skills),
+        ("agent", &items.agents),
+        ("command", &items.commands),
+        ("hook", &items.hooks),
+    ] {
+        for name in names {
+            if !provided.contains(&(kind, name.clone())) {
+                out.push((kind, name.clone()));
+            }
+        }
+    }
     Ok(out)
 }
 

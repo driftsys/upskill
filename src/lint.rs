@@ -24,6 +24,7 @@
 //! | `hook-run`        | error    | §3.10              |
 //! | `hook-name`       | error    | §3.10              |
 //! | `name-collision`  | error    | cross-file (bundle vs item name; command and hook items excluded) |
+//! | `bundle-item`     | error    | §3.7, cross-file (bundle item name that resolves to no item) |
 //!
 //! Discovery: a path argument is either a file (lint that file) or a
 //! directory (walk for `<root>/<name>/{RULE,SKILL,AGENT,COMMAND,HOOK}.md` per
@@ -118,11 +119,13 @@ pub fn lint(paths: &[PathBuf], strict: bool) -> Result<LintReport> {
         }
     }
 
-    // Cross-file checks: bundle-item name collisions.
+    // Cross-file checks: bundle-item name collisions and bundle items that
+    // resolve to no item.
     for root in roots {
         if root.is_dir() {
             check_bundle_item_name_collisions(root, &mut report.findings)?;
         }
+        check_bundle_items_resolve(root, &mut report.findings)?;
     }
 
     if strict {
@@ -576,6 +579,43 @@ fn check_bundle_item_name_collisions(root: &Path, out: &mut Vec<Finding>) -> Res
         }
     }
 
+    Ok(())
+}
+
+/// Cross-file lint: report each name in `items` of a bundle under `root`
+/// (or of `root` itself, when it is a bundle file) that resolves to no item
+/// directory of the bundle's registry root (issue #642). The registry root
+/// is found as `add` finds it. A bundle that does not parse is skipped; the
+/// per-file checks report it.
+fn check_bundle_items_resolve(root: &Path, out: &mut Vec<Finding>) -> Result<()> {
+    let bundles = if root.is_dir() {
+        crate::parse::bundle::bundle_files(root)?
+    } else if matches!(FileKind::from_path(root), Some(FileKind::Bundle)) {
+        vec![root.to_path_buf()]
+    } else {
+        Vec::new()
+    };
+    for bundle_path in bundles {
+        let raw = fs::read_to_string(&bundle_path)
+            .with_context(|| format!("read {}", bundle_path.display()))?;
+        let Ok(bundle) = serde_yaml_ng::from_str::<crate::model::Bundle>(&raw) else {
+            continue;
+        };
+        let registry = crate::pipeline::find_registry_root(&bundle_path)?;
+        for (kind, item) in crate::pipeline::unresolved_bundle_items(&registry, &bundle.items)? {
+            out.push(Finding {
+                rule_id: "bundle-item",
+                severity: Severity::Error,
+                path: bundle_path.clone(),
+                line: None,
+                message: format!(
+                    "bundle '{}' lists {kind} '{item}', which no item directory of {} provides",
+                    bundle.name,
+                    registry.display()
+                ),
+            });
+        }
+    }
     Ok(())
 }
 

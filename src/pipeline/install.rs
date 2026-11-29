@@ -862,6 +862,22 @@ impl BundleResolver {
         self.bundle_label
             .insert(name.to_string(), label.to_string());
 
+        // Every listed item that is not excluded must resolve to an item
+        // directory of the bundle's source (issue #642).
+        let root = &self.sources.get(label).expect("source present").root;
+        let unresolved: Vec<String> =
+            super::discovery::unresolved_bundle_items(root, &bundle.items)?
+                .into_iter()
+                .filter(|(_, item)| !self.excludes.contains(item))
+                .map(|(kind, item)| format!("{kind} `{item}`"))
+                .collect();
+        if !unresolved.is_empty() {
+            anyhow::bail!(
+                "bundle `{name}` lists items that no item directory of source `{label}` provides: {}",
+                unresolved.join(", ")
+            );
+        }
+
         // Accumulate this bundle's items into its source, detecting conflicts.
         for (kind, item_name) in bundle_item_identities(&bundle) {
             let id = (kind, item_name.clone());

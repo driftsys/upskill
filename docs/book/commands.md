@@ -1818,7 +1818,7 @@ agent and hook siblings MAY carry a different name.
 
 ### `upskill lint [paths...]`
 
-Validate SSOT files against the [format spec](format-spec.md). Thirteen rules
+Validate SSOT files against the [format spec](format-spec.md). Fourteen rules
 are available:
 
 | Rule ID              | Severity | Source                                      |
@@ -1836,6 +1836,7 @@ are available:
 | `hook-run`           | error    | format-spec §3.10                           |
 | `hook-name`          | error    | format-spec §3.10                           |
 | `name-collision`     | error    | Bundle/item conflict; no commands or hooks. |
+| `bundle-item`        | error    | format-spec §3.7                            |
 
 ```bash
 upskill lint                # lint everything in the working tree
@@ -1855,6 +1856,10 @@ path is itself such a directory, a directory directly below it that cannot be
 read. Another directory that cannot be read is skipped. The `name-collision`
 rule names a skill by its folder, and a rule or agent by its frontmatter `name`
 when present, as `add` does. `fmt` uses the same search.
+
+The `bundle-item` rule reports each name in `items` of a bundle that no item
+directory of the bundle's registry root provides, matched as `add` matches it.
+`add`, `update` and `pack` refuse such a bundle.
 
 ### `upskill fmt [paths...]`
 

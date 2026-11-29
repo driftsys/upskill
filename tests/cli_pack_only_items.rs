@@ -648,7 +648,7 @@ fn add_reports_two_skipped_hook_items() {
     let f = Fixture::new();
     f.bundle(
         "twohooks",
-        "  skills: [alpha]\n  hooks: [guard, checks]\n",
+        "  skills: [alpha]\n  hooks: [guard, edit-checks]\n",
         "",
     );
     f.add(&["twohooks", "--claude"])
