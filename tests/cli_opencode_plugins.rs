@@ -1888,3 +1888,46 @@ fn terminal_global_repair_reads_the_global_file_not_the_old_home_file() {
         old
     );
 }
+
+/// Issue #615: `add --exclude` that removes a member of an installed bundle
+/// keeps the bundle's plugin record and its opencode `plugins` entry.
+#[cfg(unix)]
+#[test]
+fn add_that_removes_an_excluded_bundle_member_keeps_the_plugin_entries() {
+    let env = Env::build(
+        &format!("  superpowers:\n    opencode:\n      plugin_uri: \"{URI}\"\n"),
+        "  skills:\n    - alpha\n    - beta\n",
+        "v2.1.4",
+    );
+    let beta = env.bundle.parent().unwrap().join("beta").join("SKILL.md");
+    fs::create_dir_all(beta.parent().unwrap()).unwrap();
+    fs::write(
+        &beta,
+        "---\nschema: 1\nname: beta\ndescription: second skill for issue 615.\n---\n\n## Body\n\nText.\n",
+    )
+    .unwrap();
+    env.add_bundle_file().success();
+    let has_item = |lock: &serde_json::Value, name: &str| {
+        lock["items"]
+            .as_array()
+            .is_some_and(|a| a.iter().any(|i| i["name"] == name))
+    };
+    assert!(has_item(&env.lock(), "beta"), "{}", env.lock());
+    assert!(has_uri(&env.opencode_json()));
+    let plugins_before = env.lock()["plugins"].clone();
+    assert_eq!(
+        plugins_before.as_array().unwrap().len(),
+        1,
+        "{plugins_before}"
+    );
+
+    let bundle = env.bundle.to_str().unwrap().to_string();
+    env.run(&["add", &bundle, "--project", "--exclude", "beta"])
+        .success();
+
+    let lock = env.lock();
+    assert!(!has_item(&lock, "beta"), "{lock}");
+    assert!(has_item(&lock, "alpha"), "{lock}");
+    assert_eq!(lock["plugins"], plugins_before, "{lock}");
+    assert!(has_uri(&env.opencode_json()), "{}", env.opencode_json());
+}

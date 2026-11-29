@@ -264,8 +264,18 @@ fn discover_items(root: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
 
 /// Recurse into `root` looking for `*.bundle.yaml` files. Skips hidden
 /// directories (`.git`, `.upskill-…`, etc.) so the scan stays cheap.
+/// A subdirectory that cannot be read is skipped; an unreadable `root` is an
+/// error (same rule as `parse::bundle`, issue #617).
 fn walk_bundles(root: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
-    let entries = fs::read_dir(root).with_context(|| format!("read {}", root.display()))?;
+    walk_bundles_inner(root, out, true)
+}
+
+fn walk_bundles_inner(root: &Path, out: &mut Vec<PathBuf>, is_root: bool) -> Result<()> {
+    let entries = match fs::read_dir(root) {
+        Ok(entries) => entries,
+        Err(_) if !is_root => return Ok(()),
+        Err(e) => return Err(e).with_context(|| format!("read {}", root.display())),
+    };
     for entry in entries.flatten() {
         let name = entry.file_name();
         let name_str = name.to_string_lossy();
@@ -274,7 +284,7 @@ fn walk_bundles(root: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
         }
         let path = entry.path();
         if path.is_dir() {
-            walk_bundles(&path, out)?;
+            walk_bundles_inner(&path, out, false)?;
         } else if path.is_file()
             && path
                 .file_name()
