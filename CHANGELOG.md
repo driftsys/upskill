@@ -1,5 +1,37 @@
 # Changelog
 
+## [0.9.8] (2026-11-29)
+
+### Bug Fixes
+
+- **pack:** resolve Copilot CLI hook paths from COPILOT_PLUGIN_ROOT ([#671])
+  ([#677]) ([3f3cd18]), refs [#671], [#671]
+- **doctor:** report MCP records of a bundle that is no longer installed
+  ([#676]) ([1efb238])
+
+### Documentation
+
+- release plugin output after the T5 smoke test ([#637]) ([#687]) ([365869d]),
+  closes [#637]
+- **technotes:** record the T5 results of plugin output ([#637]) ([#686])
+  ([99d88eb]), refs [#637]
+- **technotes:** make the T5 checklist ready for a trustworthy run ([#637])
+  ([#685]) ([9ae3521]), refs [#637]
+
+[0.9.8]: https://github.com/driftsys/upskill/compare/v0.9.7...v0.9.8
+[3f3cd18]: https://github.com/driftsys/upskill/commit/3f3cd18
+[#671]: https://github.com/driftsys/upskill/issues/671
+[#677]: https://github.com/driftsys/upskill/issues/677
+[1efb238]: https://github.com/driftsys/upskill/commit/1efb238
+[#676]: https://github.com/driftsys/upskill/issues/676
+[365869d]: https://github.com/driftsys/upskill/commit/365869d
+[#637]: https://github.com/driftsys/upskill/issues/637
+[#687]: https://github.com/driftsys/upskill/issues/687
+[99d88eb]: https://github.com/driftsys/upskill/commit/99d88eb
+[#686]: https://github.com/driftsys/upskill/issues/686
+[9ae3521]: https://github.com/driftsys/upskill/commit/9ae3521
+[#685]: https://github.com/driftsys/upskill/issues/685
+
 ## [0.9.7] (2026-11-27)
 
 ### Documentation
