@@ -1529,6 +1529,25 @@ Implementations SHOULD format generated markdown as the final step before
 writing, using an embedded or invoked formatter, so that developers running the
 same formatter locally see no diffs on generated files.
 
+### 7.5 Ancillary files
+
+In the project scope, upskill creates `CLAUDE.md` with `@AGENTS.md` when it is
+absent. It registers rules in `opencode.json` and `.vscode/settings.json` only
+when the lockfile after the run records a rule of that run. A new rule that the
+run skips is not recorded; a skipped rule that keeps its entry still counts.
+Existing user keys and unrelated instruction entries are preserved.
+
+In the global scope, `add` and `update` write no `CLAUDE.md` or
+`.vscode/settings.json` under `$HOME`, and `update --dry-run` does not preview
+them. Claude Code reads `~/.claude/rules` and Copilot CLI reads
+`~/.copilot/instructions` without a hand-shake file. Files that earlier versions
+created stay in place and can be deleted. opencode rule registration uses the
+global config file and absolute rule paths described in §7.3. Its global rule
+and agent output paths remain a documented limit: only `.agents/skills` is a
+documented global content path. See
+[ancillary file handling](https://github.com/driftsys/upskill/blob/main/docs/specification/specification.md#34-ancillary-file-handling)
+for the implementation contract.
+
 ---
 
 ## 8. Schema versioning

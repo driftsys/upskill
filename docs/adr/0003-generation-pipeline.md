@@ -91,6 +91,12 @@ in [ADR-0005](0005-skills-sh-ecosystem-interop.md).
 
 Three ancillary files are managed idempotently:
 
+In the global scope, `add` and `update` write no `CLAUDE.md` or
+`.vscode/settings.json` under `$HOME`, and `update --dry-run` does not preview
+them (#518). Claude Code and Copilot CLI read their global rule directories
+without these files. Files created by earlier versions stay in place and can be
+deleted. The `CLAUDE.md` and VS Code steps below apply to the project scope.
+
 - **`CLAUDE.md`** at repo root: created once with `@AGENTS.md` content if
   absent. Never overwritten — protects user customisations.
 - **`.vscode/settings.json`**: read existing file, set

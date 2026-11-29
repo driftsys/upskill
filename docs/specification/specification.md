@@ -113,7 +113,8 @@ install-all-by-default fits bundle curation.
 `add` of a local path that does not exist fails with exit code 1 and writes
 nothing. With no item name, `add` of a local path that exists and holds no item
 (other than the refused item directory described below) installs no item, still
-writes the lockfile and `CLAUDE.md`, and exits with code 0.
+writes the lockfile and, in the project scope, creates `CLAUDE.md` when absent,
+and exits with code 0.
 
 A local path whose directory is itself an item directory (it holds `SKILL.md`,
 `RULE.md` or `AGENT.md` at its root) is refused when it has no item in its child
@@ -201,37 +202,38 @@ Before any write, `add` classifies every destination of every item against the
 item's `files` and `pending` records (§4). A destination is a conflict when it
 is **modified** (a recorded regular file with other content) or **unowned** (a
 regular file that is not recorded), unless its content already equals the
-planned bytes. A file is compared with its record, and a recorded file with the
-planned bytes, as it is and again with every CRLF (`\r\n`) replaced by LF
-(`\n`); it is equal when one comparison matches. So a git checkout with
-`core.autocrlf=true` does not make a file modified; where the recorded content
-has a LF, a carriage return added by hand before it is also read as unchanged.
-An owned file is not rewritten when it equals the planned bytes exactly, or when
-it is a CRLF variant of the planned bytes and the hash of the planned bytes is
-already in its `files` record (a `pending` hash does not count). So a CRLF file
-is left as it is until its generated content changes, and a change of the line
-endings of the generated content is written. A destination that exists and is
-not a regular file (for example a directory or a symbolic link) is not a
-conflict: it fails the command before any file is written. Two exceptions
-concern recorded files of the same item that the plan no longer contains: a
-directory at the path of a planned file that holds at least one file and whose
-files, at any depth, are all such files (an empty directory, or one that holds
-an empty subdirectory, fails), and such a regular file where a planned file
-needs a directory. These files are handled as stale files (§2.2). For `update`
-over several sources, the sources updated before are already applied; with a
-`schema: 1` lockfile, the adoption is already saved; when the deletion of a file
-of an item that its source no longer contains fails, the install of that source
-is already written and saved. A removal that is refused when it is planned (a
-symbolic link above a recorded path, or a recorded path that cannot be
-inspected) fails before the install of that source is written. For `update`, a
-directory source that resolves to no item and no bundle file while the lockfile
-records items from it, and a hand-shake file that cannot be updated (for example
-an `opencode.json` whose `instructions` is not an array), also fail the source
-before any file of that source is written, in every mode. Without `--force`, an
-item with at least one conflict is skipped as a whole: none of its files is
-written or deleted and its lockfile entry is not changed, except its
-`required_by` (§2.2). The other items are written. `add` then prints one line
-per conflict to stderr, `skipped <kind> <name>: <path> was modified` or
+planned bytes. A case-only path owned by another source or source folder is an
+exception, described below. A file is compared with its record, and a recorded
+file with the planned bytes, as it is and again with every CRLF (`\r\n`)
+replaced by LF (`\n`); it is equal when one comparison matches. So a git
+checkout with `core.autocrlf=true` does not make a file modified; where the
+recorded content has a LF, a carriage return added by hand before it is also
+read as unchanged. An owned file is not rewritten when it equals the planned
+bytes exactly, or when it is a CRLF variant of the planned bytes and the hash of
+the planned bytes is already in its `files` record (a `pending` hash does not
+count). So a CRLF file is left as it is until its generated content changes, and
+a change of the line endings of the generated content is written. A destination
+that exists and is not a regular file (for example a directory or a symbolic
+link) is not a conflict: it fails the command before any file is written. Two
+exceptions concern recorded files of the same item that the plan no longer
+contains: a directory at the path of a planned file that holds at least one file
+and whose files, at any depth, are all such files (an empty directory, or one
+that holds an empty subdirectory, fails), and such a regular file where a
+planned file needs a directory. These files are handled as stale files (§2.2).
+For `update` over several sources, the sources updated before are already
+applied; with a `schema: 1` lockfile, the adoption is already saved; when the
+deletion of a file of an item that its source no longer contains fails, the
+install of that source is already written and saved. A removal that is refused
+when it is planned (a symbolic link above a recorded path, or a recorded path
+that cannot be inspected) fails before the install of that source is written.
+For `update`, a directory source that resolves to no item and no bundle file
+while the lockfile records items from it, and a hand-shake file that cannot be
+updated (for example an `opencode.json` whose `instructions` is not an array),
+also fail the source before any file of that source is written, in every mode.
+Without `--force`, an item with at least one conflict is skipped as a whole:
+none of its files is written or deleted and its lockfile entry is not changed,
+except its `required_by` (§2.2). The other items are written. `add` then prints
+one line per conflict to stderr, `skipped <kind> <name>: <path> was modified` or
 `skipped <kind> <name>: <path> exists and is not managed by upskill`, followed
 by `Use --force to replace.`, and exits with code 1. `--force` replaces these
 files, deletes modified files that are no longer produced, and also replaces
@@ -240,6 +242,21 @@ items installed from another source; it then lists these files after
 `-q/--quiet` is given. An installed name or an `--as` alias that is empty, `.`
 or `..`, or that contains `/` or `\`, is refused before any change, with an
 error that names the item.
+
+On a case-insensitive file system, a planned destination that another entry
+records with a different case is compared with the actual spelling on disk. When
+both spellings identify the same file and both entries have the same `source`
+and source folder (`group`, allowing a case-only folder rename), the new item
+takes over the file. Modified files still require `--force`. The old file is
+deleted before the new file is written, and directories left empty are removed
+before the new directories are created, so the on-disk spelling has the new
+case. The old entry gives up the transferred file and is dropped when it has no
+file left; its other files stay recorded. Otherwise the item is skipped and the
+conflict names the owning kind and name:
+`skipped <kind> <name>: <path> is owned by <owner-kind> <owner-name>`. This
+ownership conflict applies even when the bytes already match. With `--force`,
+the file is replaced and its ownership is transferred. Distinct files on a
+case-sensitive file system are not treated as one file.
 
 ### 2.2 `update`
 
@@ -985,12 +1002,16 @@ behaviour:
   Circular `requires:` is rejected; the same bundle name resolving to two
   different sources within one closure is an error.
 - **Lockfile.** Each installed bundle is recorded as a top-level `bundles[]`
-  entry in `.upskill-lock.json` alongside its resolved items. The same item may
-  appear in multiple bundle `items[]` lists; it is installed once. A bundle that
-  the closure reached through `requires:` records its requiring bundles in the
-  optional `required_by` array (`bundle:<name>`, sorted, omitted when empty); a
-  bundle requested by the user records none. A bundle recorded without
-  `required_by` keeps none when a later install reaches it through `requires:`.
+  entry in `.upskill-lock.json` alongside its resolved items. Its `items` list
+  contains the names declared by the bundle manifest, including names that the
+  run excludes or skips. No command reads it as the installed set; installed
+  items have separate entries. `update` resolves the bundle again and retries a
+  skipped item. The same item may appear in multiple bundle `items[]` lists; it
+  is installed once. A bundle that the closure reached through `requires:`
+  records its requiring bundles in the optional `required_by` array
+  (`bundle:<name>`, sorted, omitted when empty); a bundle requested by the user
+  records none. A bundle recorded without `required_by` keeps none when a later
+  install reaches it through `requires:`.
 - **Update.** A full `update` resolves the root bundles again and reaches the
   other bundles through `requires:`, across sources too. A root bundle is a
   bundle without `required_by`, or one whose `required_by` chain reaches no
@@ -1424,15 +1445,23 @@ generated files.
 
 ### 3.4 Ancillary file handling
 
-Three files outside the per-item path tree are managed idempotently. In the
-global scope `CLAUDE.md` and `.vscode/settings.json` are written under `$HOME`
-as in a project; the `.vscode/settings.json` entry points at
-`.github/instructions`, which a global install no longer writes:
+Files outside the per-item path tree are managed idempotently. In the global
+scope, `add` and `update` write no `CLAUDE.md` or `.vscode/settings.json` under
+`$HOME`, and `update --dry-run` does not preview them. Claude Code reads
+`~/.claude/rules` and Copilot CLI reads `~/.copilot/instructions` without a
+hand-shake file. Files that earlier versions created stay in place and can be
+deleted. The global opencode rule and agent output paths remain a documented
+limit (§3.1).
 
-- **`CLAUDE.md`** at repo root — created once with `@AGENTS.md` content if
-  absent. Never overwritten.
-- **`.vscode/settings.json`** — `chat.instructionsFilesLocations` is set; other
-  keys preserved.
+Rule registration in `opencode.json` and `.vscode/settings.json` runs only when
+the lockfile after the run records a rule of that run. A new rule that the run
+skips is not recorded; a skipped rule that keeps its entry still counts. The
+scope-specific files are:
+
+- **`CLAUDE.md`** at repo root, project scope only — created once with
+  `@AGENTS.md` content if absent. Never overwritten.
+- **`.vscode/settings.json`**, project scope only —
+  `chat.instructionsFilesLocations` is set; other keys preserved.
 - **`opencode.json`**: in the project scope, the glob `.agents/rules/**/RULE.md`
   is checked on rule-bearing installs. In the global scope upskill writes, for
   each rule installed for opencode, the absolute path

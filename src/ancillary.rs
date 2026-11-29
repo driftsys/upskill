@@ -1,18 +1,19 @@
 //! Ancillary file management for the v0.2 install pipeline.
 //!
 //! Per [ADR-0003](../../docs/adr/0003-generation-pipeline.md) §"Ancillary
-//! file handling" and format-spec §7.4. The pipeline writes per-client item
+//! file handling" and format-spec §7.5. The pipeline writes per-client item
 //! output (rules / skills / agents) to the paths in §7; some clients also
 //! need a single one-time hand-shake file at the consumer-project root for
 //! discovery to work. Those files are managed here, separately from the
 //! per-item generation pipeline:
 //!
-//! - **`CLAUDE.md`** — created once with `@AGENTS.md` content if absent.
+//! - **`CLAUDE.md`** — project scope only, created once with `@AGENTS.md` content if absent.
 //!   Bridges Claude Code (which does not natively read `AGENTS.md`) to the
 //!   project-level instructions Claude users expect to live in `AGENTS.md`.
 //!   Never overwritten — protects user customisations.
 //!
-//! - **`opencode.json`** — when an install includes any rule item, the glob
+//! - **`opencode.json`** — when the post-run lockfile records a rule of the
+//!   run (also a skipped rule with a previous entry), the project-scope glob
 //!   `.agents/rules/**/RULE.md` is added to the `instructions[]` array.
 //!   Idempotent (existing entry → no-op); unknown keys preserved. opencode
 //!   discovers rules through this glob; without it, rules under
@@ -20,7 +21,8 @@
 //!   global opencode config, and it gets one absolute path per rule that the
 //!   install writes instead of the glob (`sync_opencode_global_rules`).
 //!
-//! - **`.vscode/settings.json`** — when an install includes any rule item,
+//! - **`.vscode/settings.json`** — project scope only, when the post-run
+//!   lockfile records a rule of the run (also a skipped rule with an entry),
 //!   the entry `".github/instructions": true` is added to the
 //!   `chat.instructionsFilesLocations` object. VS Code Copilot uses this map
 //!   (`Record<string, boolean>`) to discover instruction files. The default
@@ -28,6 +30,9 @@
 //!   documents the project dependency. Idempotent and respectful of an
 //!   existing user value (true *or* false) for the same path. Unknown keys
 //!   preserved.
+//!
+//! Global installs write no `CLAUDE.md` or `.vscode/settings.json`, nor
+//! preview them in a dry run. Files created by earlier versions stay in place.
 
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
@@ -2039,22 +2044,12 @@ mod tests {
         // the path is relative to it. The list is sorted.
         assert_eq!(
             list(None),
-            vec![
-                PathBuf::from(".config/opencode/opencode.json"),
-                PathBuf::from(".vscode/settings.json"),
-                PathBuf::from("CLAUDE.md"),
-            ]
+            vec![PathBuf::from(".config/opencode/opencode.json")]
         );
         // An absolute `XDG_CONFIG_HOME` outside the target gives an absolute
         // path.
         let xdg = std::env::temp_dir().join("upskill-xdg-literal");
-        let mut expected = vec![
-            PathBuf::from(".vscode/settings.json"),
-            PathBuf::from("CLAUDE.md"),
-            xdg.join("opencode").join("opencode.json"),
-        ];
-        expected.sort();
-        assert_eq!(list(Some(&xdg)), expected);
+        assert_eq!(list(Some(&xdg)), vec![xdg.join("opencode/opencode.json")]);
         let none = pending_handshake_changes(
             tmp.path(),
             PluginScope::User,
@@ -2063,11 +2058,7 @@ mod tests {
             &BTreeSet::new(),
         )
         .unwrap();
-        assert!(
-            !none
-                .iter()
-                .any(|p| p.file_name().is_some_and(|n| n == OPENCODE_JSON))
-        );
+        assert!(none.is_empty(), "{none:?}");
     }
 
     #[test]

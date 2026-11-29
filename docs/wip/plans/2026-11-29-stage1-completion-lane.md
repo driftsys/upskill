@@ -163,12 +163,13 @@ Progress:
       before the fix.
 - [x] Fix for #518 and #494 finding 2 (`src/ancillary.rs`,
       `src/pipeline/prepared.rs`).
-- [ ] Documentation: the limits of the global scope in `docs/book/commands.md`
+- [x] Documentation: the limits of the global scope in `docs/book/commands.md`
       (the paragraph that starts "In the global scope, the first-time files"),
       the hand-shake files in the specification and format-spec §7.4, the bundle
       record statement (#494 finding 1), and the `AGENTS.md` install layout
       paragraph if it names these files.
-- [ ] Acceptance test and fix for #494 finding 3.
+- [x] Acceptance test and fix for #494 finding 3 (`tests/cli_case_rename.rs`,
+      `src/pipeline/apply.rs`).
 - [ ] `just verify`, `just sanity`, PR, review pass 1.
 - [ ] Release notes: the global scope no longer writes `CLAUDE.md` and
       `.vscode/settings.json`.
