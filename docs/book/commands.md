@@ -75,7 +75,9 @@ of the five kinds, that no item directory of its source provides. The error
 names the bundle and each such name. A skill or command is matched by its
 folder, a rule, agent or hook by its frontmatter `name` when present, and a name
 only by an item of its own kind. A name excluded with `--exclude` is not
-checked. `upskill lint` reports the same names (rule `bundle-item`).
+checked; `--exclude` accepts only a name that some item of the source has, for
+example a skill `alpha` when the bundle lists a missing command `alpha`.
+`upskill lint` reports the same names (rule `bundle-item`).
 
 A local path whose directory is itself an item directory (it holds `SKILL.md`,
 `RULE.md` or `AGENT.md` at its root) is refused when it has no item in its child

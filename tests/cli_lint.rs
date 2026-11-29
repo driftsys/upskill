@@ -1254,8 +1254,9 @@ fn lint_name_collision_names_a_skill_by_its_folder() {
 /// to no item directory, matched as `add` matches it: a skill or command by
 /// its folder, a rule or agent by its frontmatter `name`, and a name only by
 /// an item of its own kind. The bundle is in `bundles/` and the items in
-/// `skills/`; relative and absolute paths to the registry, to `bundles/` and
-/// to the bundle file give the same findings, and a valid bundle gives none.
+/// `skills/`; relative paths to the registry, to `bundles/` and to the
+/// bundle file, and absolute paths to the registry and to the bundle file,
+/// give the same findings, and a valid bundle gives none.
 #[test]
 fn lint_reports_a_bundle_item_that_no_item_directory_provides() {
     let tmp = tempfile::tempdir().unwrap();
@@ -1325,4 +1326,33 @@ fn lint_reports_a_bundle_item_that_no_item_directory_provides() {
         .assert()
         .success()
         .stdout(predicates::str::contains("1 file(s) checked, 0 findings"));
+}
+
+/// Issue #642: `lint` searches the registry root that `add <bundle file>`
+/// uses. For a bundle in a hidden directory whose tree holds no item, that
+/// root is the directory that holds its `bundles` directory, not an ancestor
+/// with items, so an item of that ancestor does not resolve the name.
+#[test]
+fn lint_uses_the_registry_root_of_add_for_a_bundle_file_in_a_hidden_directory() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    let source = tmp.path().join("reg");
+    write(
+        &source.join("skills/alpha/SKILL.md"),
+        "---\nname: alpha\ndescription: Skill alpha.\n---\n\nBody.\n",
+    );
+    let bundle = source.join(".grp/bundles/b.bundle.yaml");
+    write(
+        &bundle,
+        "schema: 1\nname: b\ndescription: bundle b.\nitems:\n  skills: [alpha]\n",
+    );
+    common::upskill_cmd(&home)
+        .current_dir(&source)
+        .args(["lint", bundle.to_str().unwrap()])
+        .assert()
+        .failure()
+        .stdout(predicates::str::contains(
+            "[bundle-item] bundle 'b' lists skill 'alpha'",
+        ));
 }

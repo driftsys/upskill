@@ -453,3 +453,45 @@ fn bundle_install_errors_on_a_listed_item_that_no_item_directory_provides() {
         assert!(!project.join(".upskill-lock.json").exists(), "{args:?}");
     }
 }
+
+/// Issue #642: a listed name that no item provides is not checked when the
+/// run excludes it, on the bundle path and on the path of a request that
+/// also names an item. `add` accepts `--exclude alpha` only because a skill
+/// `alpha` exists; the bundle lists `alpha` as a command, which no item
+/// provides.
+#[test]
+fn bundle_install_accepts_an_unresolved_listed_item_that_the_run_excludes() {
+    for extra in [&[][..], &["beta"][..]] {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        let registry = tmp.path().join("reg");
+        let project = tmp.path().join("proj");
+        fs::create_dir_all(&home).unwrap();
+        fs::create_dir_all(&project).unwrap();
+        for name in ["alpha", "beta"] {
+            fs::create_dir_all(registry.join(name)).unwrap();
+            fs::write(
+                registry.join(name).join("SKILL.md"),
+                format!("---\nname: {name}\ndescription: Skill {name}.\n---\n\nBody.\n"),
+            )
+            .unwrap();
+        }
+        fs::write(
+            registry.join("b.bundle.yaml"),
+            "schema: 1\nname: b\ndescription: bundle b.\nitems:\n  skills: [beta]\n  commands: [alpha]\n",
+        )
+        .unwrap();
+        common::upskill_cmd(&home)
+            .current_dir(&project)
+            .args(["add", registry.to_str().unwrap(), "b"])
+            .args(extra)
+            .args(["--exclude", "alpha", "--project", "--claude"])
+            .assert()
+            .success();
+        assert!(
+            project.join(".claude/skills/beta/SKILL.md").exists(),
+            "{extra:?}"
+        );
+        assert!(!project.join(".claude/skills/alpha").exists(), "{extra:?}");
+    }
+}

@@ -134,7 +134,9 @@ pub(super) fn collect_source_items(
 }
 
 /// Find the registry root of `bundle_path` and resolve the bundle against
-/// its sibling bundles.
+/// its sibling bundles. Fails when a resolved bundle lists a name that no
+/// item directory of the registry root provides and that `excludes` does not
+/// hold (see [`check_bundle_items`]).
 fn resolve_bundle_file(
     bundle_path: &Path,
     excludes: &[String],
