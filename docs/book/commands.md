@@ -723,11 +723,11 @@ also allow a difference in letter case, so `Guard` to `guard` and skill folder
 `Tool` to `tool` are recovered. The replacement keeps the old entry's clients
 and `direct` flag. Unchanged files of the old name are removed; modified files
 are kept under the usual file protection rules. The old entry and its files are
-kept unless the commit writes the replacement or records it as unchanged. An
-audience skip, a modified or unmanaged destination, or any other skip keeps the
-old entry for a later retry, including a conflict that appears after the
-preview. The replacement is reported with the usual skip wording. The report
-prints one line for the new name, for example
+kept unless the commit persists a replacement entry of the same kind and new
+name with at least one recorded file. An audience skip, a modified or unmanaged
+destination, or any other skip keeps the old entry for a later retry, including
+a conflict that appears after the preview. The replacement is reported with the
+usual skip wording. The report prints one line for the new name, for example
 `rule Warden installed — renamed from Guard`, instead of a removal line for the
 old name. The dry-run preview and `update --check` of a local directory source
 also name the replacement. Remote checks fetch no content and cannot identify a

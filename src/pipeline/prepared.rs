@@ -1214,7 +1214,6 @@ impl PreparedInstall {
             decision,
             Some(&new_items),
         )?;
-        report.recorded_items = outcome.recorded.keys().cloned().collect();
         let mut recorded = outcome.recorded;
         report.kept_modified = outcome.kept;
         report
@@ -1397,6 +1396,14 @@ impl PreparedInstall {
             });
         }
         lock.save(target)?;
+        // An empty-file plan can succeed without creating a lockfile entry.
+        // Only persisted entries with files confirm a rename replacement.
+        report.recorded_items = lock
+            .items
+            .iter()
+            .filter(|item| !item.files.is_empty())
+            .map(|item| (item.kind, item.name.clone()))
+            .collect();
 
         // A rule that the run skipped and that had no entry is not installed
         // and registers no rule location (#494).

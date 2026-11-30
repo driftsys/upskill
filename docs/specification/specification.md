@@ -539,19 +539,20 @@ not a change. A `skip` item and a `kept modified file` note are not changes.
   (`group`), the update requests that item as a replacement. Folder equality
   allows a difference in letter case. The replacement keeps the old entry's
   `clients` and `direct`; the old entry and its unchanged recorded files are
-  removed under the usual removal rules only after the commit writes or records
-  the unchanged replacement. An audience skip, a modified or unmanaged
-  destination, or any other skip keeps the old entry and its files for a later
-  retry, including a conflict that appears after the preview. The replacement
-  gets the usual skip wording. One new-name status line says
-  `installed — renamed from <old-name>` instead of the old-name removal line.
-  The preview, including `--dry-run`, also reports the rename. A local directory
-  source `--check` names the replacement without writing; bundle-file sources
-  get no rename detection; a remote check fetches no content and reports only
-  the recorded names. A target that would replace multiple missing entries is
-  ambiguous and is not chosen. Without a unique replacement, removal stays
-  unchanged. After the first removal line of the source, each unrecorded item of
-  a removed kind that the run does not install gets one line:
+  removed under the usual removal rules only after the commit persists a
+  replacement entry of the same kind and new name with at least one recorded
+  file. An audience skip, a modified or unmanaged destination, or any other skip
+  keeps the old entry and its files for a later retry, including a conflict that
+  appears after the preview. The replacement gets the usual skip wording. One
+  new-name status line says `installed — renamed from <old-name>` instead of the
+  old-name removal line. The preview, including `--dry-run`, also reports the
+  rename. A local directory source `--check` names the replacement without
+  writing; bundle-file sources get no rename detection; a remote check fetches
+  no content and reports only the recorded names. A target that would replace
+  multiple missing entries is ambiguous and is not chosen. Without a unique
+  replacement, removal stays unchanged. After the first removal line of the
+  source, each unrecorded item of a removed kind that the run does not install
+  gets one line:
   `hint: <kind> <name> is in the source and not installed: upskill add
   <source> <name> --<scope>`,
   using the recorded add source spelling and the run's scope. A different folder

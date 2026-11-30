@@ -455,6 +455,59 @@ fn update_rename_keeps_old_entry_when_audience_skips_replacement() {
 }
 
 #[test]
+fn update_rename_keeps_legacy_entry_when_replacement_has_no_files() {
+    for clients in [None, Some(serde_json::json!([]))] {
+        let p = Project::new();
+        p.item("guard", "RULE", "Warden");
+        fs::write(
+            p.source.join("guard/RULE.md"),
+            "---\nschema: 1\nname: Warden\ndescription: Use for rename tests.\naudience: [codex]\n---\n\nBody.\n",
+        ).unwrap();
+        let old = b"Old rule.\n";
+        fs::create_dir_all(p.target.join(".claude/rules")).unwrap();
+        fs::write(p.target.join(".claude/rules/Guard.md"), old).unwrap();
+        let mut lock = serde_json::json!({
+            "schema": 2,
+            "items": [{
+                "kind": "rule",
+                "name": "Guard",
+                "source": format!("local:{}", p.source.canonicalize().unwrap().display()),
+                "group": "guard",
+                "files": [{
+                    "client": "claude",
+                    "path": ".claude/rules/Guard.md",
+                    "sha256": "e39888c3409eba0a945ecc5fccd92e96fb6f705676203a2281df4111c191ae98"
+                }]
+            }]
+        });
+        if let Some(clients) = clients {
+            lock["items"][0]["clients"] = clients;
+        }
+        fs::write(
+            p.target.join(".upskill-lock.json"),
+            serde_json::to_vec_pretty(&lock).unwrap(),
+        )
+        .unwrap();
+        let before = upskill::lockfile::Lockfile::load(&p.target).unwrap();
+
+        for _ in 0..2 {
+            let out = p.update(&["--yes"]);
+            let after = upskill::lockfile::Lockfile::load(&p.target).unwrap();
+            assert_eq!(after.items, before.items, "{out}");
+            assert_eq!(
+                fs::read(p.target.join(".claude/rules/Guard.md")).unwrap(),
+                old
+            );
+            assert!(!p.target.join(".claude/rules/Warden.md").exists());
+            assert!(
+                !out.contains("renamed from") && !out.contains("removed —"),
+                "{out}"
+            );
+        }
+    }
+}
+
+#[test]
 fn update_check_does_not_announce_rename_for_bundle_file_source() {
     let p = Project::new();
     p.item("guard", "RULE", "Guard");
