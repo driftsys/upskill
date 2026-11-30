@@ -39,8 +39,8 @@ Tools: run `just`, `gh`, `cargo` and `codex` through `bash -lc`, because the
 default PATH of the agent shell lacks them. Use `cargo test --no-fail-fast` to
 see every failing test binary.
 
-Start at slice 4: branch `fix/518-494-global-handshake` holds its work in
-progress (see the slice 4 progress list).
+Resume at the first slice in the table below whose state is not a pull request
+number. After slice 5 merges, the driver cuts a release before slice 6.
 
 ## Process for each slice
 
@@ -66,8 +66,8 @@ progress (see the slice 4 progress list).
 | 1     | #644                   | One list of entry files                                               | #695    |
 | 2     | #691, #663             | One bundle walk for lint and pack                                     | #696    |
 | 3     | #642                   | Refuse a bundle item that resolves to no item                         | #698    |
-| 4     | #518, #494             | Global hand-shake files, skipped items, case-only rename              | Current |
-| 5     | #699                   | `update` drops a renamed item (K1, P1)                                | Planned |
+| 4     | #518, #494             | Global hand-shake files, skipped items, case-only rename              | #700    |
+| 5     | #699                   | `update` drops a renamed item (K1, P1)                                | Current |
 | 6     | #674, #675             | doctor and `remove-mcp` for an MCP record of a bundle that is gone    | Planned |
 | 7     | #693, #694, #628       | `update` item filter and `requires` closure                           | Planned |
 | 8     | #614, #618             | Exclude handling                                                      | Planned |

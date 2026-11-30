@@ -1447,7 +1447,15 @@ fn print_check(checks: &[ScopedCheck]) {
             printed = true;
             println!("  {label:<CHECK_LABEL_WIDTH$}  {detail}");
             for (kind, name) in &source.items {
-                println!("    {kind} {name}");
+                if let Some(rename) = source
+                    .renames
+                    .iter()
+                    .find(|rename| rename.kind == *kind && rename.old_name == *name)
+                {
+                    println!("    {kind} {} — renamed from {name}", rename.name);
+                } else {
+                    println!("    {kind} {name}");
+                }
             }
         }
         if !printed {
@@ -1651,7 +1659,51 @@ fn print_block(preview: &SourcePreview, blocks: &mut usize) {
 /// skip. Other files that are written or deleted are counted, not named.
 fn render_block(preview: &SourcePreview) -> Vec<String> {
     let mut lines = vec![preview.source.clone()];
-    lines.extend(preview.items.iter().map(render_item));
+    for item in &preview.items {
+        if item.action == PreviewAction::Remove
+            && preview
+                .details
+                .renames
+                .iter()
+                .any(|rename| rename.kind == item.kind && rename.old_name == item.name)
+        {
+            continue;
+        }
+        let rename = preview
+            .details
+            .renames
+            .iter()
+            .find(|rename| rename.kind == item.kind && rename.name == item.name);
+        let mut combined = item.clone();
+        if let Some(rename) = rename {
+            if let Some(old) = preview.items.iter().find(|old| {
+                old.kind == rename.kind
+                    && old.name == rename.old_name
+                    && old.action == PreviewAction::Remove
+            }) {
+                combined.delete.extend(old.delete.iter().cloned());
+                combined
+                    .kept_modified
+                    .extend(old.kept_modified.iter().cloned());
+                combined.forced.extend(old.forced.iter().cloned());
+            }
+        }
+        let mut line = render_item(&combined);
+        if let Some(rename) = rename {
+            line.push_str(&format!(", renamed from {}", rename.old_name));
+        }
+        lines.push(line);
+        if item.action == PreviewAction::Remove {
+            lines.extend(
+                preview
+                    .details
+                    .hints
+                    .iter()
+                    .filter(|hint| hint.kind == item.kind && hint.removed_name == item.name)
+                    .map(render_removal_hint),
+            );
+        }
+    }
     for name in &preview.vanished_bundles {
         lines.push(format!(
             "  {:<8} bundle {name}   no longer in source ({})",
@@ -1671,6 +1723,13 @@ fn render_block(preview: &SourcePreview) -> Vec<String> {
         lines.push(format!("  kept modified file: {}", path.display()));
     }
     lines
+}
+
+fn render_removal_hint(hint: &upskill::pipeline::RemovalHint) -> String {
+    format!(
+        "  hint: {} {} is in the source and not installed: {}",
+        hint.kind, hint.name, hint.add_command
+    )
 }
 
 /// One item line of a block; see [`render_block`].
@@ -1922,7 +1981,16 @@ fn print_update_report(report: &UpdateReport, dry_run: bool) {
         let status: colored::ColoredString = match &item.status {
             UpdateStatus::UpToDate => style::dim("up to date"),
             UpdateStatus::Updated { new_hash, .. } => {
-                style::success(&format!("updated → {}", short(new_hash)))
+                if let Some(rename) = report
+                    .details
+                    .renames
+                    .iter()
+                    .find(|rename| rename.kind == item.kind && rename.name == item.name)
+                {
+                    style::success(&format!("installed — renamed from {}", rename.old_name))
+                } else {
+                    style::success(&format!("updated → {}", short(new_hash)))
+                }
             }
             UpdateStatus::Removed => style::error_label("removed — no longer in source"),
             UpdateStatus::CompletedInterrupted => style::success("completed — interrupted before"),
@@ -1943,6 +2011,16 @@ fn print_update_report(report: &UpdateReport, dry_run: bool) {
             style::name(&item.name),
             status
         );
+        if item.status == UpdateStatus::Removed {
+            for hint in report
+                .details
+                .hints
+                .iter()
+                .filter(|hint| hint.kind == item.kind && hint.removed_name == item.name)
+            {
+                println!("{}", render_removal_hint(hint));
+            }
+        }
     }
     for (name, source) in &report.vanished_bundles {
         println!(
@@ -3179,6 +3257,7 @@ mod tests {
 
     fn preview(items: Vec<PreviewItem>) -> SourcePreview {
         SourcePreview {
+            details: Default::default(),
             source: "local:/src".into(),
             items,
             kept_notes: Vec::new(),

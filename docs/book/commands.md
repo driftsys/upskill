@@ -715,6 +715,34 @@ applied, only a changed commit value, or a changed `required_by` value, causes a
 lockfile write. This write is not a change: it does not count in the output
 above, and `update --dry-run` and a declined source record no commit.
 
+**Renamed items.** When a recorded name disappears from a directory source,
+`update` installs its replacement if exactly one unrecorded item of the same
+kind has the same source folder (`group` in the lockfile). Folder comparisons
+also allow a difference in letter case, so `Guard` to `guard` and skill folder
+`Tool` to `tool` are recovered. The replacement keeps the old entry's clients
+and `direct` flag. Unchanged files of the old name are removed; modified files
+are kept under the usual file protection rules. If a modified or unmanaged
+destination blocks the replacement, the old entry stays for a later retry. The
+report prints one line for the new name, for example
+`rule Warden installed — renamed from Guard`, instead of a removal line for the
+old name. The dry-run preview and a local-source `update --check` also name the
+replacement. Remote checks fetch no content and cannot identify a rename.
+
+A different folder name, such as skill folder `tool` to `hammer`, or multiple
+candidates in the recorded folder do not identify a replacement. The old entry
+is removed, and each unrecorded item of the same kind is named after its removal
+line with an install command, for example:
+
+```text
+hint: skill hammer is in the source and not installed: upskill add /path/to/source hammer --project
+```
+
+The command uses the recorded source and the scope of the run (`--project` or
+`--global`). No hint is printed when no item is removed. Items in the lockfile's
+`excludes` list are never rename targets or hints. An entry installed with
+`--as` is not automatically renamed: it is removed and gets the same hints.
+Entries without a recorded source folder cannot identify a replacement either.
+
 A bundle record's `items` list contains the names declared by its manifest,
 including names that the run excludes or skips. No command reads that list as
 the installed set; installed items have their own lockfile entries. `update`

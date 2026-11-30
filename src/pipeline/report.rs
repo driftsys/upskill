@@ -689,6 +689,30 @@ impl UpdateStatus {
     }
 }
 
+/// A new source name that uniquely replaces a missing name in its folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemRename {
+    pub kind: ItemKind,
+    pub old_name: String,
+    pub name: String,
+}
+
+/// An unrecorded source item offered after a removal without a rename.
+#[derive(Debug, Clone)]
+pub struct RemovalHint {
+    pub kind: ItemKind,
+    pub removed_name: String,
+    pub name: String,
+    pub add_command: String,
+}
+
+/// Rename and removal information shared by previews and applied reports.
+#[derive(Debug, Default, Clone)]
+pub struct UpdateDetails {
+    pub renames: Vec<ItemRename>,
+    pub hints: Vec<RemovalHint>,
+}
+
 #[derive(Debug, Clone)]
 pub struct UpdatedItem {
     pub kind: ItemKind,
@@ -699,6 +723,7 @@ pub struct UpdatedItem {
 
 #[derive(Debug, Default, Clone)]
 pub struct UpdateReport {
+    pub details: UpdateDetails,
     pub items: Vec<UpdatedItem>,
     /// Recorded bundles (name, source) that their source no longer holds and
     /// whose records an applied source dropped (issue #649).
@@ -782,6 +807,7 @@ impl UpdateReport {
 /// fetch of the source and before any write of it.
 #[derive(Debug, Clone)]
 pub struct SourcePreview {
+    pub details: UpdateDetails,
     /// The source label, as recorded in the lockfile.
     pub source: String,
     /// Items that are not up to date. An up-to-date item has no entry.
@@ -965,6 +991,7 @@ mod tests {
     #[test]
     fn a_vanished_bundle_record_is_a_change_of_the_preview() {
         let mut preview = SourcePreview {
+            details: Default::default(),
             source: "s".to_string(),
             items: Vec::new(),
             kept_notes: Vec::new(),

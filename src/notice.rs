@@ -494,7 +494,8 @@ pub fn merge_roots(
 /// The `<kind>:<name>` of each item that an applied `update` left at the
 /// version of its source: the statuses `Updated`, `UpToDate`,
 /// `CompletedInterrupted` and `Removed`. An item that was skipped, not
-/// applied, or whose source was skipped is not current.
+/// applied, or whose source was skipped is not current. The old name of
+/// an applied rename is also current, so its cached notice is cleared.
 pub fn current_items(report: &UpdateReport) -> Vec<String> {
     report
         .items
@@ -509,6 +510,13 @@ pub fn current_items(report: &UpdateReport) -> Vec<String> {
             )
         })
         .map(|item| format!("{}:{}", item.kind, item.name))
+        .chain(
+            report
+                .details
+                .renames
+                .iter()
+                .map(|rename| format!("{}:{}", rename.kind, rename.old_name)),
+        )
         .collect()
 }
 
@@ -876,6 +884,7 @@ mod tests {
 
     fn source(status: SourceStatus, items: Vec<(ItemKind, &str)>) -> CheckedSource {
         CheckedSource {
+            renames: Vec::new(),
             source: "owner/repo".into(),
             status,
             items: items.into_iter().map(|(k, n)| (k, n.to_string())).collect(),
@@ -1337,6 +1346,33 @@ mod tests {
                 "agent:removed"
             ])
         );
+    }
+
+    #[test]
+    fn current_items_clears_the_old_name_of_an_applied_rename_from_the_notice() {
+        let report = UpdateReport {
+            details: crate::pipeline::UpdateDetails {
+                renames: vec![crate::pipeline::ItemRename {
+                    kind: ItemKind::Rule,
+                    old_name: "Guard".into(),
+                    name: "Warden".into(),
+                }],
+                ..Default::default()
+            },
+            items: vec![crate::pipeline::UpdatedItem {
+                kind: ItemKind::Rule,
+                name: "Warden".into(),
+                source: "local:/source".into(),
+                status: UpdateStatus::Updated {
+                    old_hash: None,
+                    new_hash: None,
+                },
+            }],
+            ..Default::default()
+        };
+        let mut cache = recorded(&["rule:Guard@c1"]);
+        mark_current(&mut cache, &root(), &current_items(&report));
+        assert!(cache.scopes[&key(&root())].updates.is_empty());
     }
 
     #[test]

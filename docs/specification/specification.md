@@ -533,6 +533,26 @@ not a change. A `skip` item and a `kept modified file` note are not changes.
   commit. The lockfile is saved only when a value differs. This write is not a
   change of the source (see the preview above) and does not count in the output.
   A dry run, a declined source and a stopped run record no commit.
+- **Renamed items.** For a directory source, when a recorded name is absent and
+  exactly one unrecorded item of the same kind has its recorded source folder
+  (`group`), the update requests that item as a replacement. Folder equality
+  allows a difference in letter case. The replacement keeps the old entry's
+  `clients` and `direct`; the old entry and its unchanged recorded files are
+  removed under the usual removal rules. One new-name status line says
+  `installed — renamed from <old-name>` instead of the old-name removal line.
+  The preview, including `--dry-run`, also reports the rename. A local-source
+  `--check` names the replacement without writing; a remote check fetches no
+  content and reports only the recorded names. A target that would replace
+  multiple missing entries is ambiguous and is not chosen. Without a unique
+  replacement, removal stays unchanged. After each removal line, every
+  unrecorded item of the same kind that the run does not install gets
+  `hint: <kind> <name> is in the source and not installed: upskill add
+  <source> <name> --<scope>`,
+  using the recorded add source spelling and the run's scope. A different folder
+  name does not identify a replacement, except for a case-only difference. An
+  entry with `source_name` (installed with `--as`) or without `group` is not
+  automatically renamed and gets removal hints. No removal means no hints. An
+  item named by the lockfile's `excludes` is never a replacement or a hint.
 - **`--dry-run`.** `update` prints the same blocks, asks nothing, writes nothing
   and does not adopt a `schema: 1` lockfile (the previews use an adoption held
   in memory). It then prints `Dry-run: would update <n> of <m> item(s)` (`<n>`
