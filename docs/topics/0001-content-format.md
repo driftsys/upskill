@@ -1542,9 +1542,11 @@ In the global scope, `add` and `update` write no `CLAUDE.md` or
 them. Claude Code reads `~/.claude/rules` and Copilot CLI reads
 `~/.copilot/instructions` without a hand-shake file. Files that earlier versions
 created stay in place and can be deleted. opencode rule registration uses the
-global config file and absolute rule paths described in §7.3. Its global rule
-and agent output paths remain a documented limit: only `.agents/skills` is a
-documented global content path. See
+global config file and absolute rule paths described in §7.3. It writes
+`instructions` entries only for the rules that the run writes for opencode. A
+skipped rule gets no new entry, even when it keeps its lockfile entry. Its
+global and agent output paths remain a documented limit: only `.agents/skills`
+is a documented global content path. See
 [ancillary file handling](https://github.com/driftsys/upskill/blob/main/docs/specification/specification.md#34-ancillary-file-handling)
 for the implementation contract.
 

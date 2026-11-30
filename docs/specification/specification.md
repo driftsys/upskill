@@ -202,38 +202,40 @@ Before any write, `add` classifies every destination of every item against the
 item's `files` and `pending` records (§4). A destination is a conflict when it
 is **modified** (a recorded regular file with other content) or **unowned** (a
 regular file that is not recorded), unless its content already equals the
-planned bytes. A case-only path owned by another source or source folder is an
-exception, described below. A file is compared with its record, and a recorded
-file with the planned bytes, as it is and again with every CRLF (`\r\n`)
-replaced by LF (`\n`); it is equal when one comparison matches. So a git
-checkout with `core.autocrlf=true` does not make a file modified; where the
-recorded content has a LF, a carriage return added by hand before it is also
-read as unchanged. An owned file is not rewritten when it equals the planned
-bytes exactly, or when it is a CRLF variant of the planned bytes and the hash of
-the planned bytes is already in its `files` record (a `pending` hash does not
-count). So a CRLF file is left as it is until its generated content changes, and
-a change of the line endings of the generated content is written. A destination
-that exists and is not a regular file (for example a directory or a symbolic
-link) is not a conflict: it fails the command before any file is written. Two
-exceptions concern recorded files of the same item that the plan no longer
-contains: a directory at the path of a planned file that holds at least one file
-and whose files, at any depth, are all such files (an empty directory, or one
-that holds an empty subdirectory, fails), and such a regular file where a
-planned file needs a directory. These files are handled as stale files (§2.2).
-For `update` over several sources, the sources updated before are already
-applied; with a `schema: 1` lockfile, the adoption is already saved; when the
-deletion of a file of an item that its source no longer contains fails, the
-install of that source is already written and saved. A removal that is refused
-when it is planned (a symbolic link above a recorded path, or a recorded path
-that cannot be inspected) fails before the install of that source is written.
-For `update`, a directory source that resolves to no item and no bundle file
-while the lockfile records items from it, and a hand-shake file that cannot be
-updated (for example an `opencode.json` whose `instructions` is not an array),
-also fail the source before any file of that source is written, in every mode.
-Without `--force`, an item with at least one conflict is skipped as a whole:
-none of its files is written or deleted and its lockfile entry is not changed,
-except its `required_by` (§2.2). The other items are written. `add` then prints
-one line per conflict to stderr, `skipped <kind> <name>: <path> was modified` or
+planned bytes. A destination is also a conflict when it is a case variant of a
+path that another entry records, both spellings identify the same file on disk,
+and the source or source folder differs, even when the bytes already match. A
+file is compared with its record, and a recorded file with the planned bytes, as
+it is and again with every CRLF (`\r\n`) replaced by LF (`\n`); it is equal when
+one comparison matches. So a git checkout with `core.autocrlf=true` does not
+make a file modified; where the recorded content has a LF, a carriage return
+added by hand before it is also read as unchanged. An owned file is not
+rewritten when it equals the planned bytes exactly, or when it is a CRLF variant
+of the planned bytes and the hash of the planned bytes is already in its `files`
+record (a `pending` hash does not count). So a CRLF file is left as it is until
+its generated content changes, and a change of the line endings of the generated
+content is written. A destination that exists and is not a regular file (for
+example a directory or a symbolic link) is not a conflict: it fails the command
+before any file is written. Two exceptions concern recorded files of the same
+item that the plan no longer contains: a directory at the path of a planned file
+that holds at least one file and whose files, at any depth, are all such files
+(an empty directory, or one that holds an empty subdirectory, fails), and such a
+regular file where a planned file needs a directory. These files are handled as
+stale files (§2.2). For `update` over several sources, the sources updated
+before are already applied; with a `schema: 1` lockfile, the adoption is already
+saved; when the deletion of a file of an item that its source no longer contains
+fails, the install of that source is already written and saved. A removal that
+is refused when it is planned (a symbolic link above a recorded path, or a
+recorded path that cannot be inspected) fails before the install of that source
+is written. For `update`, a directory source that resolves to no item and no
+bundle file while the lockfile records items from it, and a hand-shake file that
+cannot be updated (for example an `opencode.json` whose `instructions` is not an
+array), also fail the source before any file of that source is written, in every
+mode. Without `--force`, an item with at least one conflict is skipped as a
+whole: none of its files is written or deleted and its lockfile entry is not
+changed, except its `required_by` (§2.2). The other items are written. `add`
+then prints one line per conflict to stderr,
+`skipped <kind> <name>: <path> was modified` or
 `skipped <kind> <name>: <path> exists and is not managed by upskill`, followed
 by `Use --force to replace.`, and exits with code 1. `--force` replaces these
 files, deletes modified files that are no longer produced, and also replaces
@@ -249,11 +251,15 @@ both spellings identify the same file and both entries have the same `source`
 and source folder (`group`, allowing a case-only folder rename), the new item
 takes over the file. Modified files still require `--force`. The old file is
 deleted before the new file is written, and directories left empty are removed
-before the new directories are created, so the on-disk spelling has the new
-case. The old entry gives up the transferred file and is dropped when it has no
-file left; its other files stay recorded. Otherwise the item is skipped and the
-conflict names the owning kind and name:
-`skipped <kind> <name>: <path> is owned by <owner-kind> <owner-name>`. This
+before the new directories are created, so the new files and recreated
+directories use the new case on disk. For a skill, the old directory keeps its
+spelling when it still holds a file that the takeover does not delete: an
+unmanaged file or a stale file that the old entry keeps. The old entry gives up
+the transferred file and is dropped when it has no file left; its other files
+stay recorded. Otherwise the item is skipped and the conflict names the owning
+kind and name:
+`skipped <kind> <name>: <path>
+is owned by <owner-kind> <owner-name>`. This
 ownership conflict applies even when the bytes already match. With `--force`,
 the file is replaced and its ownership is transferred. Distinct files on a
 case-sensitive file system are not treated as one file.
@@ -382,14 +388,14 @@ lockfile, just before the source is applied. A preview **changes something**
 when applying the source writes or deletes a file, changes the lockfile record
 of an item (any field except `pending`, `required_by` and `commit`), completes
 an interrupted item (a non-empty `pending` record, §4), removes an item, drops
-the record of a vanished bundle, or creates or changes a hand-shake file (§3.4).
-A write of a file that already holds the planned bytes is not a change, unless
-the executable bits (`0o111`) of the file differ from the target executable bits
-(Unix only): each executable bit of the source resource for which the file has
-the matching read bit (owner, group, other). The apply sets the executable bits
-to the target, so the file is a change. A difference in the other permission
-bits is not a change. A `skip` item and a `kept modified file` note are not
-changes.
+the record of a vanished bundle, or creates or changes a hand-shake file (§3.4;
+`CLAUDE.md` and `.vscode/settings.json` only in the project scope). A write of a
+file that already holds the planned bytes is not a change, unless the executable
+bits (`0o111`) of the file differ from the target executable bits (Unix only):
+each executable bit of the source resource for which the file has the matching
+read bit (owner, group, other). The apply sets the executable bits to the
+target, so the file is a change. A difference in the other permission bits is
+not a change. A `skip` item and a `kept modified file` note are not changes.
 
 - **Terminal, no `--yes`.** For each source, `update` prints a block: the source
   label; one line per item that the apply changes or skips, with the action
@@ -1453,9 +1459,12 @@ hand-shake file. Files that earlier versions created stay in place and can be
 deleted. The global opencode rule and agent output paths remain a documented
 limit (§3.1).
 
-Rule registration in `opencode.json` and `.vscode/settings.json` runs only when
-the lockfile after the run records a rule of that run. A new rule that the run
-skips is not recorded; a skipped rule that keeps its entry still counts. The
+In the project scope, rule registration in `opencode.json` and
+`.vscode/settings.json` runs only when the lockfile after the run records a rule
+of that run. A new rule that the run skips is not recorded; a skipped rule that
+keeps its entry still counts. In the global scope, opencode `instructions`
+entries are written only for the rules that the run writes for opencode. A
+skipped rule gets no new entry, even when it keeps its lockfile entry. The
 scope-specific files are:
 
 - **`CLAUDE.md`** at repo root, project scope only — created once with
@@ -1463,27 +1472,27 @@ scope-specific files are:
 - **`.vscode/settings.json`**, project scope only —
   `chat.instructionsFilesLocations` is set; other keys preserved.
 - **`opencode.json`**: in the project scope, the glob `.agents/rules/**/RULE.md`
-  is checked on rule-bearing installs. In the global scope upskill writes, for
-  each rule installed for opencode, the absolute path
-  `<home>/.agents/rules/<name>/RULE.md` to the `instructions` array of the
-  global opencode config, and no glob, because opencode expands no `**` there
-  (ADR-0008, issue #581). `remove` deletes the entry of a removed rule, `update`
-  writes the entries of the rules it installs and deletes those of the rules
-  that left the source, an install that records a rule for fewer clients deletes
-  the entry of that rule, an `add` or `update` deletes a stale entry (an entry
-  for a rule that the lockfile records for other clients than opencode, which
-  `remove` keeps), and `doctor` reports a missing entry and a stale entry.
-  `doctor` also reports an entry of the same form for a name that the lockfile
-  does not record; upskill keeps that entry, and keeps every entry that it does
-  not delete as described above. The rules step reads and parses the file
-  whenever the run installs an opencode rule or deletes an entry, so a file that
-  is not strict JSON fails such an `add` or `update` (`remove` ignores that
-  error and leaves the entry), and `add` and `update` (not `remove`) read it
-  also to find a stale entry when the lockfile records a rule for other clients
-  than opencode (a file that cannot be read as JSON adds no deletion and no
-  error there); the plugin and MCP steps read it when the run writes an entry of
-  theirs. The plugin and MCP writers of both scopes use the opencode config file
-  of the scope: the project root in the project scope, and
+  is checked when the lockfile after the run records a rule of that run. In the
+  global scope upskill writes, for each rule that the run writes for opencode,
+  the absolute path `<home>/.agents/rules/<name>/RULE.md` to the `instructions`
+  array of the global opencode config, and no glob, because opencode expands no
+  `**` there (ADR-0008, issue #581). `remove` deletes the entry of a removed
+  rule, `update` writes the entries of the rules it installs and deletes those
+  of the rules that left the source, an install that records a rule for fewer
+  clients deletes the entry of that rule, an `add` or `update` deletes a stale
+  entry (an entry for a rule that the lockfile records for other clients than
+  opencode, which `remove` keeps), and `doctor` reports a missing entry and a
+  stale entry. `doctor` also reports an entry of the same form for a name that
+  the lockfile does not record; upskill keeps that entry, and keeps every entry
+  that it does not delete as described above. The rules step reads and parses
+  the file whenever the run installs an opencode rule or deletes an entry, so a
+  file that is not strict JSON fails such an `add` or `update` (`remove` ignores
+  that error and leaves the entry), and `add` and `update` (not `remove`) read
+  it also to find a stale entry when the lockfile records a rule for other
+  clients than opencode (a file that cannot be read as JSON adds no deletion and
+  no error there); the plugin and MCP steps read it when the run writes an entry
+  of theirs. The plugin and MCP writers of both scopes use the opencode config
+  file of the scope: the project root in the project scope, and
   `$XDG_CONFIG_HOME/opencode/` (when set and absolute) or `~/.config/opencode/`
   in the global scope. `doctor`, `update` and `remove` use the file of the scope
   whose lockfile they work on, not the scope that an entry of that lockfile

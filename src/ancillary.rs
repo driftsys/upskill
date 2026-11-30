@@ -7,7 +7,8 @@
 //! discovery to work. Those files are managed here, separately from the
 //! per-item generation pipeline:
 //!
-//! - **`CLAUDE.md`** — project scope only, created once with `@AGENTS.md` content if absent.
+//! - **`CLAUDE.md`** — project scope only, created once with `@AGENTS.md`
+//!   content if absent.
 //!   Bridges Claude Code (which does not natively read `AGENTS.md`) to the
 //!   project-level instructions Claude users expect to live in `AGENTS.md`.
 //!   Never overwritten — protects user customisations.

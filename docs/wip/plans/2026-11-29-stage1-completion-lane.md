@@ -165,7 +165,7 @@ Progress:
       `src/pipeline/prepared.rs`).
 - [x] Documentation: the limits of the global scope in `docs/book/commands.md`
       (the paragraph that starts "In the global scope, the first-time files"),
-      the hand-shake files in the specification and format-spec §7.4, the bundle
+      the hand-shake files in the specification and format-spec §7.5, the bundle
       record statement (#494 finding 1), and the `AGENTS.md` install layout
       paragraph if it names these files.
 - [x] Acceptance test and fix for #494 finding 3 (`tests/cli_case_rename.rs`,

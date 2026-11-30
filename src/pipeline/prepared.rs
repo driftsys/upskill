@@ -1311,12 +1311,12 @@ impl PreparedInstall {
         let has_rules = installs_rules(&rule_names, &lock);
         match plugin_scope {
             PluginScope::Project => {
-                // Per ADR-0003 / format-spec §7.4: ensure the Claude Code
+                // Per ADR-0003 / format-spec §7.5: ensure the Claude Code
                 // bridge file exists at the consumer-project root. Created
                 // once with `@AGENTS.md` content, never overwritten —
                 // protects user customisations.
                 crate::ancillary::ensure_claude_bridge(target)?;
-                // Per ADR-0003 / format-spec §7.4: when the install includes
+                // Per ADR-0003 / format-spec §7.5: when the install includes
                 // a rule, register the opencode.json `instructions[]` glob so
                 // opencode picks up generated rules under `.agents/rules/`.
                 // Idempotent; preserves other keys.
