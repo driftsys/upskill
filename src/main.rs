@@ -164,9 +164,10 @@ fn main() {
         Commands::Index { registry, clear } => run_index(registry.as_deref(), clear),
         Commands::RemoveMcp {
             name,
+            bundle,
             global,
             project,
-        } => run_remove_mcp(&name, global, project),
+        } => run_remove_mcp(&name, bundle.as_deref(), global, project),
     };
 
     if was_interrupted() {
@@ -3121,7 +3122,7 @@ fn unconfigure_mcp(
     Ok(())
 }
 
-fn run_remove_mcp(name: &str, global: bool, project: bool) -> i32 {
+fn run_remove_mcp(name: &str, bundle: Option<&str>, global: bool, project: bool) -> i32 {
     let at = match resolve_scope(global, project, NoFlag::Global) {
         Ok(at) => at,
         Err(err) => {
@@ -3144,12 +3145,18 @@ fn run_remove_mcp(name: &str, global: bool, project: bool) -> i32 {
     let matching_mcps: Vec<upskill::lockfile::LockedMcp> = lock
         .mcps
         .iter()
-        .filter(|m| m.name == name)
+        .filter(|m| m.name == name && bundle.is_none_or(|b| m.bundle == b))
         .cloned()
         .collect();
 
     if matching_mcps.is_empty() {
-        print_error(format!("MCP '{}' not found in lockfile", name));
+        match bundle {
+            Some(b) => print_error(format!(
+                "MCP '{}' of bundle '{}' not found in lockfile",
+                name, b
+            )),
+            None => print_error(format!("MCP '{}' not found in lockfile", name)),
+        }
         return EXIT_ERROR;
     }
 
@@ -3160,18 +3167,29 @@ fn run_remove_mcp(name: &str, global: bool, project: bool) -> i32 {
         }
     }
 
-    lock.remove_mcps_by_name(name);
+    match bundle {
+        Some(b) => lock.remove_mcps_of_bundle(name, b),
+        None => lock.remove_mcps_by_name(name),
+    }
     if let Err(err) = lock.save(&target) {
         print_error_chain(&err);
         return EXIT_ERROR;
     }
 
     if !style::is_quiet() {
-        println!(
-            "{} MCP server '{}'",
-            style::success("Removed"),
-            style::name(name)
-        );
+        match bundle {
+            Some(b) => println!(
+                "{} MCP server '{}' of bundle '{}'",
+                style::success("Removed"),
+                style::name(name),
+                b
+            ),
+            None => println!(
+                "{} MCP server '{}'",
+                style::success("Removed"),
+                style::name(name)
+            ),
+        }
     }
 
     EXIT_SUCCESS

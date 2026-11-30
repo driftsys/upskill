@@ -493,8 +493,8 @@ pub struct OrphanedMcp {
     pub name: String,
     pub client: String,
     pub bundle: String,
-    /// The `upskill remove-mcp` command, with the scope flag, that removes
-    /// the server.
+    /// The `upskill remove-mcp` command, with `--bundle` and the scope flag,
+    /// that removes the records of the server of this bundle only.
     pub remove_command: String,
 }
 
@@ -559,7 +559,8 @@ pub struct DoctorReport {
     /// missing CLI to install them.
     pub skipped_plugins: Vec<SkippedPlugin>,
     /// MCP server reconciliation results. Entries are present for every MCP
-    /// recorded in the lockfile. `McpDoctorStatus::Ok` entries are included
+    /// recorded in the lockfile whose bundle the lockfile records; the other
+    /// records are in `orphaned_mcps` only. `McpDoctorStatus::Ok` entries are included
     /// so callers can distinguish "checked and fine" from "not checked".
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mcp_entries: Vec<McpDoctorEntry>,
@@ -1122,7 +1123,7 @@ mod tests {
             name: "my-mcp".into(),
             client: "claude".into(),
             bundle: "gone".into(),
-            remove_command: "upskill remove-mcp my-mcp --project".into(),
+            remove_command: "upskill remove-mcp my-mcp --bundle gone --project".into(),
         });
         assert!(report.is_clean());
     }

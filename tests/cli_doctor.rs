@@ -1258,7 +1258,7 @@ fn doctor_reports_an_mcp_record_of_a_bundle_that_is_not_installed() {
     assert_eq!(orphaned[0]["client"], "vscode", "{v}");
     assert_eq!(orphaned[0]["bundle"], "gone", "{v}");
     assert_eq!(
-        orphaned[0]["remove_command"], "upskill remove-mcp server --project",
+        orphaned[0]["remove_command"], "upskill remove-mcp server --bundle gone --project",
         "{v}"
     );
 
@@ -1270,7 +1270,7 @@ fn doctor_reports_an_mcp_record_of_a_bundle_that_is_not_installed() {
     let out = String::from_utf8(assert.get_output().stdout.clone()).unwrap();
     assert!(
         out.contains(
-            "MCP 'server' (vscode) of bundle 'gone'; remove it with `upskill remove-mcp server --project`"
+            "MCP 'server' (vscode) of bundle 'gone'; remove it with `upskill remove-mcp server --bundle gone --project`"
         ),
         "{out}"
     );
@@ -1308,7 +1308,7 @@ fn doctor_reports_only_the_mcp_record_of_a_bundle_that_is_not_installed() {
     assert_eq!(orphaned[0]["name"], "gone-server", "{v}");
     assert_eq!(orphaned[0]["bundle"], "gone", "{v}");
     assert_eq!(
-        orphaned[0]["remove_command"], "upskill remove-mcp gone-server --project",
+        orphaned[0]["remove_command"], "upskill remove-mcp gone-server --bundle gone --project",
         "{v}"
     );
 }
@@ -1346,7 +1346,7 @@ fn doctor_names_the_global_scope_in_the_remove_command_of_an_orphaned_mcp() {
     let v = &document["scopes"][0];
     assert_eq!(v["scope"], "global", "{v}");
     assert_eq!(
-        v["orphaned_mcps"][0]["remove_command"], "upskill remove-mcp server --global",
+        v["orphaned_mcps"][0]["remove_command"], "upskill remove-mcp server --bundle gone --global",
         "{v}"
     );
 }
@@ -1398,7 +1398,7 @@ fn doctor_reports_one_orphaned_mcp_entry_for_each_client_of_a_server() {
     for entry in orphaned {
         assert_eq!(entry["name"], "server", "{v}");
         assert_eq!(
-            entry["remove_command"], "upskill remove-mcp server --project",
+            entry["remove_command"], "upskill remove-mcp server --bundle gone --project",
             "{v}"
         );
     }
@@ -1422,7 +1422,10 @@ fn the_remove_command_that_doctor_prints_for_a_leading_dash_name_runs() {
     let command = v["orphaned_mcps"][0]["remove_command"]
         .as_str()
         .unwrap_or_else(|| panic!("no remove_command: {v}"));
-    assert_eq!(command, "upskill remove-mcp --project -- -x", "{v}");
+    assert_eq!(
+        command, "upskill remove-mcp --bundle gone --project -- -x",
+        "{v}"
+    );
     // The name needs no quoting, so the words are the argv.
     let args: Vec<&str> = command.split_whitespace().skip(1).collect();
     common::upskill_cmd(&home)
@@ -1436,4 +1439,51 @@ fn the_remove_command_that_doctor_prints_for_a_leading_dash_name_runs() {
         lock["mcps"].as_array().is_none_or(|m| m.is_empty()),
         "{lock}"
     );
+}
+
+/// Issue #674: a `not-registered` MCP record of a bundle that the lockfile
+/// no longer records is reported once, in `orphaned_mcps`, with the
+/// `remove-mcp ... --bundle` command. `update --yes` cannot configure the
+/// server again, so it is not given as the fix, and the record does not
+/// make `doctor` exit 1.
+#[test]
+fn doctor_reports_an_unregistered_mcp_of_a_bundle_that_is_not_installed_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(tmp.path().join(".git")).unwrap();
+    write_lockfile_with_mcp(tmp.path(), "gone", serde_json::json!([]));
+    // The config file exists without the server: `not-registered`.
+    fs::create_dir_all(tmp.path().join(".vscode")).unwrap();
+    fs::write(tmp.path().join(".vscode/mcp.json"), r#"{"servers":{}}"#).unwrap();
+
+    let (code, v) = doctor_json(tmp.path(), &home);
+    assert_eq!(code, Some(0), "an orphaned MCP record is advisory: {v}");
+    assert!(
+        v["mcp_entries"]
+            .as_array()
+            .is_none_or(|e| e.iter().all(|e| e["name"] != "server")),
+        "{v}"
+    );
+    let orphaned = v["orphaned_mcps"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no orphaned_mcps: {v}"));
+    assert_eq!(orphaned.len(), 1, "{v}");
+    assert_eq!(
+        orphaned[0]["remove_command"], "upskill remove-mcp server --bundle gone --project",
+        "{v}"
+    );
+
+    let assert = common::upskill_cmd(&home)
+        .current_dir(tmp.path())
+        .args(["doctor", "--project"])
+        .assert()
+        .success();
+    let out = String::from_utf8(assert.get_output().stdout.clone()).unwrap();
+    assert!(
+        out.contains("`upskill remove-mcp server --bundle gone --project`"),
+        "{out}"
+    );
+    assert!(!out.contains("update --yes"), "{out}");
+    assert_eq!(out.matches("MCP 'server'").count(), 1, "{out}");
 }

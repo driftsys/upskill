@@ -1845,7 +1845,7 @@ fn doctor_reports_the_kept_mcp_record_of_a_bundle_that_left_its_source() {
     assert_eq!(orphaned[0]["name"], "server", "{doctor}");
     assert_eq!(orphaned[0]["bundle"], "bun", "{doctor}");
     assert_eq!(
-        orphaned[0]["remove_command"], "upskill remove-mcp server --project",
+        orphaned[0]["remove_command"], "upskill remove-mcp server --bundle bun --project",
         "{doctor}"
     );
 }
