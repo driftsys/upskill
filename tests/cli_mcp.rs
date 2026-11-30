@@ -227,3 +227,126 @@ fn remove_keeps_the_mcp_record_of_a_bundle() {
         "the server stays configured"
     );
 }
+
+/// Stage the scenario of issue #675 in `project`: server `drawio` recorded
+/// for bundle `old` (vscode) and bundle `new` (claude); only `new` is
+/// installed. Both client configurations name the server. A fake `claude`
+/// on the returned PATH logs its arguments to `<bin>/claude-log.txt`.
+fn stage_two_bundle_mcp(tmp: &Path, project: &Path) -> (String, std::path::PathBuf) {
+    fs::create_dir_all(project.join(".git")).unwrap();
+    let lock = serde_json::json!({
+        "schema": 3,
+        "items": [],
+        "bundles": [{ "name": "new", "source": "local:/r", "items": [] }],
+        "mcps": [
+            { "name": "drawio", "client": "claude", "bundle": "new",
+              "status": "installed" },
+            { "name": "drawio", "client": "vscode", "bundle": "old",
+              "status": "installed" }
+        ]
+    });
+    fs::write(
+        project.join(".upskill-lock.json"),
+        serde_json::to_string_pretty(&lock).unwrap(),
+    )
+    .unwrap();
+    fs::create_dir_all(project.join(".vscode")).unwrap();
+    fs::write(
+        project.join(".vscode/mcp.json"),
+        r#"{"servers":{"drawio":{"command":"npx"}}}"#,
+    )
+    .unwrap();
+    fs::write(
+        project.join(".mcp.json"),
+        r#"{"mcpServers":{"drawio":{"command":"npx"}}}"#,
+    )
+    .unwrap();
+
+    let bin = tmp.join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    let log = bin.join("claude-log.txt");
+    let script = bin.join("claude");
+    fs::write(
+        &script,
+        format!("#!/bin/sh\necho \"$*\" >> '{}'\nexit 0\n", log.display()),
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    (bin.to_str().unwrap().to_string(), log)
+}
+
+fn read_lock(project: &Path) -> serde_json::Value {
+    serde_json::from_slice(&fs::read(project.join(".upskill-lock.json")).unwrap()).unwrap()
+}
+
+/// Issue #675: `remove-mcp <name> --bundle <bundle>` removes only the records
+/// of that bundle and runs the removal only for their clients.
+#[cfg(unix)]
+#[test]
+fn remove_mcp_with_bundle_removes_only_the_records_of_that_bundle() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    let project = tmp.path().join("project");
+    let (path_val, log) = stage_two_bundle_mcp(tmp.path(), &project);
+
+    common::upskill_cmd(&home)
+        .current_dir(&project)
+        .env("PATH", &path_val)
+        .args(["remove-mcp", "drawio", "--bundle", "old", "--project"])
+        .assert()
+        .success();
+
+    let lock = read_lock(&project);
+    let mcps = lock["mcps"].as_array().expect("mcps array");
+    assert_eq!(mcps.len(), 1, "{lock}");
+    assert_eq!(mcps[0]["client"], "claude", "{lock}");
+    assert_eq!(mcps[0]["bundle"], "new", "{lock}");
+    let vscode = fs::read_to_string(project.join(".vscode/mcp.json")).unwrap();
+    assert!(!vscode.contains("drawio"), "{vscode}");
+    let claude_log = fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        !claude_log.contains("mcp remove"),
+        "the claude registration of `new` must stay: {claude_log}"
+    );
+    let claude = fs::read_to_string(project.join(".mcp.json")).unwrap();
+    assert!(claude.contains("drawio"), "{claude}");
+}
+
+#[cfg(unix)]
+#[test]
+fn remove_mcp_with_a_bundle_that_has_no_record_of_the_server_fails() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    let project = tmp.path().join("project");
+    let (path_val, log) = stage_two_bundle_mcp(tmp.path(), &project);
+    let before = fs::read(project.join(".upskill-lock.json")).unwrap();
+
+    let assert = common::upskill_cmd(&home)
+        .current_dir(&project)
+        .env("PATH", &path_val)
+        .args(["remove-mcp", "drawio", "--bundle", "other", "--project"])
+        .assert()
+        .code(1);
+    let stderr = String::from_utf8_lossy(&assert.get_output().stderr).to_string();
+    assert!(
+        stderr.contains("'drawio'") && stderr.contains("'other'"),
+        "{stderr}"
+    );
+
+    assert_eq!(
+        fs::read(project.join(".upskill-lock.json")).unwrap(),
+        before
+    );
+    assert!(
+        fs::read_to_string(project.join(".vscode/mcp.json"))
+            .unwrap()
+            .contains("drawio")
+    );
+    assert!(fs::read_to_string(&log).unwrap_or_default().is_empty());
+}

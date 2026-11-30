@@ -462,6 +462,13 @@ impl Lockfile {
         self.mcps.retain(|existing| existing.name != name);
     }
 
+    /// Remove the MCP entries matching `name` whose bundle is `bundle`.
+    /// Entries of other bundles are kept.
+    pub fn remove_mcps_of_bundle(&mut self, name: &str, bundle: &str) {
+        self.mcps
+            .retain(|existing| !(existing.name == name && existing.bundle == bundle));
+    }
+
     /// Update the excludes of the scope: the recorded names plus `added`,
     /// minus `requested`. The names are sorted and without duplicates.
     pub fn record_excludes(&mut self, added: &[String], requested: &[String]) {

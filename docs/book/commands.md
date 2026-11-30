@@ -1193,6 +1193,7 @@ under [`upskill add`](#upskill-add-source-items)).
 ```bash
 upskill remove-mcp drawio            # in a git repository: the project scope
 upskill remove-mcp drawio --global   # remove from the $HOME scope
+upskill remove-mcp drawio --bundle old --project  # only the records of bundle old
 ```
 
 `<name>` is the upskill-level MCP name recorded in the lockfile. `remove-mcp`
@@ -1203,6 +1204,16 @@ drops the `LockedMcp` entry from the lockfile. Without a scope flag,
 `remove-mcp` uses the project scope inside a git repository and the global scope
 outside one. When the current directory is the home directory, the project scope
 is refused with exit code 2 and a message that asks for `--global`.
+
+Without `--bundle`, `remove-mcp` removes every record of the server, for every
+client and every bundle. With `--bundle <bundle>`, it removes only the records
+of the server whose bundle is `<bundle>`, and unregisters the server only from
+the clients of those records. The records of other bundles, and their client
+registrations, are kept. This is the form that `upskill doctor` prints for an
+MCP record of a bundle that is no longer installed, so that the command does not
+remove the server of an installed bundle that has the same name. When no record
+of the server has that bundle, `remove-mcp` exits 1 with a message that names
+the server and the bundle, and removes nothing.
 
 ### `upskill list`
 
@@ -1300,9 +1311,15 @@ scope. For each scope it reports fourteen independent buckets:
   left its source are both reported. `doctor` prints one line for each record
   (server and client), so a server configured for two clients gets two lines.
   Each line names the server, the client, the bundle and the command that
-  removes the server (`upskill remove-mcp <name> --<scope>`; a name that needs
-  it is quoted for a POSIX shell, and a name that starts with `-` follows `--`).
-  Does **not** cause exit 1.
+  removes the records of that bundle
+  (`upskill remove-mcp <name> --bundle <bundle> --<scope>`; a name or bundle
+  that needs it is quoted for a POSIX shell, a name that starts with `-` follows
+  `--`, and a bundle that starts with `-` is written `--bundle=<bundle>`). The
+  command does not remove the records of another bundle with the same server
+  name. Such a record is reported only here, and not under **MCP servers**
+  below, whatever its registration state: `update --yes` cannot configure the
+  server of a bundle that is no longer installed. Does **not** cause exit 1,
+  also when the server is not registered in the client.
 - **Missing plugins** — recorded as `installed` in the lockfile but no longer
   found in the client. Likely uninstalled out-of-band; `upskill update --yes`
   reinstalls them, also when no item changed, for a source without a kind
@@ -1332,15 +1349,17 @@ scope. For each scope it reports fourteen independent buckets:
   needs a manual step (status `instructions`) is listed here too and keeps its
   instructions: `update` runs no install for it, and prints its instructions
   again when it applies the source. Does **not** cause exit 1.
-- **MCP servers** — each MCP entry in the lockfile is checked. An entry for
-  Claude is checked against `claude mcp list`. An entry for Copilot, VS Code or
-  opencode is checked against the config file of that client. A server in the
-  lockfile but **not registered** in the client causes exit 1
-  (`upskill update --yes` reconfigures it; a run in a terminal applies a source
-  only when its preview changes something, and the plugin and MCP steps are not
-  part of the preview; a source under a kind restriction skips both steps). A
-  missing `claude` CLI, a failed query, or a client config file that is missing
-  or cannot be read is advisory and does **not** cause exit 1.
+- **MCP servers** — each MCP entry in the lockfile whose bundle the lockfile
+  records is checked (an entry of a bundle that is no longer installed is
+  reported only under **Orphaned MCP servers** above). An entry for Claude is
+  checked against `claude mcp list`. An entry for Copilot, VS Code or opencode
+  is checked against the config file of that client. A server in the lockfile
+  but **not registered** in the client causes exit 1 (`upskill update --yes`
+  reconfigures it; a run in a terminal applies a source only when its preview
+  changes something, and the plugin and MCP steps are not part of the preview; a
+  source under a kind restriction skips both steps). A missing `claude` CLI, a
+  failed query, or a client config file that is missing or cannot be read is
+  advisory and does **not** cause exit 1.
 - **Interrupted** — items with a non-empty `pending` record: an `add` or
   `update` failed or was stopped before it completed. Run the same command again
   to complete it. Causes exit 1.
@@ -1450,7 +1469,7 @@ Each element of `scopes` has these keys besides `scope` and `root`:
   ],
   "orphaned_mcps": [
     { "name": "kroki", "client": "claude", "bundle": "diagrams",
-      "remove_command": "upskill remove-mcp kroki --project" }
+      "remove_command": "upskill remove-mcp kroki --bundle diagrams --project" }
   ],
   "interrupted": [
     { "kind": "skill", "name": "..." }
@@ -1476,13 +1495,15 @@ unreadable). MCP `status` is one of `"ok"`, `"not-registered"`,
 `"cli-not-found"`, `"config-missing"`,
 `{ "query-failed": { "stderr": "..." } }`, or
 `{ "config-unreadable": { "detail": "..." } }`. The plugin and item arrays are
-always present (possibly empty); `mcp_entries` is omitted when no MCP servers
-are recorded, `orphaned_mcps` is omitted when empty, and `missing_rule_entries`
-and `stale_rule_entries` are omitted when empty. An entry of `missing_plugins`
-or `skipped_plugins` has the key `repair_command` only when `update` does not
-install the plugin (no recorded item comes from the recorded source of its
-bundle, or that source is under a kind restriction); the value is the
-`upskill add` command that installs it again.
+always present (possibly empty); `mcp_entries` is omitted when no MCP server of
+an installed bundle is recorded (a record of a bundle that the lockfile does not
+record is listed only in `orphaned_mcps`), `orphaned_mcps` is omitted when
+empty, and `missing_rule_entries` and `stale_rule_entries` are omitted when
+empty. An entry of `missing_plugins` or `skipped_plugins` has the key
+`repair_command` only when `update` does not install the plugin (no recorded
+item comes from the recorded source of its bundle, or that source is under a
+kind restriction); the value is the `upskill add` command that installs it
+again.
 
 ### `upskill search <query>`
 

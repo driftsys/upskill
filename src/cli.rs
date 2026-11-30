@@ -455,17 +455,25 @@ pub enum Commands {
     ///
     /// Unregisters the named MCP server from the client (via `claude mcp
     /// remove` or the config file fallback) and drops the entry from the
-    /// lockfile.
+    /// lockfile. Without `--bundle`, every record of the server is removed,
+    /// for every client and every bundle.
     #[command(
         name = "remove-mcp",
         display_order = 5,
         after_help = "EXAMPLES:\n  \
             upskill remove-mcp drawio\n  \
-            upskill remove-mcp drawio --global"
+            upskill remove-mcp drawio --global\n  \
+            upskill remove-mcp drawio --bundle old --project"
     )]
     RemoveMcp {
         /// MCP server name to remove (as recorded in the lockfile).
         name: String,
+        /// Remove only the records of the server whose bundle is this name,
+        /// and unregister the server only from the clients of those records.
+        /// The records of other bundles are kept. Exit code 1 when no record
+        /// of the server has this bundle.
+        #[arg(long = "bundle", value_name = "BUNDLE")]
+        bundle: Option<String>,
         /// Operate on `$HOME` instead of the current directory.
         #[arg(short = 'g', long = "global", conflicts_with = "project")]
         global: bool,

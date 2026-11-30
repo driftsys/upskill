@@ -940,36 +940,42 @@ the check above refuses it.
   server reconciliation, MCP records whose bundle the lockfile does not record
   (`orphaned_mcps`, informational; `remove` and `update` keep them; one entry
   for each record, that is for each server and client, and each entry names the
-  `upskill remove-mcp <name> --<scope>` command, with the name quoted for a
-  POSIX shell when needed and after `--` when it starts with `-`), and
-  interrupted items (an item with a non-empty `pending` record: run the same
-  command again to complete it), and, for the global scope only, files at the
-  earlier global Copilot paths (`earlier_layout`; `upskill update --global`
-  moves them) and rules recorded for opencode whose absolute path is missing
-  from the `instructions` array of the global opencode config
-  (`missing_rule_entries`; `upskill update --global` writes them again, also
-  when the file has no `instructions` array; it cannot repair a file that is not
-  strict JSON or whose `instructions` is not an array), and entries of the form
-  `<home>/.agents/rules/<name>/RULE.md` in that array for a name that the
-  lockfile does not record as an opencode rule (`stale_rule_entries`; for a rule
-  that the lockfile records for other clients, `recorded` is `true` and
-  `upskill update --global` and `upskill add --global` delete the entry; for a
-  name that the lockfile does not record, `recorded` is `false` and the user
-  deletes the entry by hand; entries in another form are not reported). `doctor`
-  also prints a note for each item that the lockfiles of both scopes record; the
-  note does not change the exit code. After the scope reports, `doctor` prints
-  the support level of each client and kind (`Support levels:`; the compiled
-  table in `src/support.rs`, stated in the user guide page "Support levels");
-  the section does not change the exit code and is not based on a detection of
-  client versions (the plugin check runs `opencode --version` before any
-  `opencode plugin list`, ADR-0008). Exit 0 when clean, 1 when any drift bucket
-  is non-empty, including `earlier_layout`. Skipped plugins are warnings and do
-  not affect the exit code. Missing, modified and unreadable files are checked
-  against the `files` record; a recorded path that `remove` would never delete
-  (outside the client roots, fewer than three components, or with a `..`
-  component) is skipped without a report. For an item with an empty or missing
-  `files` record (a `schema: 1` lockfile, or a `schema: 2` or `schema: 3` item
-  with an empty list), `doctor` checks each per-client entry file instead.
+  `upskill remove-mcp <name> --bundle <bundle> --<scope>` command, with the name
+  and the bundle quoted for a POSIX shell when needed, the name after `--` when
+  it starts with `-`, and the bundle written `--bundle=<bundle>` when it starts
+  with `-`; that command removes only the records of that bundle and keeps the
+  records of an installed bundle with the same server name; such a record is not
+  part of the MCP server reconciliation, whatever its registration state, and
+  does not cause exit 1, because `update --yes` cannot configure the server of a
+  bundle that is no longer installed, issue #674), and interrupted items (an
+  item with a non-empty `pending` record: run the same command again to complete
+  it), and, for the global scope only, files at the earlier global Copilot paths
+  (`earlier_layout`; `upskill update --global` moves them) and rules recorded
+  for opencode whose absolute path is missing from the `instructions` array of
+  the global opencode config (`missing_rule_entries`; `upskill update --global`
+  writes them again, also when the file has no `instructions` array; it cannot
+  repair a file that is not strict JSON or whose `instructions` is not an
+  array), and entries of the form `<home>/.agents/rules/<name>/RULE.md` in that
+  array for a name that the lockfile does not record as an opencode rule
+  (`stale_rule_entries`; for a rule that the lockfile records for other clients,
+  `recorded` is `true` and `upskill update --global` and `upskill add --global`
+  delete the entry; for a name that the lockfile does not record, `recorded` is
+  `false` and the user deletes the entry by hand; entries in another form are
+  not reported). `doctor` also prints a note for each item that the lockfiles of
+  both scopes record; the note does not change the exit code. After the scope
+  reports, `doctor` prints the support level of each client and kind
+  (`Support levels:`; the compiled table in `src/support.rs`, stated in the user
+  guide page "Support levels"); the section does not change the exit code and is
+  not based on a detection of client versions (the plugin check runs
+  `opencode --version` before any `opencode plugin list`, ADR-0008). Exit 0 when
+  clean, 1 when any drift bucket is non-empty, including `earlier_layout`.
+  Skipped plugins are warnings and do not affect the exit code. Missing,
+  modified and unreadable files are checked against the `files` record; a
+  recorded path that `remove` would never delete (outside the client roots,
+  fewer than three components, or with a `..` component) is skipped without a
+  report. For an item with an empty or missing `files` record (a `schema: 1`
+  lockfile, or a `schema: 2` or `schema: 3` item with an empty list), `doctor`
+  checks each per-client entry file instead.
 
 ### 2.5 `new` / `lint` / `fmt`
 

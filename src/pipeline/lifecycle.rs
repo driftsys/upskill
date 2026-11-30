@@ -714,10 +714,12 @@ fn closure_source_kinds(
 /// - **skipped plugins** (advisory) — plugins that were never installed
 ///   because the client CLI was missing, or opencode was below version 2 or
 ///   gave no version.
-/// - **MCP entries** — MCP server reconciliation against each client.
+/// - **MCP entries** — MCP server reconciliation against each client, for
+///   the MCP records whose bundle the lockfile records.
 /// - **orphaned MCP servers** (advisory) — one entry for each MCP record
 ///   (server and client) whose bundle the lockfile does not record, with the
-///   `upskill remove-mcp` command that removes the server. Does not affect
+///   `upskill remove-mcp --bundle` command that removes the records of that
+///   bundle only. Such a record is not in the MCP entries. Does not affect
 ///   `is_clean`.
 /// - **interrupted** — items with a non-empty `pending` record: an `add` or
 ///   `update` failed or was stopped between its first and its last write.
@@ -1064,10 +1066,17 @@ pub fn doctor(at: &ScopeRoot) -> Result<DoctorReport> {
     // their config file. A present-but-missing entry is drift; an absent or
     // unreadable config file is surfaced as an informational "cannot verify"
     // state rather than drift, so it never produces a false-positive exit 1.
+    //
+    // A record whose bundle the lockfile does not record is reported only in
+    // `orphaned_mcps` below (issue #674): `update` cannot configure the
+    // server of that bundle again, so its state here would give a wrong fix.
     for mcp in &lock.mcps {
         use crate::ancillary::McpConfigState;
         use crate::pipeline::report::{McpDoctorEntry, McpDoctorStatus};
 
+        if !lock.bundles.iter().any(|b| b.name == mcp.bundle) {
+            continue;
+        }
         let status = match mcp.client.as_str() {
             "claude" => {
                 use crate::plugin::PluginCheckResult;
@@ -1120,7 +1129,7 @@ pub fn doctor(at: &ScopeRoot) -> Result<DoctorReport> {
                 name: mcp.name.clone(),
                 client: mcp.client.clone(),
                 bundle: mcp.bundle.clone(),
-                remove_command: remove_mcp_command(at.scope, &mcp.name),
+                remove_command: remove_mcp_command(at.scope, &mcp.name, &mcp.bundle),
             });
         }
     }
@@ -1128,15 +1137,24 @@ pub fn doctor(at: &ScopeRoot) -> Result<DoctorReport> {
     Ok(report)
 }
 
-/// The `upskill remove-mcp` command that removes the MCP server `name` in
-/// `scope`. The name is quoted for a POSIX shell when needed, and follows `--`
-/// when it starts with `-`, so that it is not read as a flag.
-fn remove_mcp_command(scope: Scope, name: &str) -> String {
+/// The `upskill remove-mcp` command that removes the records of the MCP
+/// server `name` of `bundle` in `scope`, and no record of another bundle
+/// (issue #675). The name and the bundle are quoted for a POSIX shell when
+/// needed. A name that starts with `-` follows `--`, and a bundle that starts
+/// with `-` is joined to `--bundle` with `=`, so that neither is read as a
+/// flag.
+fn remove_mcp_command(scope: Scope, name: &str, bundle: &str) -> String {
     let quoted = super::discovery::shell_quote(name);
-    if name.starts_with('-') {
-        format!("upskill remove-mcp --{scope} -- {quoted}")
+    let bundle_quoted = super::discovery::shell_quote(bundle);
+    let bundle_arg = if bundle.starts_with('-') {
+        format!("--bundle={bundle_quoted}")
     } else {
-        format!("upskill remove-mcp {quoted} --{scope}")
+        format!("--bundle {bundle_quoted}")
+    };
+    if name.starts_with('-') {
+        format!("upskill remove-mcp {bundle_arg} --{scope} -- {quoted}")
+    } else {
+        format!("upskill remove-mcp {quoted} {bundle_arg} --{scope}")
     }
 }
 
@@ -3165,24 +3183,24 @@ mod tests {
     #[test]
     fn remove_mcp_command_quotes_the_name_and_separates_a_leading_dash() {
         assert_eq!(
-            remove_mcp_command(Scope::Project, "drawio"),
-            "upskill remove-mcp drawio --project"
+            remove_mcp_command(Scope::Project, "drawio", "old"),
+            "upskill remove-mcp drawio --bundle old --project"
         );
         assert_eq!(
-            remove_mcp_command(Scope::Global, "my server"),
-            "upskill remove-mcp 'my server' --global"
+            remove_mcp_command(Scope::Global, "my server", "my bundle"),
+            "upskill remove-mcp 'my server' --bundle 'my bundle' --global"
         );
         assert_eq!(
-            remove_mcp_command(Scope::Project, "it's"),
-            r"upskill remove-mcp 'it'\''s' --project"
+            remove_mcp_command(Scope::Project, "it's", "b"),
+            r"upskill remove-mcp 'it'\''s' --bundle b --project"
         );
         assert_eq!(
-            remove_mcp_command(Scope::Project, "-x"),
-            "upskill remove-mcp --project -- -x"
+            remove_mcp_command(Scope::Project, "-x", "b"),
+            "upskill remove-mcp --bundle b --project -- -x"
         );
         assert_eq!(
-            remove_mcp_command(Scope::Global, "-my srv"),
-            "upskill remove-mcp --global -- '-my srv'"
+            remove_mcp_command(Scope::Global, "-my srv", "-b"),
+            "upskill remove-mcp --bundle=-b --global -- '-my srv'"
         );
     }
 

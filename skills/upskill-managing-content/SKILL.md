@@ -245,12 +245,12 @@ findings:
 
 Exits 0 when clean. Exits 1 when drift is found in either scope (missing
 outputs, modified files, unreadable files, stale hashes, orphan entries, missing
-plugins, MCP servers that are not registered, interrupted items: an `add` or
-`update` that did not complete, which running the same command again completes,
-or `earlier_layout` files: global-scope files at the earlier Copilot paths under
-`.github/`, which `update --global` moves). Skipped plugins are warnings only
-and do not affect the exit code. An item that both lockfiles record gets a note,
-which does not affect the exit code.
+plugins, MCP servers of an installed bundle that are not registered, interrupted
+items: an `add` or `update` that did not complete, which running the same
+command again completes, or `earlier_layout` files: global-scope files at the
+earlier Copilot paths under `.github/`, which `update --global` moves). Skipped
+plugins are warnings only and do not affect the exit code. An item that both
+lockfiles record gets a note, which does not affect the exit code.
 
 Each client and kind has a support level, which `doctor` prints in the section
 `Support levels:` and `doctor --json` holds under `support`:
