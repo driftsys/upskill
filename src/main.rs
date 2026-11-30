@@ -379,7 +379,7 @@ fn run_add(args: AddArgs) -> i32 {
             print_excluded(&report);
             print_pack_only_skipped(&report.pack_only_skipped);
             print_adoption_notice(report.adopted.as_deref());
-            print_selection_skipped(&report);
+            print_selection_skipped(&report.selection_skipped);
             print_plugin_results(&report);
             print_mcp_results(&report);
             print_kept_modified(&report.kept_modified);
@@ -774,8 +774,8 @@ fn print_adoption_after_error(err: &anyhow::Error) {
 /// (ADR-0012) shares no client with the item's author `audience:`. Printed to
 /// stderr so `-q/--quiet` (which suppresses informational stdout only) does
 /// not hide it.
-fn print_selection_skipped(report: &InstallReport) {
-    for name in &report.selection_skipped {
+fn print_selection_skipped(names: &[String]) {
+    for name in names {
         eprintln!(
             "{} skipped {} — its audience shares no client with the selected client(s)",
             style::warn("warning:"),
@@ -1211,6 +1211,7 @@ fn run_update(args: UpdateArgs) -> i32 {
         Ok(report) => {
             print_excluded_items(&report.excluded);
             print_pack_only_skipped(&report.pack_only_skipped);
+            print_selection_skipped(&report.details.selection_skipped);
             // The plugin results of the run, with any outcome: the plugin step
             // of each applied source and the plugin repair (issue #229).
             print_plugin_result_list(&report.plugin_results);
@@ -1699,10 +1700,15 @@ fn render_block(preview: &SourcePreview) -> Vec<String> {
                     .details
                     .hints
                     .iter()
-                    .filter(|hint| hint.kind == item.kind && hint.removed_name == item.name)
+                    .filter(|hint| hint.removed_kind == item.kind && hint.removed_name == item.name)
                     .map(render_removal_hint),
             );
         }
+    }
+    for name in &preview.details.selection_skipped {
+        lines.push(format!(
+            "  skipped {name} — its audience shares no client with the selected client(s)"
+        ));
     }
     for name in &preview.vanished_bundles {
         lines.push(format!(
@@ -1714,6 +1720,7 @@ fn render_block(preview: &SourcePreview) -> Vec<String> {
         lines.push(format!("  {:<8} {}", "write", path.display()));
     }
     if preview.items.is_empty()
+        && preview.details.selection_skipped.is_empty()
         && preview.handshake.is_empty()
         && preview.vanished_bundles.is_empty()
     {
@@ -1891,7 +1898,7 @@ fn finish_terminal_update(report: &UpdateReport) -> i32 {
         // `update --yes --quiet` (issue #508).
         print_kept_modified(&report.kept_modified);
         print_skipped(report);
-    } else if report.items.is_empty() {
+    } else if report.items.is_empty() && report.details.selection_skipped.is_empty() {
         println!("nothing to update — lockfile is empty");
     } else if report.sources_applied == 0
         && report.sources_not_applied == 0
@@ -1899,6 +1906,7 @@ fn finish_terminal_update(report: &UpdateReport) -> i32 {
         && !skipped
         && report.adopted.is_none()
         && report.skipped_sources.is_empty()
+        && report.details.selection_skipped.is_empty()
     {
         println!();
         println!("everything is up to date — nothing to do");
@@ -1921,8 +1929,10 @@ fn print_update_report(report: &UpdateReport, dry_run: bool) {
     if style::is_quiet() {
         return;
     }
-    if report.items.is_empty() {
-        println!("nothing to update — lockfile is empty");
+    if report.items.is_empty() && !dry_run {
+        if report.details.selection_skipped.is_empty() {
+            println!("nothing to update — lockfile is empty");
+        }
         return;
     }
     if dry_run {
@@ -1958,6 +1968,7 @@ fn print_update_report(report: &UpdateReport, dry_run: bool) {
         && report.sources_not_applied == 0
         && report.skipped_sources.is_empty()
         && report.vanished_bundles.is_empty()
+        && report.details.selection_skipped.is_empty()
     {
         // The `kept modified file` notes are printed by `finish_update`; a
         // run that prints them does not say that there was nothing to do.
@@ -2016,7 +2027,7 @@ fn print_update_report(report: &UpdateReport, dry_run: bool) {
                 .details
                 .hints
                 .iter()
-                .filter(|hint| hint.kind == item.kind && hint.removed_name == item.name)
+                .filter(|hint| hint.removed_kind == item.kind && hint.removed_name == item.name)
             {
                 println!("{}", render_removal_hint(hint));
             }

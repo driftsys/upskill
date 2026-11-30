@@ -43,6 +43,9 @@ pub struct InstallReport {
     /// on this so that a skipped item is not removed as no longer in the
     /// source.
     pub items: Vec<InstalledItem>,
+    /// Items written or unchanged and recorded by the actual commit.
+    /// Planned items that were skipped are absent.
+    pub(crate) recorded_items: std::collections::BTreeSet<(ItemKind, String)>,
     /// When the install resolved a bundle (entry `source` was a
     /// `.bundle.yaml` file), every reached bundle in dependency order. The
     /// last entry is the bundle the user named. Empty for non-bundle
@@ -701,14 +704,17 @@ pub struct ItemRename {
 #[derive(Debug, Clone)]
 pub struct RemovalHint {
     pub kind: ItemKind,
+    /// The first removal of the source, after which this hint is printed.
     pub removed_name: String,
+    pub removed_kind: ItemKind,
     pub name: String,
     pub add_command: String,
 }
 
-/// Rename and removal information shared by previews and applied reports.
+/// Rename, removal and audience-skip information shared by previews and reports.
 #[derive(Debug, Default, Clone)]
 pub struct UpdateDetails {
+    pub selection_skipped: Vec<String>,
     pub renames: Vec<ItemRename>,
     pub hints: Vec<RemovalHint>,
 }

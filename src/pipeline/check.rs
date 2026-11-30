@@ -323,7 +323,7 @@ fn check_local(
         };
     }
     let selected: Vec<_> = entries.iter().map(|entry| (*entry).clone()).collect();
-    let changes = match super::rename::SourceChanges::detect(&root, lock, &selected) {
+    let changes = match super::rename::SourceChanges::detect(path, lock, &selected) {
         Ok(changes) => changes,
         Err(err) => {
             return CheckedSource {

@@ -667,24 +667,25 @@ bundles and the items of that source installed directly, including their
 `requires` closure. It also reinstalls each dependency of that source that no
 installed item requires, which `doctor` reports as an orphaned dependency,
 unless a recorded bundle of the source lists it as a member: a bundle member
-follows its bundle. It installs no unrelated item of the source. It applies a
-kind restriction only when every root bundle of the source (a recorded bundle of
-the source that is not a dependency bundle, see **Dependency bundles** below)
-has recorded kinds, using their union together with the kinds of each dependency
-bundle that these roots reach. The kinds of a dependency bundle are the union of
-the recorded kinds of the root bundles that reach it, from any source; the kinds
-recorded on the dependency bundle itself are not used. Under the restriction,
-the update takes from each source only the kinds of the bundles of that source:
-the root bundles for the source itself, and the dependency bundles for each
-other source. With one unrestricted root bundle of the source, no kind
-restriction applies; a dependency bundle without kinds adds no kind and does not
-remove the restriction. An entry of a dependency bundle that joins the source is
-part of it for this rule. Every lockfile entry of that source whose kind is
-outside the restriction is left untouched and reported as up to date, regardless
-of bundle membership or `required_by`, unless its source is skipped. Such an
-item is reported as skipped with the cause of its source, also when the source
-is skipped later because it requires an item of a skipped source. To update such
-an item, run `upskill add <source> <item>` again. A `.bundle.yaml` source is
+follows its bundle. It also installs replacements identified by the rename rule
+below, but no unrelated item of the source. It applies a kind restriction only
+when every root bundle of the source (a recorded bundle of the source that is
+not a dependency bundle, see **Dependency bundles** below) has recorded kinds,
+using their union together with the kinds of each dependency bundle that these
+roots reach. The kinds of a dependency bundle are the union of the recorded
+kinds of the root bundles that reach it, from any source; the kinds recorded on
+the dependency bundle itself are not used. Under the restriction, the update
+takes from each source only the kinds of the bundles of that source: the root
+bundles for the source itself, and the dependency bundles for each other source.
+With one unrestricted root bundle of the source, no kind restriction applies; a
+dependency bundle without kinds adds no kind and does not remove the
+restriction. An entry of a dependency bundle that joins the source is part of it
+for this rule. Every lockfile entry of that source whose kind is outside the
+restriction is left untouched and reported as up to date, regardless of bundle
+membership or `required_by`, unless its source is skipped. Such an item is
+reported as skipped with the cause of its source, also when the source is
+skipped later because it requires an item of a skipped source. To update such an
+item, run `upskill add <source> <item>` again. A `.bundle.yaml` source is
 reinstalled as a whole. Each reinstalled entry gets the commit of its own
 source, unless its update is skipped, and any other entry keeps its commit. If a
 recorded root bundle is missing from a directory source, for example after a
@@ -721,17 +722,21 @@ kind has the same source folder (`group` in the lockfile). Folder comparisons
 also allow a difference in letter case, so `Guard` to `guard` and skill folder
 `Tool` to `tool` are recovered. The replacement keeps the old entry's clients
 and `direct` flag. Unchanged files of the old name are removed; modified files
-are kept under the usual file protection rules. If a modified or unmanaged
-destination blocks the replacement, the old entry stays for a later retry. The
-report prints one line for the new name, for example
+are kept under the usual file protection rules. The old entry and its files are
+kept unless the commit writes the replacement or records it as unchanged. An
+audience skip, a modified or unmanaged destination, or any other skip keeps the
+old entry for a later retry, including a conflict that appears after the
+preview. The replacement is reported with the usual skip wording. The report
+prints one line for the new name, for example
 `rule Warden installed — renamed from Guard`, instead of a removal line for the
-old name. The dry-run preview and a local-source `update --check` also name the
-replacement. Remote checks fetch no content and cannot identify a rename.
+old name. The dry-run preview and `update --check` of a local directory source
+also name the replacement. Remote checks fetch no content and cannot identify a
+rename.
 
 A different folder name, such as skill folder `tool` to `hammer`, or multiple
 candidates in the recorded folder do not identify a replacement. The old entry
-is removed, and each unrecorded item of the same kind is named after its removal
-line with an install command, for example:
+is removed. Each unrecorded item of a removed kind is named once, after the
+first removal line of the source, with an install command, for example:
 
 ```text
 hint: skill hammer is in the source and not installed: upskill add /path/to/source hammer --project
@@ -939,7 +944,10 @@ source that appears in both scopes is looked up once. A newer tag is not looked
 for: a source pinned to `@v1` is up to date while `v1` points to the recorded
 commit. Credentials come from the git configuration, as for `add`. A local path
 source is compared by content: an item whose directory hash differs from the
-recorded hash is listed, and no commit is printed.
+recorded hash is listed, and no commit is printed. For a local directory source,
+a unique replacement in the recorded folder is shown as
+`rule Warden — renamed from Guard`, using the item's kind and names. This rename
+line is not shown for `.bundle.yaml` sources or remote sources.
 
 | Label                | Meaning                                                                                                                                                                                                       |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -1001,15 +1009,16 @@ The command is quiet by design:
 - An `upskill update` that applies (not `--dry-run`, `--check` or `--notice`)
   and returns its report, with exit code 0, 1 or 130 (an interrupt), removes
   from the cached updates of its scope the items that it reports as updated, up
-  to date, completed after an interruption, or removed, so the notice does not
-  report updates that are already installed. An `update` that stops with an
-  error removes nothing: the items that it had updated stay in the notice until
-  the next check in which every source of the scope answers. A failure to read
-  or write the cache file does not change the result of `update` and prints
-  nothing. When a session-start run of `--notice` and an `update` of the same
-  scope save the cache file at the same time, the notice can list installed
-  updates until the next check in which every source of the scope answers. A
-  check that reaches only some sources keeps such an entry.
+  to date, completed after an interruption, or removed, and the old names of
+  applied renames, so the notice does not report updates that are already
+  installed. An `update` that stops with an error removes nothing: the items
+  that it had updated stay in the notice until the next check in which every
+  source of the scope answers. A failure to read or write the cache file does
+  not change the result of `update` and prints nothing. When a session-start run
+  of `--notice` and an `update` of the same scope save the cache file at the
+  same time, the notice can list installed updates until the next check in which
+  every source of the scope answers. A check that reaches only some sources
+  keeps such an entry.
 - It contacts the sources at most once in 24 hours for each scope, with the same
   lookups as `update --check` and a time limit of 5 seconds for all sources.
   Between two lookups, it uses the result of the last one. A lookup that reaches

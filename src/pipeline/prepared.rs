@@ -754,6 +754,11 @@ impl PreparedInstall {
         }
     }
 
+    /// Items whose audience shares no client with the consumer selection.
+    pub fn selection_skipped(&self) -> &[String] {
+        &self.report.selection_skipped
+    }
+
     /// The items that an exclude kept out of this run, each once.
     pub fn excluded(&self) -> &[(ItemKind, String)] {
         &self.report.excluded
@@ -1209,6 +1214,7 @@ impl PreparedInstall {
             decision,
             Some(&new_items),
         )?;
+        report.recorded_items = outcome.recorded.keys().cloned().collect();
         let mut recorded = outcome.recorded;
         report.kept_modified = outcome.kept;
         report

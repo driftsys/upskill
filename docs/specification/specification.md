@@ -484,19 +484,20 @@ not a change. A `skip` item and a `kept modified file` note are not changes.
   (§2.6). It also reinstalls each dependency of that source that no installed
   item requires, which `doctor` reports as an orphaned dependency, unless a
   recorded bundle of the source lists it as a member: a bundle member follows
-  its bundle. It installs no unrelated item of the source. It applies a kind
-  restriction only when every root bundle of the source (a recorded bundle of
-  the source that is not a dependency bundle, §2.6) has recorded kinds, using
-  their union together with the kinds of each dependency bundle that these roots
-  reach. The kinds of a dependency bundle are the union of the recorded kinds of
-  the root bundles that reach it, from any source; the kinds recorded on the
-  dependency bundle itself are not used. Under the restriction, the update takes
-  from each source only the kinds of the bundles of that source: the root
-  bundles for the source itself, and the dependency bundles for each other
-  source. With one unrestricted root bundle of the source, no kind restriction
-  applies; a dependency bundle without kinds adds no kind and does not remove
-  the restriction. An entry of a dependency bundle that joins the source is part
-  of it for this rule. Every lockfile entry of that source whose kind is outside
+  its bundle. It also installs replacements identified by the rename rule below,
+  but no unrelated item of the source. It applies a kind restriction only when
+  every root bundle of the source (a recorded bundle of the source that is not a
+  dependency bundle, §2.6) has recorded kinds, using their union together with
+  the kinds of each dependency bundle that these roots reach. The kinds of a
+  dependency bundle are the union of the recorded kinds of the root bundles that
+  reach it, from any source; the kinds recorded on the dependency bundle itself
+  are not used. Under the restriction, the update takes from each source only
+  the kinds of the bundles of that source: the root bundles for the source
+  itself, and the dependency bundles for each other source. With one
+  unrestricted root bundle of the source, no kind restriction applies; a
+  dependency bundle without kinds adds no kind and does not remove the
+  restriction. An entry of a dependency bundle that joins the source is part of
+  it for this rule. Every lockfile entry of that source whose kind is outside
   the restriction is left untouched and reported as up to date, regardless of
   bundle membership or `required_by`, unless its source is skipped. In that case
   it is reported as skipped with the cause of its source, also when the source
@@ -538,14 +539,19 @@ not a change. A `skip` item and a `kept modified file` note are not changes.
   (`group`), the update requests that item as a replacement. Folder equality
   allows a difference in letter case. The replacement keeps the old entry's
   `clients` and `direct`; the old entry and its unchanged recorded files are
-  removed under the usual removal rules. One new-name status line says
+  removed under the usual removal rules only after the commit writes or records
+  the unchanged replacement. An audience skip, a modified or unmanaged
+  destination, or any other skip keeps the old entry and its files for a later
+  retry, including a conflict that appears after the preview. The replacement
+  gets the usual skip wording. One new-name status line says
   `installed — renamed from <old-name>` instead of the old-name removal line.
-  The preview, including `--dry-run`, also reports the rename. A local-source
-  `--check` names the replacement without writing; a remote check fetches no
-  content and reports only the recorded names. A target that would replace
-  multiple missing entries is ambiguous and is not chosen. Without a unique
-  replacement, removal stays unchanged. After each removal line, every
-  unrecorded item of the same kind that the run does not install gets
+  The preview, including `--dry-run`, also reports the rename. A local directory
+  source `--check` names the replacement without writing; bundle-file sources
+  get no rename detection; a remote check fetches no content and reports only
+  the recorded names. A target that would replace multiple missing entries is
+  ambiguous and is not chosen. Without a unique replacement, removal stays
+  unchanged. After the first removal line of the source, each unrecorded item of
+  a removed kind that the run does not install gets one line:
   `hint: <kind> <name> is in the source and not installed: upskill add
   <source> <name> --<scope>`,
   using the recorded add source spelling and the run's scope. A different folder
@@ -799,13 +805,13 @@ An `update` that applies (not `--dry-run`, `--check` or `--notice`) and returns
 its report, with exit code 0, 1 or 130 (an interrupt), removes from `updates`
 and `reported` of its scope root every entry whose `<kind>:<name>` part is an
 item that the run reports as updated, up to date, completed after an
-interruption, or removed. It loads the file, applies the change and saves the
-file at once, without a lookup between the load and the save. Without this step,
-`--repeat` would print updates that are already installed until the next check.
-An `update` that stops with an error removes nothing: the items that it had
-updated stay in `updates` until the next check in which every source of the
-scope answers. A failed read or write of the cache file does not change the exit
-code of `update` and prints nothing.
+interruption, or removed, and each old name of an applied rename. It loads the
+file, applies the change and saves the file at once, without a lookup between
+the load and the save. Without this step, `--repeat` would print updates that
+are already installed until the next check. An `update` that stops with an error
+removes nothing: the items that it had updated stay in `updates` until the next
+check in which every source of the scope answers. A failed read or write of the
+cache file does not change the exit code of `update` and prints nothing.
 
 Persisted schema-1 `gitlab:` and `gitlab+<host>:` source labels remain readable
 for updates. Unambiguous historical labels decode to generic HTTPS sources,

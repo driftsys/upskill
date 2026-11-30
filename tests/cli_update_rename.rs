@@ -412,3 +412,99 @@ fn update_rename_keeps_an_installed_kind_that_still_uses_the_old_name() {
     assert!(p.target.join(".claude/rules/Warden.md").is_file());
     assert_eq!(p.lock()["items"].as_array().unwrap().len(), 2);
 }
+
+#[test]
+fn update_rename_keeps_old_entry_when_audience_skips_replacement() {
+    let p = Project::new();
+    p.item("guard", "RULE", "Guard");
+    p.add(&["--claude"]);
+    let old = fs::read(p.target.join(".claude/rules/Guard.md")).unwrap();
+    let before = p.lock()["items"].clone();
+    fs::write(
+        p.source.join("guard/RULE.md"),
+        "---\nschema: 1\nname: Warden\ndescription: Use for rename tests.\naudience: [copilot]\n---\n\nBody.\n",
+    ).unwrap();
+    for _ in 0..2 {
+        let out = common::upskill_cmd(&p.home)
+            .current_dir(&p.target)
+            .args(["update", "--project", "--yes"])
+            .assert()
+            .success();
+        let stdout = String::from_utf8_lossy(&out.get_output().stdout);
+        let stderr = String::from_utf8_lossy(&out.get_output().stderr);
+        assert_eq!(p.lock()["items"], before, "{stdout}\n{stderr}");
+        assert_eq!(
+            fs::read(p.target.join(".claude/rules/Guard.md")).unwrap(),
+            old
+        );
+        assert!(!p.target.join(".claude/rules/Warden.md").exists());
+        assert!(
+            !stdout.contains("renamed from") && !stdout.contains("removed —"),
+            "{stdout}"
+        );
+        assert!(
+            stderr.contains(
+                "skipped Warden — its audience shares no client with the selected client(s)"
+            ),
+            "{stderr}"
+        );
+    }
+    p.item("guard", "RULE", "Warden");
+    let out = p.update(&["--yes"]);
+    p.assert_renamed("Guard", "Warden", &out);
+}
+
+#[test]
+fn update_check_does_not_announce_rename_for_bundle_file_source() {
+    let p = Project::new();
+    p.item("guard", "RULE", "Guard");
+    let bundle = p.source.join("guards.bundle.yaml");
+    fs::write(
+        &bundle,
+        "schema: 1\nname: guards\ndescription: Rules.\nitems:\n  rules: [Guard]\n",
+    )
+    .unwrap();
+    common::upskill_cmd(&p.home)
+        .current_dir(&p.target)
+        .args(["add", bundle.to_str().unwrap(), "--project", "--claude"])
+        .assert()
+        .success();
+    p.item("guard", "RULE", "Warden");
+    let before = fs::read(p.target.join(".upskill-lock.json")).unwrap();
+    let out = p.update(&["--check"]);
+    assert!(!out.contains("renamed from"), "{out}");
+    assert!(out.contains("rule Guard"), "{out}");
+    assert_eq!(
+        fs::read(p.target.join(".upskill-lock.json")).unwrap(),
+        before
+    );
+}
+
+#[test]
+fn update_prints_each_removal_hint_once_after_first_removal() {
+    for args in [&["--yes"][..], &["--dry-run"][..]] {
+        let p = Project::new();
+        p.item("guard", "RULE", "Guard");
+        p.item("sentinel", "RULE", "Sentinel");
+        p.item("agent", "AGENT", "OldAgent");
+        p.add(&["--claude"]);
+        fs::remove_dir_all(p.source.join("guard")).unwrap();
+        fs::remove_dir_all(p.source.join("sentinel")).unwrap();
+        fs::remove_dir_all(p.source.join("agent")).unwrap();
+        p.item("other", "RULE", "Warden");
+        p.item("new-agent", "AGENT", "NewAgent");
+        let out = p.update(args);
+        assert_eq!(out.matches(&p.hint("rule", "Warden")).count(), 1, "{out}");
+        let lines: Vec<_> = out.lines().collect();
+        let removal = lines
+            .iter()
+            .position(|line| line.contains("no longer in source"))
+            .unwrap();
+        let hints = &lines[removal + 1..removal + 3];
+        for (kind, name) in [("rule", "Warden"), ("agent", "NewAgent")] {
+            let hint = p.hint(kind, name);
+            assert_eq!(out.matches(&hint).count(), 1, "{out}");
+            assert!(hints.iter().any(|line| line.contains(&hint)), "{out}");
+        }
+    }
+}
