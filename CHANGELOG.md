@@ -1,5 +1,61 @@
 # Changelog
 
+## [0.9.9] (2026-11-30)
+
+### Documentation
+
+- **update:** fix the doc drift and test gaps left by PR [#665] ([#683])
+  ([#692]) ([aab1f4b])
+- **roadmap:** mark stage 2 as released and update the stage 1 status ([#689])
+  ([1cc03c5])
+
+### Refactoring
+
+- one list of entry files and one file-name-to-kind function ([#644]) ([#695])
+  ([340f7c5])
+
+### Bug Fixes
+
+- **update:** install a renamed item of the same source folder ([#699]) ([#703])
+  ([16ca187])
+- **install:** write no hand-shake files in the global scope, and handle skipped
+  rules and case-only renames ([#518], [#494]) ([#700]) ([d44ec6d])
+- **bundle:** refuse a bundle item name that resolves to no item ([#642])
+  ([#698]) ([0e93416]), closes [#642]
+- **lint:** check the items that pack finds, one category level down and in
+  hidden directories ([#663], [#691]) ([#696]) ([25dc9b8]), closes [#691],
+  [#663]
+- **lint:** skip an unreadable subdirectory when searching for bundles ([#617])
+  ([#690]) ([2a0fa49])
+
+[0.9.9]: https://github.com/driftsys/upskill/compare/v0.9.8...v0.9.9
+[aab1f4b]: https://github.com/driftsys/upskill/commit/aab1f4b
+[#665]: https://github.com/driftsys/upskill/issues/665
+[#683]: https://github.com/driftsys/upskill/issues/683
+[#692]: https://github.com/driftsys/upskill/issues/692
+[1cc03c5]: https://github.com/driftsys/upskill/commit/1cc03c5
+[#689]: https://github.com/driftsys/upskill/issues/689
+[340f7c5]: https://github.com/driftsys/upskill/commit/340f7c5
+[#644]: https://github.com/driftsys/upskill/issues/644
+[#695]: https://github.com/driftsys/upskill/issues/695
+[16ca187]: https://github.com/driftsys/upskill/commit/16ca187
+[#699]: https://github.com/driftsys/upskill/issues/699
+[#703]: https://github.com/driftsys/upskill/issues/703
+[d44ec6d]: https://github.com/driftsys/upskill/commit/d44ec6d
+[#518]: https://github.com/driftsys/upskill/issues/518
+[#494]: https://github.com/driftsys/upskill/issues/494
+[#700]: https://github.com/driftsys/upskill/issues/700
+[0e93416]: https://github.com/driftsys/upskill/commit/0e93416
+[#642]: https://github.com/driftsys/upskill/issues/642
+[#698]: https://github.com/driftsys/upskill/issues/698
+[25dc9b8]: https://github.com/driftsys/upskill/commit/25dc9b8
+[#663]: https://github.com/driftsys/upskill/issues/663
+[#691]: https://github.com/driftsys/upskill/issues/691
+[#696]: https://github.com/driftsys/upskill/issues/696
+[2a0fa49]: https://github.com/driftsys/upskill/commit/2a0fa49
+[#617]: https://github.com/driftsys/upskill/issues/617
+[#690]: https://github.com/driftsys/upskill/issues/690
+
 ## [0.9.8] (2026-11-29)
 
 ### Bug Fixes
