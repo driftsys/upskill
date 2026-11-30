@@ -812,10 +812,14 @@ impl PreparedInstall {
         Ok(())
     }
 
-    /// Whether the install includes a rule: the `has_rules` argument of the
-    /// hand-shake steps.
-    fn has_rules(&self) -> bool {
-        self.report.items.iter().any(|i| i.kind == ItemKind::Rule)
+    /// Names of the rules that this install plans, for any client.
+    fn rule_names(&self) -> BTreeSet<String> {
+        self.report
+            .items
+            .iter()
+            .filter(|i| i.kind == ItemKind::Rule)
+            .map(|i| i.name.clone())
+            .collect()
     }
 
     /// Names of the rules that this install writes for opencode.
@@ -1040,7 +1044,7 @@ impl PreparedInstall {
         let handshake = crate::ancillary::pending_handshake_changes(
             target,
             plugin_scope,
-            self.has_rules(),
+            installs_rules(&self.rule_names(), &after),
             &opencode_rules,
             &dropped,
         )?;
@@ -1083,8 +1087,8 @@ impl PreparedInstall {
     ) -> Result<InstallReport> {
         let new_items = self.new_items(&lock);
         let provenance = self.requires_provenance();
-        let has_rules = self.has_rules();
         let opencode_rules = self.opencode_rule_names();
+        let rule_names = self.rule_names();
         // The lockfile before this install changes it.
         let lock_before = lock.clone();
         let PreparedInstall {
@@ -1302,27 +1306,42 @@ impl PreparedInstall {
         }
         lock.save(target)?;
 
-        // Per ADR-0003 / format-spec §7.4: ensure the Claude Code bridge file
-        // exists at the consumer-project root. Created once with `@AGENTS.md`
-        // content, never overwritten — protects user customisations.
-        crate::ancillary::ensure_claude_bridge(target)?;
-
-        // Per ADR-0003 / format-spec §7.4: when the install includes any rule,
-        // register the opencode.json `instructions[]` glob so opencode picks up
-        // generated rules under `.agents/rules/`. Idempotent; preserves other
-        // keys.
-        // In the global scope the glob does not work: opencode expands no `**`
-        // there, and resolves a relative path against the project directory.
-        // The global opencode config gets one absolute path per installed rule
-        // instead (ADR-0008, issue #581).
+        // A rule that the run skipped and that had no entry is not installed
+        // and registers no rule location (#494).
+        let has_rules = installs_rules(&rule_names, &lock);
         match plugin_scope {
             PluginScope::Project => {
+                // Per ADR-0003 / format-spec §7.5: ensure the Claude Code
+                // bridge file exists at the consumer-project root. Created
+                // once with `@AGENTS.md` content, never overwritten —
+                // protects user customisations.
+                crate::ancillary::ensure_claude_bridge(target)?;
+                // Per ADR-0003 / format-spec §7.5: when the install includes
+                // a rule, register the opencode.json `instructions[]` glob so
+                // opencode picks up generated rules under `.agents/rules/`.
+                // Idempotent; preserves other keys.
                 crate::ancillary::ensure_opencode_rules_registered(target, has_rules)?;
+                // Per ADR-0003: when the install includes a rule, register
+                // `.github/instructions`, the Copilot rule path of the project
+                // scope, in `.vscode/settings.json`'s
+                // `chat.instructionsFilesLocations`, where VS Code Copilot
+                // picks up the generated `<name>.instructions.md` files.
+                crate::ancillary::ensure_vscode_instructions_registered(target, has_rules)?;
             }
             PluginScope::User => {
-                // A rule that was skipped (any `Disposition::Skip`: a conflict
-                // with an unowned file, or a modified file of an owned item)
-                // is not written, so it gets no entry.
+                // The global scope writes no `CLAUDE.md` and no
+                // `.vscode/settings.json` (#518): Claude Code reads
+                // `~/.claude/rules` and Copilot CLI reads
+                // `~/.copilot/instructions` without them.
+                //
+                // The opencode glob does not work there: opencode expands no
+                // `**` in the global config, and resolves a relative path
+                // against the project directory. The global opencode config
+                // gets one absolute path per installed rule instead (ADR-0008,
+                // issue #581). A rule that was skipped (any
+                // `Disposition::Skip`: a conflict with an unowned file, or a
+                // modified file of an owned item) is not written, so it gets
+                // no entry.
                 let written: BTreeSet<String> = opencode_rules
                     .iter()
                     .filter(|name| {
@@ -1338,17 +1357,19 @@ impl PreparedInstall {
             }
         }
 
-        // Per ADR-0003: when the install includes any rule, register
-        // `.github/instructions` in `.vscode/settings.json`'s
-        // `chat.instructionsFilesLocations`. That directory is the Copilot
-        // rule path of the project scope, where VS Code Copilot picks up the
-        // generated `<name>.instructions.md` files. In the global scope the
-        // rule files are written to `.copilot/instructions`, which this
-        // entry does not point at.
-        crate::ancillary::ensure_vscode_instructions_registered(target, has_rules)?;
-
         Ok(report)
     }
+}
+
+/// Whether `lock`, the lockfile after an install, records one of the
+/// install's rules in `rule_names`: the `has_rules` argument of the
+/// hand-shake steps. A rule that the install skips and that had no entry is
+/// not installed, so it registers no rule location (#494); a skipped rule
+/// that keeps its entry is still installed.
+fn installs_rules(rule_names: &BTreeSet<String>, lock: &Lockfile) -> bool {
+    lock.items
+        .iter()
+        .any(|e| e.kind == ItemKind::Rule && rule_names.contains(&e.name))
 }
 
 /// The rules that `before` records for opencode and `after` does not: a rule

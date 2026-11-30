@@ -183,7 +183,7 @@ fn install_preserves_unrelated_existing_entries() {
 
 #[test]
 fn install_creates_claude_bridge_when_absent() {
-    // ADR-0003 / format-spec §7.4: a fresh consumer project gets a CLAUDE.md
+    // ADR-0003 / format-spec §7.5: a fresh consumer project gets a CLAUDE.md
     // bridge file (single line `@AGENTS.md`) so Claude Code picks up
     // project-level instructions.
     let tmp = tempfile::tempdir().unwrap();

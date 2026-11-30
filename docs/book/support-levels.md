@@ -131,19 +131,18 @@ with a home that held these files backs it. The smoke script runs the clients
 integration tests `tests/cli_opencode_rules.rs` and
 `tests/cli_opencode_plugins.rs`, not from the smoke cell:
 
-- An existing `CLAUDE.md` is not changed. When the file is absent, `add` creates
-  it with the content `@AGENTS.md`.
+- Global `add` and `update` write no `$HOME/CLAUDE.md`, and `update --dry-run`
+  does not preview it. A file that an earlier version created stays in place and
+  can be deleted.
 - `$HOME/opencode.json`: a global `add` no longer reads or changes it, and
   writes no rules glob for opencode. The global add writes one `instructions`
   entry per rule to the global opencode config file, and `remove` deletes it.
   The opencode plugin and MCP entries go to the global opencode config file
   (`~/.config/opencode/opencode.json`, or under `$XDG_CONFIG_HOME`).
-- `.vscode/settings.json`: `add` creates the file with
-  `{"chat.instructionsFilesLocations": {".github/instructions": true}}` when it
-  is absent. When the file exists without that key, `add` adds the key with that
-  value. When the key exists without the entry `.github/instructions`, `add`
-  adds the entry with the value `true`. When the entry exists, with either
-  value, `add` leaves the file unchanged. `remove` does not revert the change.
+- Global `add` and `update` write no `$HOME/.vscode/settings.json`, and
+  `update --dry-run` does not preview it. A file that an earlier version created
+  stays in place and can be deleted. Claude Code reads `~/.claude/rules` and
+  Copilot CLI reads `~/.copilot/instructions` without these hand-shake files.
 - The item files are deleted. The empty directories
   `.claude/{agents,rules,skills}` or `.copilot/{agents,instructions,skills}`
   stay.

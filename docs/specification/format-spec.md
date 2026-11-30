@@ -180,6 +180,10 @@ reference rather than this compatibility page.
 
 - [7.4 Formatting guarantee](../topics/0001-content-format.md#74-formatting-guarantee)
 
+<a id="75-ancillary-files"></a>
+
+- [7.5 Ancillary files](../topics/0001-content-format.md#75-ancillary-files)
+
 <a id="8-schema-versioning"></a>
 
 - [8. Schema versioning](../topics/0001-content-format.md#8-schema-versioning)

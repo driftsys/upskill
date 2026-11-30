@@ -89,14 +89,21 @@ in [ADR-0005](0005-skills-sh-ecosystem-interop.md).
 
 ### Ancillary file handling
 
+In the global scope, `add` and `update` write no `CLAUDE.md` or
+`.vscode/settings.json` under `$HOME`, and `update --dry-run` does not preview
+them (#518). Claude Code and Copilot CLI read their global rule directories
+without these files. Files created by earlier versions stay in place and can be
+deleted. The `CLAUDE.md` and VS Code steps below apply to the project scope.
+
 Three ancillary files are managed idempotently:
 
 - **`CLAUDE.md`** at repo root: created once with `@AGENTS.md` content if
   absent. Never overwritten — protects user customisations.
 - **`.vscode/settings.json`**: read existing file, set
   `chat.instructionsFilesLocations`, write back. Other keys preserved.
-- **`opencode.json`**: in the project scope, the current implementation checks
-  rule-bearing installs, creates the file if absent and adds
+- **`opencode.json`**: in the project scope, when the lockfile after the run
+  records a rule of that run (including a skipped rule that keeps its previous
+  entry), the current implementation creates the file if absent and adds
   `".agents/rules/**/RULE.md"` to `instructions[]` when missing. A later install
   can restore a removed glob; with the glob already present it leaves the file
   unchanged. Other keys and existing instruction entries are preserved. This
