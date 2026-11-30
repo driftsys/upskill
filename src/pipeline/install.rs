@@ -1518,6 +1518,13 @@ fn install_items_of_kind(
         // Parse frontmatter, resolve the effective identity name, extract
         // audience + ignore, and render per client. Each kind has its own
         // model type, so we dispatch here.
+        let selection_for = |name: &str| {
+            let installed = names.alias_for(name).map_or(name, String::as_str);
+            names
+                .clients
+                .get(&(kind, installed.to_string()))
+                .unwrap_or(selection)
+        };
         let ParsedItem {
             name,
             ignore,
@@ -1527,6 +1534,7 @@ fn install_items_of_kind(
                 let (skill, body) = frontmatter::parse::<Skill>(&raw)
                     .with_context(|| format!("parse {}", entry_path.display()))?;
                 let name = super::discovery::effective_name(kind, skill.name.as_deref(), &folder);
+                let selection = selection_for(&name);
                 let aud = skill.audience.clone();
                 let ignore = skill.ignore.clone();
                 let mut out = Vec::new();
@@ -1548,6 +1556,7 @@ fn install_items_of_kind(
                 let (rule, body) = frontmatter::parse::<Rule>(&raw)
                     .with_context(|| format!("parse {}", entry_path.display()))?;
                 let name = super::discovery::effective_name(kind, rule.name.as_deref(), &folder);
+                let selection = selection_for(&name);
                 let aud = rule.audience.clone();
                 let ignore = rule.ignore.clone();
                 let mut out = Vec::new();
@@ -1569,6 +1578,7 @@ fn install_items_of_kind(
                 let (agent, body) = frontmatter::parse::<Agent>(&raw)
                     .with_context(|| format!("parse {}", entry_path.display()))?;
                 let name = super::discovery::effective_name(kind, agent.name.as_deref(), &folder);
+                let selection = selection_for(&name);
                 let aud = agent.audience.clone();
                 let ignore = agent.ignore.clone();
                 let mut out = Vec::new();
@@ -1608,7 +1618,7 @@ fn install_items_of_kind(
         // no client with this item's author `audience:` yields zero renders.
         // Record the item so `main.rs` can warn; a plain audience filter under
         // the default (all-clients) selection is not a skip and stays silent.
-        if renders.is_empty() && !selection.is_all() {
+        if renders.is_empty() && !selection_for(&name).is_all() {
             report.selection_skipped.push(name.clone());
             continue;
         }

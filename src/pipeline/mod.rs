@@ -45,6 +45,7 @@ mod output;
 mod owned;
 pub(crate) mod plan;
 mod prepared;
+mod rename;
 mod report;
 
 pub use apply::{ConflictState, FileConflict};

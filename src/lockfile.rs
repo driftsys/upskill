@@ -910,6 +910,7 @@ mod tests {
         // Build a report with one skill installed for all three clients —
         // the lockfile should record it as one item, not three.
         let report = InstallReport {
+            recorded_items: Default::default(),
             bundles: Vec::new(),
             plugin_results: Vec::new(),
             mcp_results: Vec::new(),

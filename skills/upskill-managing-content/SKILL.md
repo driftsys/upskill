@@ -117,10 +117,10 @@ for each scope that has updates, for example
 given set of updates once (with `--repeat`, at every run until `upskill update`
 runs), contacts the sources at most once in 24 hours, never fetches or installs,
 and exits 0 in every case after argument parsing. The repeat ends for an item
-when an applied `update` reports the item as updated, up to date, completed
-after an interruption, or removed; a dry run, an `update` that stops with an
-error, and a modified item that `update` skips do not end it. When nothing is
-new it prints nothing.
+when an applied `update` reports it as updated, up to date, completed after an
+interruption, or removed, or applies its rename and clears the old name from the
+cache. A dry run, an `update` that stops with an error, and a modified item that
+`update` skips do not end it. When nothing is new it prints nothing.
 
 To set it up, install the `upskill` plugin from the `driftsys/metapowers`
 marketplace: `claude plugin marketplace add driftsys/metapowers`, then
@@ -150,9 +150,10 @@ When you receive the line:
 In Claude Code the line is not printed again for the same set of updates, also
 when the user does not update. In Copilot CLI the line is given to the agent at
 every session start until `upskill update` runs. The repeat ends for an item
-when an applied `update` reports the item as updated, up to date, completed
-after an interruption, or removed; a dry run, an `update` that stops with an
-error, and a modified item that `update` skips do not end it.
+when an applied `update` reports it as updated, up to date, completed after an
+interruption, or removed, or applies its rename and clears the old name from the
+cache. A dry run, an `update` that stops with an error, and a modified item that
+`update` skips do not end it.
 
 ### Vendoring a third-party bundle (e.g., superpowers)
 

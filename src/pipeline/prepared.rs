@@ -33,6 +33,7 @@ use crate::source::InstallSource;
 pub(super) struct PreparedInstall {
     /// The [`InstallSource`] `Display` form.
     label: String,
+    changes: super::rename::SourceChanges,
     /// The pinned ref of the entry source; `None` for a local path.
     git_ref: Option<String>,
     /// The commit that the fetch of the entry source resolved; `None` for a
@@ -131,6 +132,27 @@ pub(super) fn prepare_install(
     items: &[String],
     options: &AddOptions,
 ) -> Result<PreparedInstall> {
+    prepare(source, target, items, options, None)
+}
+
+/// Prepare an update using the entries selected from the recorded source.
+pub(super) fn prepare_update_install(
+    source: &InstallSource,
+    target: &Path,
+    items: &[String],
+    options: &AddOptions,
+    entries: &[LockedItem],
+) -> Result<PreparedInstall> {
+    prepare(source, target, items, options, Some(entries))
+}
+
+fn prepare(
+    source: &InstallSource,
+    target: &Path,
+    items: &[String],
+    options: &AddOptions,
+    update_entries: Option<&[LockedItem]>,
+) -> Result<PreparedInstall> {
     let label = source.to_string();
 
     // -- Pre-flight: fetch SSOT and scan for items before writing anything --
@@ -147,6 +169,51 @@ pub(super) fn prepare_install(
     } else {
         scan_source_items(&local_source)?
     };
+    let lock = Lockfile::load(target)?;
+    let mut changes = match update_entries {
+        Some(entries) => super::rename::SourceChanges::detect(&local_source, &lock, entries)?,
+        None => super::rename::SourceChanges::default(),
+    };
+    changes
+        .renames
+        .retain(|rename| options.kinds.is_empty() || options.kinds.contains(&rename.kind));
+    // A new name requests only the kind whose missing entry it replaces.
+    let takes_rename_kind = |kind: ItemKind, name: &str| {
+        items.iter().any(|original| original == name)
+            || !changes.renames.iter().any(|rename| rename.name == name)
+            || changes
+                .renames
+                .iter()
+                .any(|rename| rename.kind == kind && rename.name == name)
+    };
+    let mut renamed_options = options.clone();
+    let mut renamed_items = items.to_vec();
+    for rename in &changes.renames {
+        let still_requested = update_entries.is_some_and(|entries| {
+            entries.iter().any(|entry| {
+                entry.source_name.as_ref().unwrap_or(&entry.name) == &rename.old_name
+                    && !changes.renames.iter().any(|replacement| {
+                        replacement.kind == entry.kind && replacement.old_name == entry.name
+                    })
+            })
+        });
+        if !still_requested {
+            renamed_items.retain(|name| name != &rename.old_name);
+        }
+        renamed_items.push(rename.name.clone());
+        if let Some(entry) = update_entries.and_then(|entries| {
+            entries
+                .iter()
+                .find(|entry| entry.kind == rename.kind && entry.name == rename.old_name)
+        }) {
+            renamed_options.item_clients.insert(
+                (rename.kind, rename.name.clone()),
+                super::lifecycle::reselect_from_entries(std::slice::from_ref(entry)),
+            );
+        }
+    }
+    let options = &renamed_options;
+    let items = renamed_items.as_slice();
     let holds_content = !discovery::is_bundle_file(&local_source)
         && (!scanned_items.is_empty() || discovery::has_any_bundle_file(&local_source));
     // `update` drops a recorded bundle that the source no longer holds; the
@@ -268,6 +335,7 @@ pub(super) fn prepare_install(
                 kinds.is_empty() || kinds.contains(kind)
             })
             .filter(|(_, n)| items.is_empty() || items.contains(n))
+            .filter(|(kind, name)| takes_rename_kind(*kind, name))
             .filter(|(kind, n)| {
                 // In `update`, `original_names` and the recovered names do not
                 // overlap: every recovered name is listed by a recorded bundle
@@ -415,7 +483,6 @@ pub(super) fn prepare_install(
     // -- Conflict detection (before any files are written) --
     // This copy of the lockfile is used for the check only; `commit` loads
     // the lockfile again.
-    let lock = Lockfile::load(target)?;
     super::apply::check_lockfile_records(target, &lock)?;
     let mut conflicts = Vec::new();
     if let Some(closure) = &closure {
@@ -584,6 +651,12 @@ pub(super) fn prepare_install(
             resolved.planned.retain(|p| !restricted(p.kind, &p.name));
         }
         resolved
+            .items
+            .retain(|item| takes_rename_kind(item.kind, &item.name));
+        resolved
+            .planned
+            .retain(|item| takes_rename_kind(item.kind, &item.name));
+        resolved
     };
 
     // `update` accepts an empty plan: the recorded items that the source no
@@ -642,6 +715,7 @@ pub(super) fn prepare_install(
     }
     report.excluded = excluded.into_iter().collect();
     Ok(PreparedInstall {
+        changes,
         label,
         git_ref: git_ref.map(str::to_string),
         commit,
@@ -659,6 +733,10 @@ pub(super) fn prepare_install(
 }
 
 impl PreparedInstall {
+    pub fn changes(&self) -> &super::rename::SourceChanges {
+        &self.changes
+    }
+
     /// Each skipped command, hook or LSP server once, unless kinds restrict the run.
     pub fn pack_only_skipped(&self) -> Vec<(PackOnlyKind, String)> {
         if !self.options.kinds.is_empty() {
@@ -674,6 +752,11 @@ impl PreparedInstall {
                 .collect();
             pack_only_items(&bundles)
         }
+    }
+
+    /// Items whose audience shares no client with the consumer selection.
+    pub fn selection_skipped(&self) -> &[String] {
+        &self.report.selection_skipped
     }
 
     /// The items that an exclude kept out of this run, each once.
@@ -981,7 +1064,14 @@ impl PreparedInstall {
                 .items
                 .iter()
                 .any(|i| i.kind == item.kind && i.name == item.name && i.direct);
-            item.direct = recorded || added_here;
+            let renamed_direct = self.changes.renames.iter().any(|rename| {
+                rename.kind == item.kind
+                    && rename.name == item.name
+                    && lock.items.iter().any(|old| {
+                        old.kind == rename.kind && old.name == rename.old_name && old.direct
+                    })
+            });
+            item.direct = recorded || added_here || renamed_direct;
         }
         new_items
     }
@@ -1092,6 +1182,7 @@ impl PreparedInstall {
         // The lockfile before this install changes it.
         let lock_before = lock.clone();
         let PreparedInstall {
+            changes: _,
             label,
             git_ref,
             commit: _,
@@ -1305,6 +1396,14 @@ impl PreparedInstall {
             });
         }
         lock.save(target)?;
+        // An empty-file plan can succeed without creating a lockfile entry.
+        // Only persisted entries with files confirm a rename replacement.
+        report.recorded_items = lock
+            .items
+            .iter()
+            .filter(|item| !item.files.is_empty())
+            .map(|item| (item.kind, item.name.clone()))
+            .collect();
 
         // A rule that the run skipped and that had no entry is not installed
         // and registers no rule location (#494).
@@ -2059,6 +2158,7 @@ mod tests {
             assert!(items.is_empty(), "keep {keep}: {items:?}");
             assert!(kept.is_empty());
             let preview = crate::pipeline::report::SourcePreview {
+                details: Default::default(),
                 source: "./src".to_string(),
                 items,
                 kept_notes: kept,

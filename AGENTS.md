@@ -216,11 +216,12 @@ Other lock errors allow the run to continue without a lock. It prints a set
 once; with `--repeat` (valid only with `--notice`) it prints at every run that
 can proceed past the run lock while cached updates remain. An applied `update`
 removes from the cached updates of its scope root the items that it reports as
-updated, up to date, completed after an interruption, or removed; a cache
-failure there prints nothing. The notice also checks for a newer upskill
-release: one `git ls-remote --tags` of `https://github.com/driftsys/upskill` at
-most once in 24 hours, with a 3-second limit, skipped when
-`UPSKILL_NO_UPDATE_CHECK` is nonempty. It fetches no content.
+updated, up to date, completed after an interruption, or removed, and the old
+names of applied renames; a cache failure there prints nothing. The notice also
+checks for a newer upskill release: one `git ls-remote --tags` of
+`https://github.com/driftsys/upskill` at most once in 24 hours, with a 3-second
+limit, skipped when `UPSKILL_NO_UPDATE_CHECK` is nonempty. It fetches no
+content.
 
 ### Source format
 
@@ -296,8 +297,8 @@ the way you would for any manual `git clone`.
     `cli_search`, `cli_smoke_source`, `cli_stdio_discipline`,
     `cli_support_levels`, `cli_update`, `cli_update_bundle`, `cli_update_check`,
     `cli_update_excludes`, `cli_update_notice`, `cli_update_prompt`,
-    `cli_update_source_overlap`, `cli_update_unreachable_source`,
-    `cli_ux_polish`.
+    `cli_update_rename`, `cli_update_source_overlap`,
+    `cli_update_unreachable_source`, `cli_ux_polish`.
   - **Pipeline:** `pipeline_ignore`, `pipeline_local`, `pipeline_lockfile`,
     `pipeline_mcp`, `pipeline_source`.
   - **Generation (v0.2 pipeline):** `generate_skills`, `generate_rules`,

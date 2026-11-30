@@ -90,6 +90,8 @@ pub enum SourceStatus {
 /// One source of one scope with its status.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckedSource {
+    /// Renames detected in a local source; remote checks never fetch content.
+    pub renames: Vec<super::ItemRename>,
     /// The source label, as recorded in the lockfile.
     pub source: String,
     pub status: SourceStatus,
@@ -152,7 +154,9 @@ pub fn check_scopes(
         }
         let sources = groups
             .into_iter()
-            .map(|(label, entries)| check_source(label, &entries, deadline, remote, &mut lookups))
+            .map(|(label, entries)| {
+                check_source(label, &entries, &lock, deadline, remote, &mut lookups)
+            })
             .collect();
         checks.push(ScopedCheck {
             scope: at.scope,
@@ -166,11 +170,13 @@ pub fn check_scopes(
 fn check_source(
     label: String,
     entries: &[&LockedItem],
+    lock: &Lockfile,
     deadline: Instant,
     remote: &mut dyn RemoteLookup,
     lookups: &mut Lookups,
 ) -> CheckedSource {
     let unreachable = |label: String, reason: String| CheckedSource {
+        renames: Vec::new(),
         source: label,
         status: SourceStatus::NotReachable { reason },
         items: Vec::new(),
@@ -180,12 +186,13 @@ fn check_source(
         Err(e) => return unreachable(label, one_line(&e.to_string())),
     };
     let git_ref = match &source {
-        InstallSource::LocalPath(path) => return check_local(label, path, entries),
+        InstallSource::LocalPath(path) => return check_local(label, path, entries, lock),
         InstallSource::Github(repo) => repo.git_ref.clone(),
         InstallSource::Git(repo) => repo.git_ref.clone(),
     };
     let done =
         |label: String, status: SourceStatus, items: Vec<(ItemKind, String)>| CheckedSource {
+            renames: Vec::new(),
             source: label,
             status,
             items,
@@ -243,9 +250,15 @@ fn check_source(
 }
 
 /// Compare each item directory of a local path source with the recorded hash.
-fn check_local(label: String, path: &Path, entries: &[&LockedItem]) -> CheckedSource {
+fn check_local(
+    label: String,
+    path: &Path,
+    entries: &[&LockedItem],
+    lock: &Lockfile,
+) -> CheckedSource {
     if !path.exists() {
         return CheckedSource {
+            renames: Vec::new(),
             source: label,
             status: SourceStatus::NotReachable {
                 reason: "path not found".to_string(),
@@ -260,6 +273,7 @@ fn check_local(label: String, path: &Path, entries: &[&LockedItem]) -> CheckedSo
             Ok(root) => root,
             Err(e) => {
                 return CheckedSource {
+                    renames: Vec::new(),
                     source: label,
                     status: SourceStatus::NotReachable {
                         reason: one_line(&format!("{e:#}")),
@@ -275,6 +289,7 @@ fn check_local(label: String, path: &Path, entries: &[&LockedItem]) -> CheckedSo
         Ok(dirs) => dirs,
         Err(e) => {
             return CheckedSource {
+                renames: Vec::new(),
                 source: label,
                 status: SourceStatus::NotReachable {
                     reason: one_line(&format!("{e:#}")),
@@ -301,12 +316,28 @@ fn check_local(label: String, path: &Path, entries: &[&LockedItem]) -> CheckedSo
         .collect();
     if changed.is_empty() {
         return CheckedSource {
+            renames: Vec::new(),
             source: label,
             status: SourceStatus::UpToDate,
             items: Vec::new(),
         };
     }
+    let selected: Vec<_> = entries.iter().map(|entry| (*entry).clone()).collect();
+    let changes = match super::rename::SourceChanges::detect(path, lock, &selected) {
+        Ok(changes) => changes,
+        Err(err) => {
+            return CheckedSource {
+                renames: Vec::new(),
+                source: label,
+                status: SourceStatus::NotReachable {
+                    reason: one_line(&format!("{err:#}")),
+                },
+                items: Vec::new(),
+            };
+        }
+    };
     CheckedSource {
+        renames: changes.renames,
         source: label,
         status: SourceStatus::UpdateAvailable {
             from: None,

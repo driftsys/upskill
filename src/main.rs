@@ -379,7 +379,7 @@ fn run_add(args: AddArgs) -> i32 {
             print_excluded(&report);
             print_pack_only_skipped(&report.pack_only_skipped);
             print_adoption_notice(report.adopted.as_deref());
-            print_selection_skipped(&report);
+            print_selection_skipped(&report.selection_skipped);
             print_plugin_results(&report);
             print_mcp_results(&report);
             print_kept_modified(&report.kept_modified);
@@ -774,8 +774,8 @@ fn print_adoption_after_error(err: &anyhow::Error) {
 /// (ADR-0012) shares no client with the item's author `audience:`. Printed to
 /// stderr so `-q/--quiet` (which suppresses informational stdout only) does
 /// not hide it.
-fn print_selection_skipped(report: &InstallReport) {
-    for name in &report.selection_skipped {
+fn print_selection_skipped(names: &[String]) {
+    for name in names {
         eprintln!(
             "{} skipped {} — its audience shares no client with the selected client(s)",
             style::warn("warning:"),
@@ -1211,6 +1211,7 @@ fn run_update(args: UpdateArgs) -> i32 {
         Ok(report) => {
             print_excluded_items(&report.excluded);
             print_pack_only_skipped(&report.pack_only_skipped);
+            print_selection_skipped(&report.details.selection_skipped);
             // The plugin results of the run, with any outcome: the plugin step
             // of each applied source and the plugin repair (issue #229).
             print_plugin_result_list(&report.plugin_results);
@@ -1447,7 +1448,15 @@ fn print_check(checks: &[ScopedCheck]) {
             printed = true;
             println!("  {label:<CHECK_LABEL_WIDTH$}  {detail}");
             for (kind, name) in &source.items {
-                println!("    {kind} {name}");
+                if let Some(rename) = source
+                    .renames
+                    .iter()
+                    .find(|rename| rename.kind == *kind && rename.old_name == *name)
+                {
+                    println!("    {kind} {} — renamed from {name}", rename.name);
+                } else {
+                    println!("    {kind} {name}");
+                }
             }
         }
         if !printed {
@@ -1651,7 +1660,56 @@ fn print_block(preview: &SourcePreview, blocks: &mut usize) {
 /// skip. Other files that are written or deleted are counted, not named.
 fn render_block(preview: &SourcePreview) -> Vec<String> {
     let mut lines = vec![preview.source.clone()];
-    lines.extend(preview.items.iter().map(render_item));
+    for item in &preview.items {
+        if item.action == PreviewAction::Remove
+            && preview
+                .details
+                .renames
+                .iter()
+                .any(|rename| rename.kind == item.kind && rename.old_name == item.name)
+        {
+            continue;
+        }
+        let rename = preview
+            .details
+            .renames
+            .iter()
+            .find(|rename| rename.kind == item.kind && rename.name == item.name);
+        let mut combined = item.clone();
+        if let Some(rename) = rename {
+            if let Some(old) = preview.items.iter().find(|old| {
+                old.kind == rename.kind
+                    && old.name == rename.old_name
+                    && old.action == PreviewAction::Remove
+            }) {
+                combined.delete.extend(old.delete.iter().cloned());
+                combined
+                    .kept_modified
+                    .extend(old.kept_modified.iter().cloned());
+                combined.forced.extend(old.forced.iter().cloned());
+            }
+        }
+        let mut line = render_item(&combined);
+        if let Some(rename) = rename {
+            line.push_str(&format!(", renamed from {}", rename.old_name));
+        }
+        lines.push(line);
+        if item.action == PreviewAction::Remove {
+            lines.extend(
+                preview
+                    .details
+                    .hints
+                    .iter()
+                    .filter(|hint| hint.removed_kind == item.kind && hint.removed_name == item.name)
+                    .map(render_removal_hint),
+            );
+        }
+    }
+    for name in &preview.details.selection_skipped {
+        lines.push(format!(
+            "  skipped {name} — its audience shares no client with the selected client(s)"
+        ));
+    }
     for name in &preview.vanished_bundles {
         lines.push(format!(
             "  {:<8} bundle {name}   no longer in source ({})",
@@ -1662,6 +1720,7 @@ fn render_block(preview: &SourcePreview) -> Vec<String> {
         lines.push(format!("  {:<8} {}", "write", path.display()));
     }
     if preview.items.is_empty()
+        && preview.details.selection_skipped.is_empty()
         && preview.handshake.is_empty()
         && preview.vanished_bundles.is_empty()
     {
@@ -1671,6 +1730,13 @@ fn render_block(preview: &SourcePreview) -> Vec<String> {
         lines.push(format!("  kept modified file: {}", path.display()));
     }
     lines
+}
+
+fn render_removal_hint(hint: &upskill::pipeline::RemovalHint) -> String {
+    format!(
+        "  hint: {} {} is in the source and not installed: {}",
+        hint.kind, hint.name, hint.add_command
+    )
 }
 
 /// One item line of a block; see [`render_block`].
@@ -1832,7 +1898,7 @@ fn finish_terminal_update(report: &UpdateReport) -> i32 {
         // `update --yes --quiet` (issue #508).
         print_kept_modified(&report.kept_modified);
         print_skipped(report);
-    } else if report.items.is_empty() {
+    } else if report.items.is_empty() && report.details.selection_skipped.is_empty() {
         println!("nothing to update — lockfile is empty");
     } else if report.sources_applied == 0
         && report.sources_not_applied == 0
@@ -1840,6 +1906,7 @@ fn finish_terminal_update(report: &UpdateReport) -> i32 {
         && !skipped
         && report.adopted.is_none()
         && report.skipped_sources.is_empty()
+        && report.details.selection_skipped.is_empty()
     {
         println!();
         println!("everything is up to date — nothing to do");
@@ -1862,8 +1929,10 @@ fn print_update_report(report: &UpdateReport, dry_run: bool) {
     if style::is_quiet() {
         return;
     }
-    if report.items.is_empty() {
-        println!("nothing to update — lockfile is empty");
+    if report.items.is_empty() && !dry_run {
+        if report.details.selection_skipped.is_empty() {
+            println!("nothing to update — lockfile is empty");
+        }
         return;
     }
     if dry_run {
@@ -1899,6 +1968,7 @@ fn print_update_report(report: &UpdateReport, dry_run: bool) {
         && report.sources_not_applied == 0
         && report.skipped_sources.is_empty()
         && report.vanished_bundles.is_empty()
+        && report.details.selection_skipped.is_empty()
     {
         // The `kept modified file` notes are printed by `finish_update`; a
         // run that prints them does not say that there was nothing to do.
@@ -1922,7 +1992,16 @@ fn print_update_report(report: &UpdateReport, dry_run: bool) {
         let status: colored::ColoredString = match &item.status {
             UpdateStatus::UpToDate => style::dim("up to date"),
             UpdateStatus::Updated { new_hash, .. } => {
-                style::success(&format!("updated → {}", short(new_hash)))
+                if let Some(rename) = report
+                    .details
+                    .renames
+                    .iter()
+                    .find(|rename| rename.kind == item.kind && rename.name == item.name)
+                {
+                    style::success(&format!("installed — renamed from {}", rename.old_name))
+                } else {
+                    style::success(&format!("updated → {}", short(new_hash)))
+                }
             }
             UpdateStatus::Removed => style::error_label("removed — no longer in source"),
             UpdateStatus::CompletedInterrupted => style::success("completed — interrupted before"),
@@ -1943,6 +2022,16 @@ fn print_update_report(report: &UpdateReport, dry_run: bool) {
             style::name(&item.name),
             status
         );
+        if item.status == UpdateStatus::Removed {
+            for hint in report
+                .details
+                .hints
+                .iter()
+                .filter(|hint| hint.removed_kind == item.kind && hint.removed_name == item.name)
+            {
+                println!("{}", render_removal_hint(hint));
+            }
+        }
     }
     for (name, source) in &report.vanished_bundles {
         println!(
@@ -3179,6 +3268,7 @@ mod tests {
 
     fn preview(items: Vec<PreviewItem>) -> SourcePreview {
         SourcePreview {
+            details: Default::default(),
             source: "local:/src".into(),
             items,
             kept_notes: Vec::new(),

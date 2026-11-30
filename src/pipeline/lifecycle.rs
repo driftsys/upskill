@@ -19,7 +19,7 @@ use super::apply::{
 };
 use super::output::{output_path, released_output_path};
 use super::owned::{FileState, adopt_schema1, adopt_schema1_in_memory, classify};
-use super::prepared::prepare_install;
+use super::prepared::prepare_update_install;
 use super::{
     ALL_CLIENTS, AddOptions, AdoptedBeforeFailure, BothScopesItem, DoctorReport, DoctorScopes,
     EarlierLayoutFile, FetchFailed, InterruptedItem, ItemKind, KeptItem, ListReport, ListedBundle,
@@ -1199,7 +1199,7 @@ pub fn doctor_scopes(roots: &[ScopeRoot]) -> Result<DoctorScopes> {
 /// empty `clients` list was installed for all clients, so it widens the result
 /// back to all — the safe direction (never drops an entry's output trees).
 /// Returns [`ClientSelection::all`](crate::select::ClientSelection::all) when nothing narrows it (ADR-0012).
-fn reselect_from_entries(
+pub(super) fn reselect_from_entries(
     entries: &[crate::lockfile::LockedItem],
 ) -> crate::select::ClientSelection {
     use crate::select::{ClientSelection, SelectedClient};
@@ -1411,9 +1411,11 @@ fn repair_missing_plugins(
 /// 5. `observer.preview` decides. With `dry_run`, the decision is ignored
 ///    and nothing is applied.
 /// 6. On [`SourceDecision::Apply`]: `PreparedInstall::commit` decides the
-///    plan again from the disk and writes it, then the removed items are
-///    planned again from the saved lockfile and deleted with the rules of
-///    [`remove`], then the records of the vanished bundles are dropped
+///    plan again from the disk and writes it. A rename removes the old entry
+///    only if that commit wrote or recorded the unchanged replacement; any
+///    skip keeps the old entry and its files for a later retry. The removed
+///    items are planned again from the saved lockfile and deleted with the
+///    rules of [`remove`], then the records of the vanished bundles are dropped
 ///    (`drop_vanished_bundles`), then `observer.applied` receives the counts. On
 ///    [`SourceDecision::Stop`]: [`UpdateReport::stopped`] is set and no
 ///    later source is previewed or applied.
@@ -1454,8 +1456,9 @@ fn repair_missing_plugins(
 /// directly installed items of that source. It also reinstalls each
 /// dependency of that source whose requirers are all absent from the
 /// lockfile (an orphaned dependency, #613), unless a recorded bundle of the
-/// source lists it: a bundle member follows its bundle. It reinstalls no other
-/// source item. It applies a kind restriction only when every root bundle of
+/// source lists it: a bundle member follows its bundle. It also reinstalls
+/// replacements identified by the rename rule, but no unrelated source item.
+/// It applies a kind restriction only when every root bundle of
 /// the source (a recorded bundle that is not a dependency bundle, see below)
 /// has recorded kinds, using their union together with the recorded kinds of
 /// the dependency bundles that these roots reach. With one unrestricted root
@@ -1829,7 +1832,8 @@ pub fn update(
                 scope: at.scope,
             };
             // Scope the reinstall to exactly the items this source already
-            // contributes to the lockfile (by their in-source name), rather
+            // contributes to the lockfile (by their in-source name), plus
+            // replacements identified by the rename rule, rather
             // than reinstalling every item the source vends. Without this, a
             // source that only contributed a single cross-source dependency
             // would pull in all of its unrelated siblings on `update`
@@ -1881,7 +1885,13 @@ pub fn update(
             // error chain, also for a dependency source) is skipped: it is
             // not written, and the other sources are applied. Every other
             // prepare error stops the run.
-            let prepared = match prepare_install(&source, target, &item_filter, &options) {
+            let prepared = match prepare_update_install(
+                &source,
+                target,
+                &item_filter,
+                &options,
+                &source_entries,
+            ) {
                 Ok(prepared) => prepared,
                 // A fetch that an interrupt ended is not a fetch failure.
                 Err(err)
@@ -2078,6 +2088,9 @@ pub fn update(
         let total_sources = prepared_sources.len();
         for (_, _, prepared) in &prepared_sources {
             run_items.extend(prepared.planned_hashes().into_keys());
+            for rename in &prepared.changes().renames {
+                run_items.remove(&(rename.kind, rename.old_name.clone()));
+            }
         }
         report.items_in_run = run_items.len();
 
@@ -2194,18 +2207,40 @@ pub fn update(
                 all.dedup();
             }
 
-            // An entry that the source no longer contains is removed. The
-            // key is the installed `(kind, name)`, as in the plan.
-            let is_orphan = |e: &crate::lockfile::LockedItem| {
-                !new_hashes.contains_key(&(e.kind, e.name.clone()))
+            // A blocked replacement keeps the old record and files, so the
+            // next update can retry the rename after the conflict is resolved.
+            let is_missing = |entry: &crate::lockfile::LockedItem| {
+                !new_hashes.contains_key(&(entry.kind, entry.name.clone()))
             };
-            let orphan_rules: std::collections::BTreeSet<String> = source_entries
+            let mut orphan_rules: std::collections::BTreeSet<String> = source_entries
                 .iter()
-                .filter(|e| is_orphan(e) && e.is_opencode_rule())
-                .map(|e| e.name.clone())
+                .filter(|entry| is_missing(entry) && entry.is_opencode_rule())
+                .map(|entry| entry.name.clone())
                 .collect();
-            let install_preview =
+            let mut install_preview =
                 prepared.preview(target, plugin_scope, &current, &orphan_rules)?;
+            let renames = prepared.changes().renames.clone();
+            let blocked_renames: std::collections::BTreeSet<_> = renames
+                .iter()
+                .filter(|rename| {
+                    !new_hashes.contains_key(&(rename.kind, rename.name.clone()))
+                        || install_preview.items.iter().any(|item| {
+                            item.kind == rename.kind
+                                && item.name == rename.name
+                                && item.action == PreviewAction::Skip
+                        })
+                })
+                .map(|rename| (rename.kind, rename.old_name.clone()))
+                .collect();
+            let before = orphan_rules.len();
+            orphan_rules.retain(|name| !blocked_renames.contains(&(ItemKind::Rule, name.clone())));
+            if orphan_rules.len() != before {
+                install_preview =
+                    prepared.preview(target, plugin_scope, &current, &orphan_rules)?;
+            }
+            let is_orphan = |entry: &crate::lockfile::LockedItem| {
+                is_missing(entry) && !blocked_renames.contains(&(entry.kind, entry.name.clone()))
+            };
             let mut items = install_preview.items;
             for orphan in source_entries.iter().filter(|e| is_orphan(e)) {
                 if let Some(entry) = current
@@ -2216,7 +2251,60 @@ pub fn update(
                     items.push(removal_preview(plan_removal(target, entry, overwrite)?));
                 }
             }
+            let mut details = super::UpdateDetails {
+                renames: renames
+                    .iter()
+                    .filter(|rename| {
+                        !blocked_renames.contains(&(rename.kind, rename.old_name.clone()))
+                    })
+                    .cloned()
+                    .collect(),
+                selection_skipped: prepared.selection_skipped().to_vec(),
+                ..super::UpdateDetails::default()
+            };
+            let removals: Vec<_> = source_entries
+                .iter()
+                .filter(|entry| {
+                    is_orphan(entry)
+                        && !renames.iter().any(|rename| {
+                            rename.kind == entry.kind && rename.old_name == entry.name
+                        })
+                })
+                .collect();
+            if let Some(first) = removals.first() {
+                for (kind, name) in &prepared.changes().unrecorded {
+                    if !removals.iter().any(|entry| entry.kind == *kind)
+                        || new_hashes.contains_key(&(*kind, name.clone()))
+                    {
+                        continue;
+                    }
+                    // Labels carry an internal prefix for local paths and GitHub.
+                    // Keep the recorded path, ref and subfolder spelling for add.
+                    let source = source_label
+                        .strip_prefix("local:")
+                        .or_else(|| source_label.strip_prefix("github:"))
+                        .unwrap_or(&source_label);
+                    details.hints.push(super::RemovalHint {
+                        kind: *kind,
+                        removed_name: first.name.clone(),
+                        removed_kind: first.kind,
+                        name: name.clone(),
+                        add_command: format!(
+                            "upskill add {} {} --{}",
+                            super::discovery::shell_quote(source),
+                            super::discovery::shell_quote(name),
+                            at.scope
+                        ),
+                    });
+                }
+            }
+            for name in &details.selection_skipped {
+                if !report.details.selection_skipped.contains(name) {
+                    report.details.selection_skipped.push(name.clone());
+                }
+            }
             let preview = SourcePreview {
+                details: details.clone(),
                 source: source_label.clone(),
                 items,
                 kept_notes: install_preview.kept_notes,
@@ -2263,6 +2351,11 @@ pub fn update(
                         Some(item) => UpdateStatus::NotApplied {
                             action: item.action,
                         },
+                        None if blocked_renames.contains(&(entry.kind, entry.name.clone())) => {
+                            UpdateStatus::NotApplied {
+                                action: PreviewAction::Skip,
+                            }
+                        }
                         None => UpdateStatus::UpToDate,
                     };
                     report.items.push(UpdatedItem {
@@ -2305,11 +2398,12 @@ pub fn update(
                     let selected: std::collections::BTreeSet<(ItemKind, String)> = source_entries
                         .iter()
                         .filter(|e| {
-                            !preview.items.iter().any(|i| {
-                                i.action == PreviewAction::Skip
-                                    && i.kind == e.kind
-                                    && i.name == e.name
-                            })
+                            !blocked_renames.contains(&(e.kind, e.name.clone()))
+                                && !preview.items.iter().any(|i| {
+                                    i.action == PreviewAction::Skip
+                                        && i.kind == e.kind
+                                        && i.name == e.name
+                                })
                         })
                         .map(|e| (e.kind, e.name.clone()))
                         .collect();
@@ -2334,6 +2428,27 @@ pub fn update(
             let mut requirers = prepared.resolved_requirers();
             let vanished: Vec<String> = prepared.vanished_bundles().to_vec();
             let install_report = prepared.commit(target, plugin_scope)?;
+            // Only the actual commit can confirm a replacement: neither a
+            // conflict-free preview nor a planned item proves it was recorded.
+            let blocked_renames: std::collections::BTreeSet<_> = renames
+                .iter()
+                .filter(|rename| {
+                    !install_report
+                        .recorded_items
+                        .contains(&(rename.kind, rename.name.clone()))
+                })
+                .map(|rename| (rename.kind, rename.old_name.clone()))
+                .collect();
+            let is_orphan = |entry: &crate::lockfile::LockedItem| {
+                is_missing(entry) && !blocked_renames.contains(&(entry.kind, entry.name.clone()))
+            };
+            report
+                .details
+                .renames
+                .extend(renames.into_iter().filter(|rename| {
+                    !blocked_renames.contains(&(rename.kind, rename.old_name.clone()))
+                }));
+            report.details.hints.extend(details.hints);
             applied_sources.insert(source_label.clone());
             // The plugin step of the apply attempts every plugin of the
             // recorded bundles of the source, so an applied source needs no
@@ -2390,12 +2505,19 @@ pub fn update(
                         .iter()
                         .find(|o| o.kind == plan.kind && o.name == plan.name)
                         .map_or_else(|| source_label.clone(), |o| o.source.clone());
-                    report.items.push(UpdatedItem {
-                        kind: plan.kind,
-                        name: plan.name,
-                        source,
-                        status: UpdateStatus::Removed,
-                    });
+                    if !report
+                        .details
+                        .renames
+                        .iter()
+                        .any(|rename| rename.kind == plan.kind && rename.old_name == plan.name)
+                    {
+                        report.items.push(UpdatedItem {
+                            kind: plan.kind,
+                            name: plan.name,
+                            source,
+                            status: UpdateStatus::Removed,
+                        });
+                    }
                 }
                 lock.save(target)?;
                 drop_global_opencode_rules(at.scope, target, &dropped);
@@ -2428,8 +2550,8 @@ pub fn update(
             )?;
             for entry in &source_entries {
                 let kind = entry.kind;
-                if is_orphan(entry) {
-                    continue; // already handled as orphan
+                if is_orphan(entry) || blocked_renames.contains(&(kind, entry.name.clone())) {
+                    continue; // already removed, or reported under the blocked replacement's name
                 }
                 let new_hash = new_hashes
                     .get(&(kind, entry.name.clone()))
@@ -3567,6 +3689,76 @@ mod tests {
     }
 
     #[test]
+    fn rename_keeps_old_entry_when_commit_finds_a_new_conflict() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("src");
+        let target = tmp.path().join("t");
+        fs::create_dir_all(&target).unwrap();
+        let rule = |name: &str| {
+            write(
+                &src,
+                "guard/RULE.md",
+                format!("---\nschema: 1\nname: {name}\ndescription: Test rule.\n---\nBody.\n")
+                    .as_bytes(),
+            );
+        };
+        rule("Guard");
+        install(&src, &target);
+        let old = fs::read(target.join(".claude/rules/Guard.md")).unwrap();
+        let before = crate::lockfile::Lockfile::load(&target).unwrap().items;
+        rule("Warden");
+        let destination = target.join(".claude/rules/Warden.md");
+        let mut observer = Recorder::new(|preview: &SourcePreview| {
+            assert!(
+                preview
+                    .items
+                    .iter()
+                    .any(|item| item.name == "Warden" && item.action == PreviewAction::Update)
+            );
+            fs::write(&destination, "User content.\n").unwrap();
+            SourceDecision::Apply
+        });
+        let report = run(&target, &mut observer).unwrap();
+        assert_eq!(
+            fs::read(target.join(".claude/rules/Guard.md")).unwrap(),
+            old
+        );
+        assert_eq!(
+            crate::lockfile::Lockfile::load(&target).unwrap().items,
+            before
+        );
+        assert_eq!(fs::read_to_string(&destination).unwrap(), "User content.\n");
+        assert!(report.details.renames.is_empty());
+        assert!(report.details.hints.is_empty());
+        assert!(matches!(
+            status_of(&report, "Warden"),
+            UpdateStatus::SkippedModified { .. }
+        ));
+        assert!(
+            !report
+                .items
+                .iter()
+                .any(|item| item.status == UpdateStatus::Removed)
+        );
+        let mut retry = Recorder::new(|_: &SourcePreview| SourceDecision::Apply);
+        let report = run(&target, &mut retry).unwrap();
+        assert!(matches!(
+            status_of(&report, "Warden"),
+            UpdateStatus::SkippedModified { .. }
+        ));
+        assert!(target.join(".claude/rules/Guard.md").is_file());
+        fs::remove_file(&destination).unwrap();
+        let report = run(&target, &mut retry).unwrap();
+        assert_eq!(report.details.renames.len(), 1);
+        assert!(!target.join(".claude/rules/Guard.md").exists());
+        assert!(destination.is_file());
+        assert_eq!(
+            crate::lockfile::Lockfile::load(&target).unwrap().items[0].name,
+            "Warden"
+        );
+    }
+
+    #[test]
     fn the_commit_decides_again_after_the_preview() {
         let tmp = tempfile::tempdir().unwrap();
         let src = tmp.path().join("src");
@@ -3736,6 +3928,7 @@ mod tests {
 
     fn preview_with(items: Vec<PreviewItem>, notes: Vec<PathBuf>) -> SourcePreview {
         SourcePreview {
+            details: Default::default(),
             source: "s".to_string(),
             items,
             kept_notes: notes,

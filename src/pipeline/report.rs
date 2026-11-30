@@ -43,6 +43,9 @@ pub struct InstallReport {
     /// on this so that a skipped item is not removed as no longer in the
     /// source.
     pub items: Vec<InstalledItem>,
+    /// Items written or unchanged and recorded by the actual commit.
+    /// Planned items that were skipped are absent.
+    pub(crate) recorded_items: std::collections::BTreeSet<(ItemKind, String)>,
     /// When the install resolved a bundle (entry `source` was a
     /// `.bundle.yaml` file), every reached bundle in dependency order. The
     /// last entry is the bundle the user named. Empty for non-bundle
@@ -689,6 +692,33 @@ impl UpdateStatus {
     }
 }
 
+/// A new source name that uniquely replaces a missing name in its folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ItemRename {
+    pub kind: ItemKind,
+    pub old_name: String,
+    pub name: String,
+}
+
+/// An unrecorded source item offered after a removal without a rename.
+#[derive(Debug, Clone)]
+pub struct RemovalHint {
+    pub kind: ItemKind,
+    /// The first removal of the source, after which this hint is printed.
+    pub removed_name: String,
+    pub removed_kind: ItemKind,
+    pub name: String,
+    pub add_command: String,
+}
+
+/// Rename, removal and audience-skip information shared by previews and reports.
+#[derive(Debug, Default, Clone)]
+pub struct UpdateDetails {
+    pub selection_skipped: Vec<String>,
+    pub renames: Vec<ItemRename>,
+    pub hints: Vec<RemovalHint>,
+}
+
 #[derive(Debug, Clone)]
 pub struct UpdatedItem {
     pub kind: ItemKind,
@@ -699,6 +729,7 @@ pub struct UpdatedItem {
 
 #[derive(Debug, Default, Clone)]
 pub struct UpdateReport {
+    pub details: UpdateDetails,
     pub items: Vec<UpdatedItem>,
     /// Recorded bundles (name, source) that their source no longer holds and
     /// whose records an applied source dropped (issue #649).
@@ -782,6 +813,7 @@ impl UpdateReport {
 /// fetch of the source and before any write of it.
 #[derive(Debug, Clone)]
 pub struct SourcePreview {
+    pub details: UpdateDetails,
     /// The source label, as recorded in the lockfile.
     pub source: String,
     /// Items that are not up to date. An up-to-date item has no entry.
@@ -965,6 +997,7 @@ mod tests {
     #[test]
     fn a_vanished_bundle_record_is_a_change_of_the_preview() {
         let mut preview = SourcePreview {
+            details: Default::default(),
             source: "s".to_string(),
             items: Vec::new(),
             kept_notes: Vec::new(),
