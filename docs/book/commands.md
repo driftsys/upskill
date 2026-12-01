@@ -61,8 +61,9 @@ When you name an item in a hidden directory at the source root, for example
 `upskill add ./registry .x`, `add` installs the items it requires and records
 which item required them. While `.x` still requires them, `update` keeps them
 installed. With `upskill add ./registry .x --as alias`, the bare alias applies
-only to `.x`. Its dependencies keep their names and record `alias` as the
-requirer.
+only to `.x`. A bare alias still needs a source whose scan finds one item, and
+the scan skips hidden directories; in other cases, use `--as .x=alias`. Its
+dependencies keep their names and record `alias` as the requirer.
 
 `add` of a local path that does not exist fails with exit code 1 and writes
 nothing. With no item name, `add` of a local path that exists and holds no item
@@ -675,7 +676,7 @@ have no recorded requirers. It also resolves their `requires` closure. An item
 listed by a recorded bundle of its source follows that bundle even if you also
 installed it by name. When a root bundle record restricts kinds, membership also
 requires a matching kind. `update` preserves the recorded kinds of a bundle when
-its source is unchanged.
+the record names the same source.
 
 `doctor` reports an installed dependency as orphaned when it has recorded
 requirers and none of them is still installed. Items marked `direct` in the
@@ -683,9 +684,11 @@ lockfile are independent of their requirers. For a directory source, `update`
 also requests orphaned dependencies outside its recorded bundles. When the run's
 planned removals and refreshed requirements leave such a dependency orphaned,
 `update` keeps it while its source still contains it, even in a hidden
-directory. This holds regardless of source order. The next update can refresh
-the newly orphaned dependency. `update` also installs replacements identified by
-the rename rule below, but no unrelated item of the source. It applies a kind
+directory. This does not depend on source order when the requirements change;
+when a recorded bundle of another source also stops listing the dependency in
+the same run, the order can still matter (#712). The next update can refresh the
+newly orphaned dependency. `update` also installs replacements identified by the
+rename rule below, but no unrelated item of the source. It applies a kind
 restriction only when every root bundle of the source (a recorded bundle of the
 source that is not a dependency bundle, see **Dependency bundles** below) has
 recorded kinds, using their union together with the kinds of each dependency
@@ -2008,8 +2011,8 @@ Files whose frontmatter and body are already canonical are left untouched (no
 Bundle entries in `.upskill-lock.json` have an optional `kinds` array, for
 example `"kinds": ["rule"]`, recording the restriction from `add --kind`. Absent
 or empty means unrestricted; an empty list is omitted on write. Recorded kinds
-are sorted without duplicates. `update` preserves them when the bundle's source
-is unchanged. Bundle entries are sorted by name. This field does not change the
+are sorted without duplicates. `update` preserves them when the record names the
+same source. Bundle entries are sorted by name. This field does not change the
 bundle source schema.
 
 `.upskill-lock.json` lives in one of two places depending on scope:

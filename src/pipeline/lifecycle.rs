@@ -1006,8 +1006,8 @@ pub fn doctor(at: &ScopeRoot) -> Result<DoctorReport> {
     }
 
     // -- Orphaned dependencies (advisory, issue #196) --
-    // An item pulled in only as a dependency (`required_by` non-empty) whose
-    // every recorded requirer is no longer installed. Surfaced as advisory
+    // An item pulled in only as a dependency (`required_by` non-empty, not
+    // `direct`) whose every recorded requirer is no longer installed. Surfaced as advisory
     // only — upskill never auto-removes; the user decides.
     for entry in &lock.items {
         if lock.is_orphaned_dependency(entry) {

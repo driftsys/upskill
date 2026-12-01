@@ -173,6 +173,7 @@ pub struct LockedBundle {
     #[serde(default)]
     pub items: Vec<String>,
     /// The kinds that `add --kind` restricted this bundle to. Empty: every kind.
+    /// `update` keeps them when the record names the same source.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub kinds: Vec<ItemKind>,
     /// The bundles whose `requires` reached this bundle, as `bundle:<name>`.

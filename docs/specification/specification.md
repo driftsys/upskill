@@ -268,7 +268,9 @@ An explicitly named item in a hidden directory at the root of a directory source
 contributes its `requires` closure and `required_by` links in the same way as a
 visible item. `update` keeps its required items while it still requires them. A
 bare `--as <alias>` on a single explicitly named item applies only to that item.
-Its dependencies record the installed alias in their `required_by` links.
+The bare form is refused when the scan, which skips hidden directories, finds
+more than one item. Its dependencies record the installed alias in their
+`required_by` links.
 
 ### 2.2 `update`
 
@@ -487,16 +489,18 @@ not a change. A `skip` item and a `kept modified file` note are not changes.
   with their `requires` closure. An item listed by a recorded bundle of its
   source follows that bundle even when marked `direct`. When a root bundle
   record restricts kinds, membership also requires a matching kind. `update`
-  preserves a bundle's recorded kinds when its source is unchanged. In a full
-  `update`, a dependency bundle (a recorded bundle with `required_by`) is
+  preserves a bundle's recorded kinds when the record names the same source. In
+  a full `update`, a dependency bundle (a recorded bundle with `required_by`) is
   resolved through the `requires:` of its root bundles, and its entries join the
   block of the source that resolves them (§2.6). An orphaned dependency has a
   nonempty `required_by` list, no installed requirer and no `direct` flag.
   `doctor` reports it and `update` requests it unless a recorded bundle of its
   source lists it. If planned removals and refreshed requirements leave a
   dependency outside the recorded bundles orphaned, the run keeps it while its
-  source still provides it, including in a hidden directory. This holds
-  regardless of source order. A later update can refresh the newly orphaned
+  source still provides it, including in a hidden directory. This does not
+  depend on source order when the requirements change; when a recorded bundle of
+  another source also stops listing the dependency in the same run, the order
+  can still matter (#712). A later update can refresh the newly orphaned
   dependency. The reinstall also covers replacements identified by the rename
   rule below, but no unrelated item of the source. It applies a kind restriction
   only when every root bundle of the source (a recorded bundle of the source
@@ -1577,8 +1581,8 @@ is dropped (§2.6).
 Bundle entries in `.upskill-lock.json` have an optional `kinds` array, for
 example `"kinds": ["rule"]`, recording the restriction from `add --kind`. Absent
 or empty means unrestricted; an empty list is omitted on write. Recorded kinds
-are sorted without duplicates. `update` preserves them when the bundle's source
-is unchanged. Bundle entries are sorted by name. This field does not change the
+are sorted without duplicates. `update` preserves them when the record names the
+same source. Bundle entries are sorted by name. This field does not change the
 bundle source schema.
 
 `.upskill-lock.json` records what was installed, from where, at what resolved
