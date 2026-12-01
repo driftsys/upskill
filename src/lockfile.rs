@@ -102,10 +102,11 @@ pub struct LockedItem {
     /// SSOT name. Used by `update` to locate the correct source file.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source_name: Option<String>,
-    /// `"kind:name"` of every installed item that pulled this one in as a
-    /// dependency. Empty for an item that no installed item requires. Drives
-    /// `doctor`'s orphaned-dependency check; never triggers auto-removal
-    /// (#196). Each `add`, each source that `update` applies, and each
+    /// Recorded `"kind:name"` links to items that pulled this one in as a
+    /// dependency. Links can refer to items that are no longer installed.
+    /// Drives `doctor`'s orphaned-dependency check for entries without
+    /// `direct`. These links never trigger auto-removal (#196).
+    /// Each `add`, each source that `update` applies, and each
     /// source without changes that `update` does not apply (not in a dry
     /// run, not stopped) refreshes the field of every entry: a requirer
     /// whose `requires` the run resolved is kept only where the run's
@@ -172,6 +173,7 @@ pub struct LockedBundle {
     #[serde(default)]
     pub items: Vec<String>,
     /// The kinds that `add --kind` restricted this bundle to. Empty: every kind.
+    /// `update` keeps them when the record names the same source.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub kinds: Vec<ItemKind>,
     /// The bundles whose `requires` reached this bundle, as `bundle:<name>`.
@@ -180,6 +182,16 @@ pub struct LockedBundle {
     /// reaches the others through `requires` (#648). Sorted.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub required_by: Vec<String>,
+}
+
+impl LockedBundle {
+    /// A root bundle's recorded kind restriction can rule out membership.
+    /// For a dependency bundle, `kinds` describes the last install and
+    /// other roots may have installed more kinds.
+    pub(crate) fn may_list(&self, kind: ItemKind, name: &str) -> bool {
+        (!self.required_by.is_empty() || self.kinds.is_empty() || self.kinds.contains(&kind))
+            && self.items.iter().any(|member| member == name)
+    }
 }
 
 /// Plugin entry recorded when a bundle's `plugins:` map is installed via
@@ -362,17 +374,30 @@ impl Lockfile {
             .retain(|existing| !(existing.kind == kind && existing.name == name));
     }
 
-    /// True when `entry` names requirers and none of them is installed in this
-    /// lockfile. `doctor` reports such an entry as an orphaned dependency
-    /// (#196). `update` also takes it in the item filter of a directory source with
-    /// recorded bundles, unless a recorded bundle of that source lists it (#613).
+    /// True when a dependency has recorded requirers and none of them is
+    /// installed. Direct installs are independent of their requirers.
     pub fn is_orphaned_dependency(&self, entry: &LockedItem) -> bool {
-        !entry.required_by.is_empty()
+        self.is_orphaned_dependency_except(entry, |_| false)
+    }
+
+    /// The same check with the requirers scheduled for removal ignored.
+    pub(crate) fn is_orphaned_dependency_except(
+        &self,
+        entry: &LockedItem,
+        removed: impl Fn(&str) -> bool,
+    ) -> bool {
+        !entry.direct
+            && !entry.required_by.is_empty()
             && entry.required_by.iter().all(|requirer| {
-                !self
-                    .items
-                    .iter()
-                    .any(|i| format!("{}:{}", i.kind, i.name) == *requirer)
+                if removed(requirer) {
+                    return true;
+                }
+                let Some((kind, name)) = requirer.split_once(':') else {
+                    return true;
+                };
+                !kind
+                    .parse::<ItemKind>()
+                    .is_ok_and(|kind| self.items.iter().any(|i| i.kind == kind && i.name == name))
             })
     }
 

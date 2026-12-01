@@ -1010,6 +1010,24 @@ mod tests {
 
         let result = find_bundle_by_name(tmp.path(), "secret");
         assert!(result.is_none());
+        assert!(
+            try_find_bundle_by_name(tmp.path(), "secret")
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn item_scans_skip_hidden_directories() {
+        let tmp = tempfile::tempdir().unwrap();
+        for name in [".hidden", "visible", "category/.hidden"] {
+            let item = tmp.path().join(name);
+            std::fs::create_dir_all(&item).unwrap();
+            std::fs::write(item.join("SKILL.md"), "# Test skill\n").unwrap();
+        }
+        let expected = vec![(ItemKind::Skill, String::from("visible"))];
+        assert_eq!(scan_source_items(tmp.path()).unwrap(), expected);
+        assert_eq!(scan_source_items_strict(tmp.path()).unwrap(), expected);
     }
 
     #[test]

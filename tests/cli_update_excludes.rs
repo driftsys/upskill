@@ -699,17 +699,19 @@ fn a_cross_source_dependency_keeps_its_link_after_an_exclude() {
 }
 
 #[test]
-fn an_exclude_and_remove_leave_the_same_state_for_an_item_installed_by_name_first() {
+fn an_exclude_and_remove_do_not_make_a_direct_item_an_orphan() {
     let setup = |env: &Env| {
         let reg = env.registry("reg");
         write_skill(&reg, "e", "", "dependency");
         write_skill(&reg, "d", "requires:\n  skills: [e]\n", "first");
         write_skill(&reg, "x", "", "other");
+        write_bundle(&reg, "b.bundle.yaml", &["x"]);
         env.run(&["add", s(&reg), "e"]);
         let after_e = required_by_is_empty(lock_item(&env.lock(), "e"));
         assert!(after_e, "installed by name has no requirer");
         env.run(&["add", s(&reg), "d"]);
         assert_eq!(required_by(env, "e"), serde_json::json!(["skill:d"]));
+        env.run(&["add", s(&reg), "b"]);
         reg
     };
 
@@ -718,24 +720,18 @@ fn an_exclude_and_remove_leave_the_same_state_for_an_item_installed_by_name_firs
     excluded.run(&["add", s(&reg), "x", "--exclude", "d"]);
 
     let removed = Env::new();
-    setup(&removed);
+    let removed_reg = setup(&removed);
     remove_item(&removed, "d");
 
-    // `doctor` does not read the `direct` field, so both commands leave `e`
-    // reported as an orphaned dependency.
-    assert_eq!(
-        required_by(&excluded, "e"),
-        required_by(&removed, "e"),
-        "exclude: {} remove: {}",
-        excluded.lock(),
-        removed.lock()
-    );
-    assert_eq!(required_by(&excluded, "e"), serde_json::json!(["skill:d"]));
-    assert_eq!(orphaned_dependencies(&excluded), ["e"]);
-    assert_eq!(
-        orphaned_dependencies(&excluded),
-        orphaned_dependencies(&removed)
-    );
+    for (env, reg) in [(&excluded, reg), (&removed, removed_reg)] {
+        assert_eq!(lock_item(&env.lock(), "e")["direct"], true);
+        assert!(orphaned_dependencies(env).is_empty());
+        write_skill(&reg, "e", "", "refreshed direct skill");
+        env.run(&["update", "--yes"]);
+        assert_skill_body(env, "e", "refreshed direct skill");
+        assert_eq!(required_by(env, "e"), serde_json::json!(["skill:d"]));
+        assert!(orphaned_dependencies(env).is_empty());
+    }
 }
 
 #[test]
@@ -743,20 +739,29 @@ fn an_exclude_of_an_item_that_is_not_installed_leaves_the_links_unchanged() {
     let env = Env::new();
     let reg = env.registry("reg");
     write_skill(&reg, "e", "", "dependency");
-    write_skill(&reg, "y", "requires:\n  skills: [e]\n", "first");
-    write_skill(&reg, "d", "", "never installed");
+    for name in ["d", "y"] {
+        write_skill(&reg, name, "requires:\n  skills: [e]\n", "requirer");
+    }
     write_skill(&reg, "x", "", "other");
-    env.run(&["add", s(&reg), "y"]);
+    env.run(&["add", s(&reg), "d", "y"]);
+    remove_item(&env, "d");
     let before = required_by(&env, "e");
+    assert_eq!(before, serde_json::json!(["skill:d", "skill:y"]));
 
     let stdout = stdout_of(&env.run(&["add", s(&reg), "x", "--exclude", "d"]));
     assert!(!stdout.contains("removed — excluded"), "{stdout}");
     assert_eq!(required_by(&env, "e"), before);
-    assert_eq!(before, serde_json::json!(["skill:y"]));
+
+    // Check both paths in one call: d is absent and y is removed by this add.
+    let stdout = stdout_of(&env.run(&["add", s(&reg), "x", "--exclude", "d", "--exclude", "y"]));
+    assert!(stdout.contains("removed — excluded skill y"), "{stdout}");
+    assert!(!stdout.contains("removed — excluded skill d"), "{stdout}");
+    assert_eq!(required_by(&env, "e"), before);
+    assert_eq!(orphaned_dependencies(&env), ["e"]);
 }
 
 #[test]
-fn a_bundle_source_treats_an_exclude_and_remove_alike_for_a_dependency_outside_the_bundle() {
+fn a_directory_source_with_recorded_bundles_treats_exclude_and_remove_alike() {
     let run = |use_exclude: bool| -> (bool, serde_json::Value, Vec<String>, String) {
         let env = Env::new();
         let reg = env.registry("reg");
@@ -1082,7 +1087,7 @@ fn remove_keeps_the_recorded_excludes() {
 }
 
 #[test]
-fn update_removes_a_dependency_that_its_installed_requirer_no_longer_requires_in_a_bundle_source() {
+fn update_removes_a_dependency_no_longer_required_in_a_directory_source_with_recorded_bundles() {
     let env = Env::new();
     let reg = env.registry("reg");
     write_skill(&reg, "e", "", "dependency");
@@ -1106,7 +1111,7 @@ fn update_removes_a_dependency_that_its_installed_requirer_no_longer_requires_in
 }
 
 #[test]
-fn update_keeps_and_refreshes_a_chain_of_orphaned_dependencies_of_a_bundle_source() {
+fn update_refreshes_an_orphaned_dependency_chain_in_a_directory_source_with_recorded_bundles() {
     let env = Env::new();
     let reg = env.registry("reg");
     write_skill(&reg, "f", "", "dependency");
@@ -1172,6 +1177,12 @@ fn update_removes_an_item_of_the_filter_that_the_source_no_longer_holds_without_
     env.run(&["add", s(&reg), "b", "--exclude", "d"]);
     assert_eq!(orphaned_dependencies(&env), ["e"]);
 
+    // A second orphan still exists and must use the same filter as e.
+    write_skill(&reg, "f", "", "original f");
+    write_skill(&reg, "r", "requires:\n  skills: [f]\n", "requirer");
+    env.run(&["add", s(&reg), "r"]);
+    remove_item(&env, "r");
+    write_skill(&reg, "f", "", "refreshed f");
     fs::remove_dir_all(reg.join("e")).unwrap();
     let out = stdout_of(&env.run(&["update", "--yes"]));
     assert!(
@@ -1180,10 +1191,12 @@ fn update_removes_an_item_of_the_filter_that_the_source_no_longer_holds_without_
         "{out}"
     );
     assert!(!env.installed("e"));
+    assert_skill_body(&env, "f", "refreshed f");
 }
 
 #[test]
-fn update_keeps_a_dependency_whose_two_requirers_are_both_removed_from_a_bundle_source() {
+fn update_refreshes_a_dependency_after_both_requirers_are_removed_from_a_directory_source_with_recorded_bundles()
+ {
     let env = Env::new();
     let reg = env.registry("reg");
     write_skill(&reg, "e", "", "dependency");
@@ -1204,6 +1217,352 @@ fn update_keeps_a_dependency_whose_two_requirers_are_both_removed_from_a_bundle_
     write_skill(&reg, "e", "", "refreshed e");
     let out = stdout_of(&env.run(&["update", "--yes"]));
     assert!(!out.contains("no longer in source"), "{out}");
-    assert!(env.installed("e"), "{out}");
+    assert_skill_body(&env, "e", "refreshed e");
     assert_eq!(orphaned_dependencies(&env), ["e"]);
+}
+
+fn assert_skill_body(env: &Env, name: &str, body: &str) {
+    let path = env
+        .consumer()
+        .join(".claude/skills")
+        .join(name)
+        .join("SKILL.md");
+    let installed = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    assert!(installed.contains(body), "{installed}");
+}
+
+#[test]
+fn update_keeps_a_skill_when_only_a_rule_of_the_same_name_belongs_to_a_bundle() {
+    let env = Env::new();
+    let reg = env.registry("reg");
+    write_skill(&reg, "e", "", "original skill");
+    write_skill(&reg, "anchor", "", "other");
+    write_bundle(&reg, "other.bundle.yaml", &["anchor"]);
+    fs::write(
+        reg.join("e/RULE.md"),
+        "---\nname: e\ndescription: Test rule.\n---\nRule body.\n",
+    )
+    .unwrap();
+    fs::write(
+        reg.join("ruleset.bundle.yaml"),
+        "schema: 1\nname: ruleset\ndescription: Test bundle.\nitems:\n  rules: [e]\n",
+    )
+    .unwrap();
+    env.run(&["add", s(&reg), "e", "--kind", "skill"]);
+    env.run(&["add", s(&reg), "ruleset", "--kind", "rule"]);
+    // The unrestricted bundle prevents a source-wide kind restriction from
+    // masking the item filter's behavior.
+    env.run(&["add", s(&reg), "other"]);
+    write_skill(&reg, "e", "", "refreshed skill");
+
+    env.run(&["update", "--yes"]);
+
+    assert_skill_body(&env, "e", "refreshed skill");
+
+    // The recorded restriction must still distinguish the rule on later runs.
+    fs::create_dir(reg.join("replacement")).unwrap();
+    fs::write(
+        reg.join("replacement/RULE.md"),
+        "---\nname: replacement\ndescription: Test rule.\n---\nReplacement.\n",
+    )
+    .unwrap();
+    fs::write(
+        reg.join("ruleset.bundle.yaml"),
+        "schema: 1\nname: ruleset\ndescription: Test bundle.\nitems:\n  rules: [replacement]\n",
+    )
+    .unwrap();
+    write_skill(&reg, "e", "", "refreshed again");
+    env.run(&["update", "--yes"]);
+
+    assert_skill_body(&env, "e", "refreshed again");
+    assert!(!env.consumer().join(".claude/rules/e.md").exists());
+}
+
+#[test]
+fn update_keeps_an_orphan_created_by_removing_a_requirer_in_either_source_order() {
+    for (dep_name, req_name) in [("a-dep", "z-req"), ("z-dep", "a-req")] {
+        let env = Env::new();
+        let dep = env.registry(dep_name);
+        let req = env.registry(req_name);
+        write_skill(&dep, "d", "", "dependency");
+        write_skill(&dep, "anchor", "", "bundle member");
+        write_bundle(&dep, "b.bundle.yaml", &["anchor"]);
+        write_skill(&req, "r", &cross_requires(&dep), "requirer");
+        write_skill(&req, "s", &cross_requires(&dep), "second requirer");
+        env.run(&["add", s(&req), "r", "s"]);
+        env.run(&["add", s(&dep), "b"]);
+        assert_eq!(
+            required_by(&env, "d"),
+            serde_json::json!(["skill:r", "skill:s"])
+        );
+        assert!(orphaned_dependencies(&env).is_empty());
+
+        fs::remove_dir_all(req.join("r")).unwrap();
+        write_skill(&req, "s", "", "no longer requires d");
+        let dry = stdout_of(&env.run(&["update", "--dry-run"]));
+        assert!(
+            !dry.lines()
+                .any(|line| line.split_whitespace().take(3).eq(["remove", "skill", "d"])),
+            "{dry}"
+        );
+        env.run(&["update", "--yes"]);
+
+        assert!(!env.installed("r"));
+        assert_skill_body(&env, "s", "no longer requires d");
+        assert_skill_body(&env, "d", "dependency");
+        assert_eq!(required_by(&env, "d"), serde_json::json!(["skill:r"]));
+        assert_eq!(orphaned_dependencies(&env), ["d"]);
+    }
+}
+
+#[test]
+fn update_keeps_a_hidden_dependency_that_becomes_orphaned() {
+    let env = Env::new();
+    let dep = env.registry("a-dep");
+    let req = env.registry("z-req");
+    let category = dep.join("category");
+    write_skill(&category, ".d", "", "hidden dependency");
+    write_skill(&dep, "anchor", "", "bundle member");
+    write_bundle(&dep, "b.bundle.yaml", &["anchor"]);
+    let requires = format!(
+        "requires:\n  skills: [{{ name: .d, source: {} }}]\n",
+        s(&dep)
+    );
+    write_skill(&req, "r", &requires, "requirer");
+    write_skill(&req, "other", "", "keeps source nonempty");
+    env.run(&["add", s(&req), "r", "other"]);
+    env.run(&["add", s(&dep), "b"]);
+    assert_skill_body(&env, ".d", "hidden dependency");
+    assert_eq!(required_by(&env, ".d"), serde_json::json!(["skill:r"]));
+
+    fs::remove_dir_all(req.join("r")).unwrap();
+    env.run(&["update", "--yes"]);
+
+    assert!(!env.installed("r"));
+    assert_skill_body(&env, ".d", "hidden dependency");
+    assert_eq!(orphaned_dependencies(&env), [".d"]);
+
+    write_skill(&category, ".d", "", "refreshed hidden dependency");
+    env.run(&["update", "--yes"]);
+    assert_skill_body(&env, ".d", "refreshed hidden dependency");
+    assert_eq!(orphaned_dependencies(&env), [".d"]);
+}
+
+#[test]
+fn update_drops_a_vanished_rule_bundle_beside_a_same_named_orphaned_skill() {
+    let env = Env::new();
+    let reg = env.registry("reg");
+    write_skill(&reg, "shared", "", "skill outside the bundle");
+    write_skill(&reg, "r", "requires:\n  skills: [shared]\n", "requirer");
+    fs::write(
+        reg.join("shared/RULE.md"),
+        "---\nname: shared\ndescription: Test rule.\n---\nRule body.\n",
+    )
+    .unwrap();
+    let bundle = reg.join("ruleset.bundle.yaml");
+    fs::write(
+        &bundle,
+        "schema: 1\nname: ruleset\ndescription: Test bundle.\nitems:\n  rules: [shared]\n",
+    )
+    .unwrap();
+    write_skill(&reg, "anchor", "", "unrestricted bundle member");
+    write_bundle(&reg, "other.bundle.yaml", &["anchor"]);
+    env.run(&["add", s(&reg), "r"]);
+    env.run(&["add", s(&reg), "ruleset", "--kind", "rule"]);
+    env.run(&["add", s(&reg), "other"]);
+    remove_item(&env, "r");
+    assert_eq!(orphaned_dependencies(&env), ["shared"]);
+    assert!(env.consumer().join(".claude/rules/shared.md").is_file());
+
+    fs::remove_file(bundle).unwrap();
+    env.run(&["update", "--yes"]);
+
+    assert_skill_body(&env, "shared", "skill outside the bundle");
+    assert!(!env.consumer().join(".claude/rules/shared.md").exists());
+    let lock = env.lock();
+    let bundles = lock["bundles"].as_array().unwrap();
+    assert_eq!(bundles.len(), 1, "{lock}");
+    assert_eq!(bundles[0]["name"], "other", "{lock}");
+}
+
+#[test]
+fn update_keeps_a_vanished_skill_bundle_when_a_rule_bundle_lists_the_same_name() {
+    let env = Env::new();
+    let reg = env.registry("reg");
+    write_skill(&reg, "shared", "", "member of the vanished bundle");
+    write_skill(&reg, "anchor", "", "selected item");
+    write_bundle(&reg, "skills.bundle.yaml", &["shared"]);
+    fs::write(
+        reg.join("shared/RULE.md"),
+        "---\nname: shared\ndescription: Test rule.\n---\nRule body.\n",
+    )
+    .unwrap();
+    fs::write(
+        reg.join("ruleset.bundle.yaml"),
+        "schema: 1\nname: ruleset\ndescription: Test bundle.\nitems:\n  rules: [shared]\n",
+    )
+    .unwrap();
+    env.run(&["add", s(&reg), "skills", "--kind", "skill"]);
+    env.run(&["add", s(&reg), "ruleset", "--kind", "rule"]);
+    env.run(&["add", s(&reg), "anchor"]);
+    fs::remove_file(reg.join("skills.bundle.yaml")).unwrap();
+    write_skill(&reg, "anchor", "", "refreshed selected item");
+
+    env.run(&["update", "anchor", "--yes"]);
+
+    assert_skill_body(&env, "anchor", "refreshed selected item");
+    assert_skill_body(&env, "shared", "member of the vanished bundle");
+    let lock = env.lock();
+    assert!(
+        lock["bundles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|bundle| bundle["name"] == "skills"),
+        "{lock}"
+    );
+}
+
+#[test]
+fn update_refreshes_an_orphaned_dependency_provided_by_a_bundle_file_source() {
+    let env = Env::new();
+    let reg = env.registry("reg");
+    write_skill(&reg, "e", "", "original dependency");
+    write_bundle(&reg, "b.bundle.yaml", &["e"]);
+    let bundle = reg.join("b.bundle.yaml");
+    env.run(&["add", s(&bundle)]);
+    // Bundle-file installs do not evaluate item-level requires. Model an
+    // existing lockfile whose bundle member also has a former item requirer.
+    let mut lock = env.lock();
+    lock["items"][0]["required_by"] = serde_json::json!(["skill:former"]);
+    fs::write(
+        env.consumer().join(".upskill-lock.json"),
+        serde_json::to_vec_pretty(&lock).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(orphaned_dependencies(&env), ["e"]);
+
+    write_skill(&reg, "e", "", "refreshed dependency");
+    env.run(&["update", "--yes"]);
+
+    assert_skill_body(&env, "e", "refreshed dependency");
+    assert_eq!(orphaned_dependencies(&env), ["e"]);
+}
+
+fn orphan_with_recorded_bundle(env: &Env, extra_add_args: &[&str]) -> PathBuf {
+    let reg = env.registry("reg");
+    write_skill(&reg, "e", "", "original dependency");
+    write_skill(&reg, "d", "requires:\n  skills: [e]\n", "requirer");
+    write_skill(&reg, "anchor", "", "bundle member");
+    write_bundle(&reg, "b.bundle.yaml", &["anchor"]);
+    let mut args = vec!["add", s(&reg), "d"];
+    args.extend_from_slice(extra_add_args);
+    env.run(&args);
+    env.run(&["add", s(&reg), "b"]);
+    remove_item(env, "d");
+    reg
+}
+
+#[test]
+fn update_dry_run_previews_an_orphaned_dependency_without_writing() {
+    let env = Env::new();
+    let reg = orphan_with_recorded_bundle(&env, &[]);
+    assert_eq!(orphaned_dependencies(&env), ["e"]);
+    write_skill(&reg, "e", "", "refreshed dependency");
+
+    let before = env.lock();
+    let out = stdout_of(&env.run(&["update", "--dry-run"]));
+
+    assert!(
+        out.lines()
+            .any(|line| line.split_whitespace().take(3).eq(["update", "skill", "e"])),
+        "{out}"
+    );
+    assert_eq!(env.lock(), before);
+    assert_skill_body(&env, "e", "original dependency");
+}
+
+#[test]
+fn update_refreshes_an_aliased_orphaned_dependency() {
+    let env = Env::new();
+    let reg = orphan_with_recorded_bundle(&env, &["--as", "e=alias"]);
+    assert_eq!(lock_item(&env.lock(), "alias")["source_name"], "e");
+    assert_eq!(orphaned_dependencies(&env), ["alias"]);
+    write_skill(&reg, "e", "", "refreshed dependency");
+
+    env.run(&["update", "--yes"]);
+
+    assert_skill_body(&env, "alias", "refreshed dependency");
+    assert!(!env.installed("e"));
+    assert_eq!(orphaned_dependencies(&env), ["alias"]);
+}
+
+#[test]
+fn update_does_not_request_a_dependency_bundle_member_from_another_sources_alias() {
+    let env = Env::new();
+    let reg = env.registry("reg");
+    let other = env.registry("other");
+    write_skill(&other, "a", "", "aliased direct skill");
+    env.run(&["add", s(&other), "a", "--as", "other-a"]);
+
+    write_skill(&reg, "a", "", "dependency bundle member");
+    write_skill(&reg, "anchor", "", "root bundle member");
+    write_bundle(&reg, "dep.bundle.yaml", &["a"]);
+    let top = reg.join("top.bundle.yaml");
+    let root = "schema: 1\nname: top\ndescription: Root bundle.\nitems:\n  skills: [anchor]\n";
+    fs::write(&top, format!("{root}requires:\n  - {{ name: dep }}\n")).unwrap();
+    env.run(&["add", s(&reg), "top"]);
+    assert!(env.installed("a"));
+
+    fs::write(&top, root).unwrap();
+    env.run(&["update", "--yes"]);
+
+    assert!(!env.installed("a"));
+    assert!(!has_lock_item(&env.lock(), "a"));
+    assert_skill_body(&env, "other-a", "aliased direct skill");
+}
+
+#[test]
+fn update_tracks_a_dependency_bundles_members_across_root_kind_restrictions() {
+    let env = Env::new();
+    let dep = env.registry("dep");
+    let first = env.registry("first");
+    let second = env.registry("second");
+    write_skill(&dep, "member", "", "dependency bundle member");
+    write_bundle(&dep, "dep.bundle.yaml", &["member"]);
+    write_skill(&first, "anchor", "", "unrestricted root member");
+    fs::create_dir(second.join("rule")).unwrap();
+    fs::write(
+        second.join("rule/RULE.md"),
+        "---\nname: rule\ndescription: Restricted root member.\n---\nRule body.\n",
+    )
+    .unwrap();
+
+    let requires = format!("requires: [{{ name: dep, source: '{}' }}]\n", dep.display());
+    let first_root =
+        "schema: 1\nname: first\ndescription: First bundle.\nitems:\n  skills: [anchor]\n";
+    let second_root =
+        "schema: 1\nname: second\ndescription: Second bundle.\nitems:\n  rules: [rule]\n";
+    let first_manifest = first.join("first.bundle.yaml");
+    let second_manifest = second.join("second.bundle.yaml");
+    fs::write(&first_manifest, format!("{first_root}{requires}")).unwrap();
+    fs::write(&second_manifest, format!("{second_root}{requires}")).unwrap();
+    env.run(&["add", s(&first), "first"]);
+    env.run(&["add", s(&second), "second", "--kind", "rule"]);
+    assert!(env.installed("member"));
+    let lock = env.lock();
+    let bundle = lock["bundles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|bundle| bundle["name"] == "dep")
+        .unwrap();
+    assert_eq!(bundle["kinds"], serde_json::json!(["rule"]));
+
+    fs::write(&first_manifest, first_root).unwrap();
+    fs::write(&second_manifest, second_root).unwrap();
+    env.run(&["update", "--yes"]);
+
+    assert!(!has_lock_item(&env.lock(), "member"));
+    assert!(!env.installed("member"));
 }

@@ -264,6 +264,14 @@ ownership conflict applies even when the bytes already match. With `--force`,
 the file is replaced and its ownership is transferred. Distinct files on a
 case-sensitive file system are not treated as one file.
 
+An explicitly named item in a hidden directory at the root of a directory source
+contributes its `requires` closure and `required_by` links in the same way as a
+visible item. `update` keeps its required items while it still requires them. A
+bare `--as <alias>` on a single explicitly named item applies only to that item.
+The bare form is refused when the scan, which skips hidden directories, finds
+more than one item. Its dependencies record the installed alias in their
+`required_by` links.
+
 ### 2.2 `update`
 
 ```text
@@ -476,24 +484,33 @@ not a change. A `skip` item and a `kept modified file` note are not changes.
   keeps its recorded commit when the source is not applied. When the source is
   applied, the reinstall covers the named items, the items that a named item
   requires (from the same source or from another one). For a directory source
-  with recorded bundles, it reinstalls the members of those bundles and the
-  items of that source installed directly, including their `requires` closure.
-  In a full `update`, a dependency bundle (a recorded bundle with `required_by`)
-  is resolved through the `requires:` of its root bundles, not from its own
-  record, and its entries join the block of the source that resolves them
-  (§2.6). It also reinstalls each dependency of that source that no installed
-  item requires, which `doctor` reports as an orphaned dependency, unless a
-  recorded bundle of the source lists it as a member: a bundle member follows
-  its bundle. It also installs replacements identified by the rename rule below,
-  but no unrelated item of the source. It applies a kind restriction only when
-  every root bundle of the source (a recorded bundle of the source that is not a
-  dependency bundle, §2.6) has recorded kinds, using their union together with
-  the kinds of each dependency bundle that these roots reach. The kinds of a
-  dependency bundle are the union of the recorded kinds of the root bundles that
-  reach it, from any source; the kinds recorded on the dependency bundle itself
-  are not used. Under the restriction, the update takes from each source only
-  the kinds of the bundles of that source: the root bundles for the source
-  itself, and the dependency bundles for each other source. With one
+  with recorded bundles, it reinstalls the bundle members and requests the items
+  outside those bundles that are marked `direct` or have no recorded requirers,
+  with their `requires` closure. An item listed by a recorded bundle of its
+  source follows that bundle even when marked `direct`. When a root bundle
+  record restricts kinds, membership also requires a matching kind. `update`
+  preserves a bundle's recorded kinds when the record names the same source. In
+  a full `update`, a dependency bundle (a recorded bundle with `required_by`) is
+  resolved through the `requires:` of its root bundles, and its entries join the
+  block of the source that resolves them (§2.6). An orphaned dependency has a
+  nonempty `required_by` list, no installed requirer and no `direct` flag.
+  `doctor` reports it and `update` requests it unless a recorded bundle of its
+  source lists it. If planned removals and refreshed requirements leave a
+  dependency outside the recorded bundles orphaned, the run keeps it while its
+  source still provides it, including in a hidden directory. This does not
+  depend on source order when the requirements change; when a recorded bundle of
+  another source also stops listing the dependency in the same run, the order
+  can still matter (#712). A later update can refresh the newly orphaned
+  dependency. The reinstall also covers replacements identified by the rename
+  rule below, but no unrelated item of the source. It applies a kind restriction
+  only when every root bundle of the source (a recorded bundle of the source
+  that is not a dependency bundle, §2.6) has recorded kinds, using their union
+  together with the kinds of each dependency bundle that these roots reach. The
+  kinds of a dependency bundle are the union of the recorded kinds of the root
+  bundles that reach it, from any source; the kinds recorded on the dependency
+  bundle itself are not used. Under the restriction, the update takes from each
+  source only the kinds of the bundles of that source: the root bundles for the
+  source itself, and the dependency bundles for each other source. With one
   unrestricted root bundle of the source, no kind restriction applies; a
   dependency bundle without kinds adds no kind and does not remove the
   restriction. An entry of a dependency bundle that joins the source is part of
@@ -503,25 +520,27 @@ not a change. A `skip` item and a `kept modified file` note are not changes.
   it is reported as skipped with the cause of its source, also when the source
   is skipped later because it requires an item of a skipped source. To update
   such an item, run `upskill add <source> <item>` again. A `.bundle.yaml` source
-  is reinstalled as a whole. Recorded bundle names resolve only as bundles. A
-  recorded root bundle that is missing from a directory source is dropped: its
-  record and its plugin records are deleted, even if an item has that name, and
-  the report says `bundle <name> removed — no longer in source (<source>)`. The
-  URI of an opencode plugin of that bundle leaves the opencode config unless
-  another installed plugin record still references it. Its MCP records are kept,
-  because MCP removal is explicit (`remove-mcp`); `doctor` reports them (issue
-  #669). A member of that bundle stays installed when it is `direct` (§4) and
-  the source still holds it, when another recorded bundle that stays lists it,
-  or when an installed item still requires it; every other member is removed as
-  an item that is no longer in source. The record is dropped when no member is
-  left that only the bundle explains: `update <name>` of one member keeps the
-  record while another such member stays installed, and the next full `update`
-  removes that member and drops the record. An entry written before the field
-  `direct` existed is never direct. An entry that another prepared source's plan
-  provides (a dependency of an item of that source) is refreshed through that
-  source and not removed. The source must still hold an item or a `.bundle.yaml`
-  file; otherwise the update fails before any write (below). Before it decides
-  that anything is no longer in source, `update` walks the source root and the
+  is reinstalled as a whole. It keeps and refreshes an orphaned dependency that
+  the bundle still provides. `doctor` continues to report it. Recorded bundle
+  names resolve only as bundles. A recorded root bundle that is missing from a
+  directory source is dropped: its record and its plugin records are deleted,
+  even if an item has that name, and the report says
+  `bundle <name> removed — no longer in source (<source>)`. The URI of an
+  opencode plugin of that bundle leaves the opencode config unless another
+  installed plugin record still references it. Its MCP records are kept, because
+  MCP removal is explicit (`remove-mcp`); `doctor` reports them (issue #669). A
+  member of that bundle stays installed when it is `direct` (§4) and the source
+  still holds it, when another recorded bundle that stays lists it, or when an
+  installed item still requires it; every other member is removed as an item
+  that is no longer in source. The record is dropped when no member is left that
+  only the bundle explains: `update <name>` of one member keeps the record while
+  another such member stays installed, and the next full `update` removes that
+  member and drops the record. An entry written before the field `direct`
+  existed is never direct. An entry that another prepared source's plan provides
+  (a dependency of an item of that source) is refreshed through that source and
+  not removed. The source must still hold an item or a `.bundle.yaml` file;
+  otherwise the update fails before any write (below). Before it decides that
+  anything is no longer in source, `update` walks the source root and the
   directories one and two levels below it (hidden ones included), every
   directory for bundle files (hidden directories and symbolic links excluded),
   and every root of the dependency sources, and reads the entry file of every
@@ -648,14 +667,15 @@ from the same source, and the same `add` does not also name the item, `add`
 removes that item only, within the kinds that `--kind` selects: its files and
 its lock entry, no other item of a co-located group, no bundle record and no
 plugin entry. It keeps each `required_by` link that names the item, as `remove`
-does, so `doctor` reports a dependency that no installed item requires as an
-orphaned dependency; it prints `removed — excluded <kind> <name>` on stdout.
-When a recorded file of the item was modified, `add` removes nothing of the
-item: its files and its lock entry stay, the exclude is recorded, and stderr
-gets `kept — excluded <kind> <name>: <path> was modified` for each modified
-file. An `--exclude` name that matches no item of the entry source and no item
-that the resolver skipped is a usage error (exit code 2) that writes nothing, so
-the lockfile is unchanged. `add` and `update` print `excluded <kind> <name>` on
+does. `doctor` reports the dependency as orphaned when all its recorded
+requirers are absent and its entry has no `direct` flag. `add` prints
+`removed — excluded <kind> <name>` on stdout. When a recorded file of the item
+was modified, `add` removes nothing of the item: its files and its lock entry
+stay, the exclude is recorded, and stderr gets
+`kept — excluded <kind> <name>: <path> was modified` for each modified file. An
+`--exclude` name that matches no item of the entry source and no item that the
+resolver skipped is a usage error (exit code 2) that writes nothing, so the
+lockfile is unchanged. `add` and `update` print `excluded <kind> <name>` on
 stderr, once for each item that an exclude kept out of the run; `--quiet` hides
 the line, and `update` prints it with `--dry-run` too. `doctor` reports nothing
 about excludes.
@@ -1561,8 +1581,9 @@ is dropped (§2.6).
 Bundle entries in `.upskill-lock.json` have an optional `kinds` array, for
 example `"kinds": ["rule"]`, recording the restriction from `add --kind`. Absent
 or empty means unrestricted; an empty list is omitted on write. Recorded kinds
-are sorted without duplicates. Bundle entries are sorted by name. This field
-does not change the bundle source schema.
+are sorted without duplicates. `update` preserves them when the record names the
+same source. Bundle entries are sorted by name. This field does not change the
+bundle source schema.
 
 `.upskill-lock.json` records what was installed, from where, at what resolved
 git ref, with what content hashes. Same schema in both locations. A new lockfile

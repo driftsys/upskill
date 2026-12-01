@@ -1,6 +1,6 @@
 //! Match missing source names to unrecorded items in the recorded folder.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use anyhow::Result;
@@ -13,6 +13,8 @@ use crate::lockfile::{LockedItem, Lockfile};
 pub(super) struct SourceChanges {
     pub renames: Vec<ItemRename>,
     pub unrecorded: Vec<(ItemKind, String)>,
+    /// Still-present items, keyed by kind and installed name, with their source names.
+    pub present: BTreeMap<(ItemKind, String), String>,
 }
 
 impl SourceChanges {
@@ -89,9 +91,20 @@ impl SourceChanges {
             .collect();
         unrecorded.sort();
         unrecorded.dedup();
+        let present = entries
+            .iter()
+            .filter_map(|entry| {
+                let source_name = entry.source_name.as_ref().unwrap_or(&entry.name);
+                available
+                    .iter()
+                    .any(|(kind, name, _)| *kind == entry.kind && name == source_name)
+                    .then(|| ((entry.kind, entry.name.clone()), source_name.clone()))
+            })
+            .collect();
         Ok(Self {
             renames,
             unrecorded,
+            present,
         })
     }
 }

@@ -65,6 +65,82 @@ fn add_pulls_same_source_requires_and_records_provenance() {
 }
 
 #[test]
+fn add_and_update_resolve_requires_of_an_explicit_hidden_skill() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let reg = tmp.path().join("reg");
+    fs::create_dir_all(&home).unwrap();
+    write_item(&reg, "SKILL.md", ".x", "requires:\n  skills: [dep]\n");
+    write_item(&reg, "SKILL.md", "dep", "");
+
+    let run = |args: &[&str]| {
+        common::upskill_cmd(&home)
+            .current_dir(tmp.path())
+            .args(args)
+            .args(["--project", "--claude"])
+            .assert()
+            .success();
+        assert!(tmp.path().join(".claude/skills/.x/SKILL.md").is_file());
+        assert!(tmp.path().join(".claude/skills/dep/SKILL.md").is_file());
+        assert_eq!(
+            required_by(&read_lock(tmp.path()), "skill", "dep"),
+            ["skill:.x"]
+        );
+    };
+    run(&["add", "./reg", ".x"]);
+
+    // Add a recorded bundle so the update has to reach dep through .x.
+    fs::write(
+        reg.join("pack.bundle.yaml"),
+        "schema: 1\nname: pack\ndescription: Test bundle.\nitems:\n  skills: [other]\n",
+    )
+    .unwrap();
+    write_item(&reg, "SKILL.md", "other", "");
+    run(&["add", "./reg", "pack"]);
+    run(&["update", "--yes"]);
+}
+
+#[test]
+fn add_aliases_the_explicit_hidden_skill_and_keeps_its_dependency_name() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let reg = tmp.path().join("reg");
+    fs::create_dir_all(&home).unwrap();
+    write_item(&reg, "SKILL.md", ".x", "requires:\n  skills: [dep]\n");
+    write_item(&reg, "SKILL.md", "dep", "");
+
+    common::upskill_cmd(&home)
+        .current_dir(tmp.path())
+        .args([
+            "add",
+            "./reg",
+            ".x",
+            "--as",
+            "alias",
+            "--project",
+            "--claude",
+        ])
+        .assert()
+        .success();
+
+    for name in ["alias", "dep"] {
+        assert!(
+            tmp.path()
+                .join(format!(".claude/skills/{name}/SKILL.md"))
+                .is_file()
+        );
+    }
+    let lock = read_lock(tmp.path());
+    let items = lock["items"].as_array().unwrap();
+    let names: std::collections::BTreeSet<_> = items
+        .iter()
+        .map(|item| item["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["alias", "dep"].into_iter().collect());
+    assert_eq!(required_by(&lock, "skill", "dep"), ["skill:alias"]);
+}
+
+#[test]
 fn add_pulls_preload_skills_as_requires() {
     let tmp = tempfile::TempDir::new().unwrap();
     let home = tmp.path().join("home");
