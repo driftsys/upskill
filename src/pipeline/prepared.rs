@@ -274,6 +274,7 @@ fn prepare(
             .iter()
             .filter(|name| {
                 scanned_items.iter().any(|(_, scanned)| scanned == *name)
+                    || changes.present.values().any(|present| present == *name)
                     || discovery::has_matching_items(&local_source, name)
             })
             .cloned()
@@ -323,9 +324,16 @@ fn prepare(
         }
     }
 
-    // Explicit requests can name a top-level hidden item that discovery
-    // skipped. Use the same effective names as the closure's source index.
+    // The strict walk can find recorded items that discovery skipped, such
+    // as a hidden dependency under a category. Explicit requests can also
+    // name a top-level hidden item. Use effective names in both cases.
     let mut available_items = scanned_items;
+    available_items.extend(
+        changes
+            .present
+            .iter()
+            .map(|((kind, _), name)| (*kind, name.clone())),
+    );
     for name in items.iter().filter(|name| name.starts_with('.')) {
         let dir = local_source.join(name);
         if dir.file_name().and_then(|leaf| leaf.to_str()) != Some(name.as_str()) {
@@ -499,6 +507,15 @@ fn prepare(
             .entry(from.clone())
             .or_insert_with(|| to.clone());
     }
+    // A bare alias on one explicit item names that item alone, even when
+    // expanding its closure adds other items from the same source.
+    if let [name] = items {
+        if requested.iter().any(|(_, item)| item == name) {
+            if let Some(alias) = entry_names.aliases.remove("") {
+                entry_names.aliases.entry(name.clone()).or_insert(alias);
+            }
+        }
+    }
 
     // -- Conflict detection (before any files are written) --
     // This copy of the lockfile is used for the check only; `commit` loads
@@ -507,8 +524,7 @@ fn prepare(
     let mut conflicts = Vec::new();
     if let Some(closure) = &closure {
         // Group incoming items by their canonical source label; conflicts
-        // are per (kind, name, source). Aliases apply only to entry-source
-        // items — dependency-pulled items are never aliased.
+        // are per (kind, name, source). Aliases apply only to entry-source items.
         let mut grouped: BTreeMap<String, Vec<(ItemKind, String)>> = BTreeMap::new();
         for ((kind, name), src_label) in &closure.item_source {
             let effective = if *src_label == label {
@@ -603,10 +619,8 @@ fn prepare(
     // -- Plan every output; nothing is written until `commit` --
     // With a closure, plan each source's resolved items from that
     // source's own fetched root. Without one (bundle file / name
-    // resolution), keep the existing dispatch. Aliases (source name ->
-    // installed name; the key "" applies to every item) apply only to
-    // entry-source items: dependency-pulled (cross-source) items are never
-    // renamed. Without a closure, every item is entry-source. `--exclude`
+    // resolution), keep the existing dispatch. Aliases apply only to
+    // entry-source items. Without a closure, every item is entry-source. `--exclude`
     // matches source names and applies to every source.
     let dependency_names = plan::PlanNames {
         excludes: options.excludes.clone(),
@@ -878,7 +892,7 @@ impl PreparedInstall {
         selected: &BTreeSet<(ItemKind, String)>,
     ) -> Result<()> {
         let mut lock = Lockfile::load(target)?;
-        let mut changed = refresh_required_by(&mut lock, &self.requires_provenance());
+        let mut changed = self.refresh_required_by(&mut lock);
         for item in lock
             .items
             .iter_mut()
@@ -903,6 +917,11 @@ impl PreparedInstall {
             lock.save(target)?;
         }
         Ok(())
+    }
+
+    /// Apply this source's resolved requirements to a lockfile in memory.
+    pub fn refresh_required_by(&self, lock: &mut Lockfile) -> bool {
+        refresh_required_by(lock, &self.requires_provenance())
     }
 
     /// Names of the rules that this install plans, for any client.

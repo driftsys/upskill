@@ -23,9 +23,8 @@ A fresh session finishes the lane with this setup:
 - **Implementer:** Codex CLI with the `sol` model (`codex exec`). The Codex
   sandbox cannot commit in a worktree, and a few tests fail only inside it: the
   driver commits, and runs `just verify` and `just sanity` outside the sandbox.
-- **Review:** a hybrid of Claude Sonnet review seats and a Codex `sol` seat,
-  then the driver verifies each finding against the code. Two passes per PR at
-  most.
+- **Review:** a code seat and a documentation seat (see the models below), then
+  the driver verifies each finding against the code. Two passes per PR at most.
 - **Merge:** the maintainer gave a standing permission on 2026-11-29: the driver
   merges each slice's PR without asking, when all three conditions hold. CI
   passes, the review is done (pass 1, and pass 2 when it runs), and every K0

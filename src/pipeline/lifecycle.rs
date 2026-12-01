@@ -1470,12 +1470,14 @@ fn repair_missing_plugins(
 /// keeps its recorded commit on this path. In an applied source the
 /// reinstall covers the selected entries, the entries that a selected item
 /// requires (from this source or from another one). A directory source with
-/// recorded bundles resolves the bundles and the direct items outside them.
-/// It also requests dependencies outside those bundles whose recorded
-/// requirers are all absent. If the run removes the last requirer, the
-/// dependency is kept while its source still contains it and can be
-/// refreshed on the next update. An item listed by a recorded bundle
-/// follows that bundle. The reinstall also covers replacements selected by
+/// recorded bundles resolves the bundles and requests items outside them that
+/// are marked `direct` or have no recorded requirers. It also requests orphaned
+/// dependencies outside those bundles. When the planned removals and refreshed
+/// requirements of the run leave a dependency orphaned, it is kept while its
+/// source still contains it, including in a hidden directory. The next update
+/// can refresh it. An item listed by a recorded bundle follows that bundle.
+/// A root bundle's recorded kinds limit membership and are kept when its
+/// source is unchanged. The reinstall also covers replacements selected by
 /// the rename rule.
 /// It applies a kind restriction only when every root bundle of
 /// the source (a recorded bundle that is not a dependency bundle, see below)
@@ -1862,11 +1864,10 @@ pub fn update(
             // the closure for each requested item.
             //
             // Bundle-file sources resolve as a whole. Directory sources with
-            // recorded bundles resolve those bundles and their direct items,
-            // and the dependencies that no installed item requires any more
-            // (the `doctor` condition), so that `update` does not remove an
-            // orphaned dependency as `no longer in source` (#613). A member of
-            // a recorded bundle is left to its bundle by the next filter.
+            // recorded bundles resolve those bundles and request other items
+            // that are direct, have no recorded requirers, or meet doctor's
+            // orphan condition (#613). A member of a recorded bundle follows
+            // its bundle.
             let item_filter: Vec<_> = if source_label.ends_with(crate::parse::bundle::BUNDLE_SUFFIX)
             {
                 Vec::new()
@@ -2093,9 +2094,9 @@ pub fn update(
                 }
             }
         }
-        // A requirer may disappear later in this run. Protect its
-        // dependencies before any source is applied so source order cannot
-        // turn an orphan advisory into a removal.
+        // A requirer can disappear or drop a requirement later in the run.
+        // Use the removals and refreshed requirements of all prepared sources
+        // to protect newly orphaned dependencies before the first removal.
         let planned_removals: std::collections::BTreeSet<String> = prepared_sources
             .iter()
             .zip(&plans)
@@ -2106,6 +2107,22 @@ pub fn update(
                     .map(|entry| format!("{}:{}", entry.kind, entry.name))
             })
             .collect();
+        let projected_orphans: std::collections::BTreeSet<_> = {
+            let mut projected = lock.clone();
+            for (_, _, prepared) in &prepared_sources {
+                prepared.refresh_required_by(&mut projected);
+            }
+            projected
+                .items
+                .iter()
+                .filter(|entry| {
+                    projected.is_orphaned_dependency_except(entry, |requirer| {
+                        planned_removals.contains(requirer)
+                    })
+                })
+                .map(|entry| (entry.kind, entry.name.clone()))
+                .collect()
+        };
         // The bundles that a prepared resolution reaches: a dependency bundle
         // outside this set is dropped once its root sources are applied.
         let reached_bundles: std::collections::BTreeSet<String> = prepared_sources
@@ -2236,19 +2253,16 @@ pub fn update(
                 all.dedup();
             }
 
-            // The prepare phase may have omitted a dependency whose last
-            // requirer this run removes. Keep it when the source still has it
-            // outside its recorded bundles. Check the current lockfile for
-            // already-applied sources and use the proposed removals to keep
-            // the same dependency when its requirer is considered later.
-            // Its next update can refresh it as an orphan.
+            // Keep a dependency omitted during preparation if it is still
+            // present outside the recorded bundles and either the current
+            // lockfile or the projection identifies it as orphaned.
             let retained_dependencies: std::collections::BTreeSet<_> = current
                 .items
                 .iter()
                 .filter(|entry| entry.source == source_label)
                 .filter(|entry| {
                     let key = (entry.kind, entry.name.clone());
-                    prepared.changes().present.contains(&key) && !new_hashes.contains_key(&key)
+                    prepared.changes().present.contains_key(&key) && !new_hashes.contains_key(&key)
                 })
                 .filter(|entry| {
                     let name = entry.source_name.as_ref().unwrap_or(&entry.name);
@@ -2257,9 +2271,8 @@ pub fn update(
                     })
                 })
                 .filter(|entry| {
-                    current.is_orphaned_dependency_except(entry, |requirer| {
-                        planned_removals.contains(requirer)
-                    })
+                    current.is_orphaned_dependency(entry)
+                        || projected_orphans.contains(&(entry.kind, entry.name.clone()))
                 })
                 .map(|entry| (entry.kind, entry.name.clone()))
                 .collect();
@@ -2893,7 +2906,7 @@ fn droppable_vanished(
             lock.items.iter().all(|i| {
                 let member = i.source_name.as_ref().unwrap_or(&i.name);
                 if i.source != source
-                    || !bundle.items.contains(member)
+                    || !bundle.may_list(i.kind, member)
                     || removed.contains(&(i.kind, i.name.clone()))
                 {
                     return true;
@@ -2908,7 +2921,7 @@ fn droppable_vanished(
                         })
                     })
                     || lock.bundles.iter().any(|b| {
-                        b.source == source && !names.contains(&b.name) && b.items.contains(member)
+                        b.source == source && !names.contains(&b.name) && b.may_list(i.kind, member)
                     })
             })
         })

@@ -60,7 +60,9 @@ upskill add driftsys/skills code-review secret-scanner
 When you name an item in a hidden directory at the source root, for example
 `upskill add ./registry .x`, `add` installs the items it requires and records
 which item required them. While `.x` still requires them, `update` keeps them
-installed.
+installed. With `upskill add ./registry .x --as alias`, the bare alias applies
+only to `.x`. Its dependencies keep their names and record `alias` as the
+requirer.
 
 `add` of a local path that does not exist fails with exit code 1 and writes
 nothing. With no item name, `add` of a local path that exists and holds no item
@@ -668,37 +670,39 @@ keeps its recorded commit. With names, an entry that the names did not select
 keeps its commit when the source is not applied. In an applied source, the
 reinstall covers the named items and the items that a named item requires. For a
 directory source with recorded bundles, it reinstalls the bundle members and
-requests the remaining items of that source that were installed directly,
-including their `requires` closure. An item listed by a recorded bundle of its
-source follows that bundle even if you also installed it by name. When a root
-bundle record restricts kinds, membership also requires a matching kind.
+requests items outside those bundles that are marked `direct` in the lockfile or
+have no recorded requirers. It also resolves their `requires` closure. An item
+listed by a recorded bundle of its source follows that bundle even if you also
+installed it by name. When a root bundle record restricts kinds, membership also
+requires a matching kind. `update` preserves the recorded kinds of a bundle when
+its source is unchanged.
 
 `doctor` reports an installed dependency as orphaned when it has recorded
 requirers and none of them is still installed. Items marked `direct` in the
 lockfile are independent of their requirers. For a directory source, `update`
-also requests orphaned dependencies outside its recorded bundles. If the run
-removes the last requirer of such a dependency from another source, `update`
-keeps the dependency while its source still contains it, regardless of source
-order. The next update can refresh a dependency that became orphaned during the
-run. `update` also installs replacements identified by the rename rule below,
-but no unrelated item of the source. It applies a kind restriction only when
-every root bundle of the source (a recorded bundle of the source that is not a
-dependency bundle, see **Dependency bundles** below) has recorded kinds, using
-their union together with the kinds of each dependency bundle that these roots
-reach. The kinds of a dependency bundle are the union of the recorded kinds of
-the root bundles that reach it, from any source; the kinds recorded on the
-dependency bundle itself are not used. Under the restriction, the update takes
-from each source only the kinds of the bundles of that source: the root bundles
-for the source itself, and the dependency bundles for each other source. With
-one unrestricted root bundle of the source, no kind restriction applies; a
-dependency bundle without kinds adds no kind and does not remove the
-restriction. An entry of a dependency bundle that joins the source is part of it
-for this rule. Every lockfile entry of that source whose kind is outside the
-restriction is left untouched and reported as up to date, regardless of bundle
-membership or `required_by`, unless its source is skipped. Such an item is
-reported as skipped with the cause of its source, also when the source is
-skipped later because it requires an item of a skipped source. To update such an
-item, run `upskill add <source> <item>` again. A `.bundle.yaml` source is
+also requests orphaned dependencies outside its recorded bundles. When the run's
+planned removals and refreshed requirements leave such a dependency orphaned,
+`update` keeps it while its source still contains it, even in a hidden
+directory. This holds regardless of source order. The next update can refresh
+the newly orphaned dependency. `update` also installs replacements identified by
+the rename rule below, but no unrelated item of the source. It applies a kind
+restriction only when every root bundle of the source (a recorded bundle of the
+source that is not a dependency bundle, see **Dependency bundles** below) has
+recorded kinds, using their union together with the kinds of each dependency
+bundle that these roots reach. The kinds of a dependency bundle are the union of
+the recorded kinds of the root bundles that reach it, from any source; the kinds
+recorded on the dependency bundle itself are not used. Under the restriction,
+the update takes from each source only the kinds of the bundles of that source:
+the root bundles for the source itself, and the dependency bundles for each
+other source. With one unrestricted root bundle of the source, no kind
+restriction applies; a dependency bundle without kinds adds no kind and does not
+remove the restriction. An entry of a dependency bundle that joins the source is
+part of it for this rule. Every lockfile entry of that source whose kind is
+outside the restriction is left untouched and reported as up to date, regardless
+of bundle membership or `required_by`, unless its source is skipped. Such an
+item is reported as skipped with the cause of its source, also when the source
+is skipped later because it requires an item of a skipped source. To update such
+an item, run `upskill add <source> <item>` again. A `.bundle.yaml` source is
 reinstalled as a whole. An orphaned dependency that the bundle still provides is
 kept and refreshed, and `doctor` continues to report it. Each reinstalled entry
 gets the commit of its own source unless its update is skipped. Any other entry
@@ -2004,8 +2008,9 @@ Files whose frontmatter and body are already canonical are left untouched (no
 Bundle entries in `.upskill-lock.json` have an optional `kinds` array, for
 example `"kinds": ["rule"]`, recording the restriction from `add --kind`. Absent
 or empty means unrestricted; an empty list is omitted on write. Recorded kinds
-are sorted without duplicates. Bundle entries are sorted by name. This field
-does not change the bundle source schema.
+are sorted without duplicates. `update` preserves them when the bundle's source
+is unchanged. Bundle entries are sorted by name. This field does not change the
+bundle source schema.
 
 `.upskill-lock.json` lives in one of two places depending on scope:
 

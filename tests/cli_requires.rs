@@ -101,6 +101,46 @@ fn add_and_update_resolve_requires_of_an_explicit_hidden_skill() {
 }
 
 #[test]
+fn add_aliases_the_explicit_hidden_skill_and_keeps_its_dependency_name() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let reg = tmp.path().join("reg");
+    fs::create_dir_all(&home).unwrap();
+    write_item(&reg, "SKILL.md", ".x", "requires:\n  skills: [dep]\n");
+    write_item(&reg, "SKILL.md", "dep", "");
+
+    common::upskill_cmd(&home)
+        .current_dir(tmp.path())
+        .args([
+            "add",
+            "./reg",
+            ".x",
+            "--as",
+            "alias",
+            "--project",
+            "--claude",
+        ])
+        .assert()
+        .success();
+
+    for name in ["alias", "dep"] {
+        assert!(
+            tmp.path()
+                .join(format!(".claude/skills/{name}/SKILL.md"))
+                .is_file()
+        );
+    }
+    let lock = read_lock(tmp.path());
+    let items = lock["items"].as_array().unwrap();
+    let names: std::collections::BTreeSet<_> = items
+        .iter()
+        .map(|item| item["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["alias", "dep"].into_iter().collect());
+    assert_eq!(required_by(&lock, "skill", "dep"), ["skill:alias"]);
+}
+
+#[test]
 fn add_pulls_preload_skills_as_requires() {
     let tmp = tempfile::TempDir::new().unwrap();
     let home = tmp.path().join("home");
