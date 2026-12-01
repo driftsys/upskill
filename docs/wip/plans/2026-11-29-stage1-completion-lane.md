@@ -40,10 +40,10 @@ default PATH of the agent shell lacks them. Use `cargo test --no-fail-fast` to
 see every failing test binary.
 
 Resume at the first slice in the table below whose state is not a pull request
-number. v0.9.9 was released after slice 5. From slice 6 on, the implementer is
-Copilot CLI with `claude-opus-5.5` and the code reviewer is Copilot CLI with
-`gpt-6.1-sol`, both with the maintainer's az account; a Claude Sonnet seat
-reviews the documentation.
+number. v0.9.9 was released after slice 5. From slice 7 on, the implementer is
+Codex CLI with `gpt-6.2-sol`. The review seats are Copilot CLI with
+`gpt-6.2-sol` (code) and Copilot CLI with `claude-sonnet-5.5` (documentation),
+both with the maintainer's az account (`COPILOT_GITHUB_TOKEN`).
 
 ## Process for each slice
 
@@ -71,8 +71,8 @@ reviews the documentation.
 | 3     | #642                   | Refuse a bundle item that resolves to no item                         | #698    |
 | 4     | #518, #494             | Global hand-shake files, skipped items, case-only rename              | #700    |
 | 5     | #699                   | `update` drops a renamed item (K1, P1)                                | #703    |
-| 6     | #674, #675             | doctor and `remove-mcp` for an MCP record of a bundle that is gone    | Current |
-| 7     | #693, #694, #628       | `update` item filter and `requires` closure                           | Planned |
+| 6     | #674, #675             | doctor and `remove-mcp` for an MCP record of a bundle that is gone    | #707    |
+| 7     | #693, #694, #628       | `update` item filter and `requires` closure                           | Current |
 | 8     | #614, #618             | Exclude handling                                                      | Planned |
 | 9     | #498, #519, #520       | doctor scans: pending paths, stage files, earlier output paths        | Planned |
 | 10    | #483, #486, #493       | Write path (mode bits, hard links, empty directory) and summary lines | Planned |

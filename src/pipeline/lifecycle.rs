@@ -1469,13 +1469,14 @@ fn repair_missing_plugins(
 /// its recorded commit. An entry of the source that `names` did not select
 /// keeps its recorded commit on this path. In an applied source the
 /// reinstall covers the selected entries, the entries that a selected item
-/// requires (from this source or from another one). For a directory source
-/// with recorded bundles, it reinstalls the members of those bundles and the
-/// directly installed items of that source. It also reinstalls each
-/// dependency of that source whose requirers are all absent from the
-/// lockfile (an orphaned dependency, #613), unless a recorded bundle of the
-/// source lists it: a bundle member follows its bundle. It also reinstalls
-/// replacements identified by the rename rule, but no unrelated source item.
+/// requires (from this source or from another one). A directory source with
+/// recorded bundles resolves the bundles and the direct items outside them.
+/// It also requests dependencies outside those bundles whose recorded
+/// requirers are all absent. If the run removes the last requirer, the
+/// dependency is kept while its source still contains it and can be
+/// refreshed on the next update. An item listed by a recorded bundle
+/// follows that bundle. The reinstall also covers replacements selected by
+/// the rename rule.
 /// It applies a kind restriction only when every root bundle of
 /// the source (a recorded bundle that is not a dependency bundle, see below)
 /// has recorded kinds, using their union together with the recorded kinds of
@@ -1485,8 +1486,9 @@ fn repair_missing_plugins(
 /// whose kind is outside the restriction is kept unchanged and is not updated.
 /// If its source is skipped, the entry is reported as skipped too. To update
 /// it, run `upskill add <source> <item>` again. A `.bundle.yaml` source is
-/// reinstalled as a whole. Each reinstalled entry gets the commit of its own source,
-/// unless its update is skipped; any other entry keeps its recorded commit.
+/// reinstalled as a whole, including any orphaned dependencies it still
+/// provides. Each reinstalled entry gets the commit of its own source
+/// unless its update is skipped. Any other entry keeps its recorded commit.
 /// Every source without changes that is not applied, in a run that is not
 /// a dry run and not stopped, a git source or a local path, also gets
 /// `required_by` of every entry refreshed by `record_commit`; on that path
@@ -1630,7 +1632,7 @@ pub fn update(
             }
             let name = e.source_name.as_ref().unwrap_or(&e.name);
             let lists =
-                |b: &&crate::lockfile::LockedBundle| b.source == *label && b.items.contains(name);
+                |b: &&crate::lockfile::LockedBundle| b.source == *label && b.may_list(e.kind, name);
             lock.bundles
                 .iter()
                 .filter(lists)
@@ -1647,7 +1649,7 @@ pub fn update(
             let roots = lock
                 .bundles
                 .iter()
-                .filter(|b| b.source == *label && b.items.contains(name))
+                .filter(|b| b.source == *label && b.may_list(entry.kind, name))
                 .filter_map(|b| dependency_roots.get(&b.name))
                 .flatten()
                 .cloned()
@@ -1820,7 +1822,7 @@ pub fn update(
                                     i.source_name.clone().unwrap_or_else(|| i.name.clone()),
                                 )
                             })
-                            .filter(|(_, name)| bundle.items.contains(name))
+                            .filter(|(kind, name)| bundle.may_list(*kind, name))
                             .collect();
                         (bundle.name.clone(), direct)
                     })
@@ -1837,9 +1839,9 @@ pub fn update(
                             i.source_name.clone().unwrap_or_else(|| i.name.clone()),
                         )
                     })
-                    .filter(|(_, name)| {
+                    .filter(|(kind, name)| {
                         recorded_bundles.iter().any(|b| {
-                            dependency_roots.contains_key(&b.name) && b.items.contains(name)
+                            dependency_roots.contains_key(&b.name) && b.may_list(*kind, name)
                         })
                     })
                     .collect(),
@@ -1865,29 +1867,25 @@ pub fn update(
             // (the `doctor` condition), so that `update` does not remove an
             // orphaned dependency as `no longer in source` (#613). A member of
             // a recorded bundle is left to its bundle by the next filter.
-            let item_filter: Vec<String> =
-                if source_label.ends_with(crate::parse::bundle::BUNDLE_SUFFIX) {
-                    Vec::new()
-                } else if !recorded_bundles.is_empty() {
-                    source_entries
-                        .iter()
-                        .filter(|entry| {
-                            entry.required_by.is_empty() || lock.is_orphaned_dependency(entry)
-                        })
-                        .map(|entry| entry.source_name.as_ref().unwrap_or(&entry.name))
-                        .filter(|name| {
-                            !recorded_bundles
-                                .iter()
-                                .any(|bundle| bundle.items.contains(name))
-                        })
-                        .cloned()
-                        .collect()
-                } else {
-                    source_entries
-                        .iter()
-                        .map(|e| e.source_name.clone().unwrap_or_else(|| e.name.clone()))
-                        .collect()
-                };
+            let item_filter: Vec<_> = if source_label.ends_with(crate::parse::bundle::BUNDLE_SUFFIX)
+            {
+                Vec::new()
+            } else {
+                source_entries
+                    .iter()
+                    .filter_map(|entry| {
+                        let name = entry.source_name.as_ref().unwrap_or(&entry.name);
+                        let requests_item = recorded_bundles.is_empty()
+                            || ((entry.direct
+                                || entry.required_by.is_empty()
+                                || lock.is_orphaned_dependency(entry))
+                                && !recorded_bundles
+                                    .iter()
+                                    .any(|bundle| bundle.may_list(entry.kind, name)));
+                        requests_item.then(|| (entry.kind, name.clone()))
+                    })
+                    .collect()
+            };
 
             // The recorded excludes apply to what the source pulls in, not to
             // an installed item: every installed item of the source is kept,
@@ -2095,6 +2093,19 @@ pub fn update(
                 }
             }
         }
+        // A requirer may disappear later in this run. Protect its
+        // dependencies before any source is applied so source order cannot
+        // turn an orphan advisory into a removal.
+        let planned_removals: std::collections::BTreeSet<String> = prepared_sources
+            .iter()
+            .zip(&plans)
+            .flat_map(|((_, entries, _), plan)| {
+                entries
+                    .iter()
+                    .filter(|entry| !plan.contains(&(entry.kind, entry.name.clone())))
+                    .map(|entry| format!("{}:{}", entry.kind, entry.name))
+            })
+            .collect();
         // The bundles that a prepared resolution reaches: a dependency bundle
         // outside this set is dropped once its root sources are applied.
         let reached_bundles: std::collections::BTreeSet<String> = prepared_sources
@@ -2225,10 +2236,39 @@ pub fn update(
                 all.dedup();
             }
 
+            // The prepare phase may have omitted a dependency whose last
+            // requirer this run removes. Keep it when the source still has it
+            // outside its recorded bundles. Check the current lockfile for
+            // already-applied sources and use the proposed removals to keep
+            // the same dependency when its requirer is considered later.
+            // Its next update can refresh it as an orphan.
+            let retained_dependencies: std::collections::BTreeSet<_> = current
+                .items
+                .iter()
+                .filter(|entry| entry.source == source_label)
+                .filter(|entry| {
+                    let key = (entry.kind, entry.name.clone());
+                    prepared.changes().present.contains(&key) && !new_hashes.contains_key(&key)
+                })
+                .filter(|entry| {
+                    let name = entry.source_name.as_ref().unwrap_or(&entry.name);
+                    !current.bundles.iter().any(|bundle| {
+                        bundle.source == source_label && bundle.may_list(entry.kind, name)
+                    })
+                })
+                .filter(|entry| {
+                    current.is_orphaned_dependency_except(entry, |requirer| {
+                        planned_removals.contains(requirer)
+                    })
+                })
+                .map(|entry| (entry.kind, entry.name.clone()))
+                .collect();
+
             // A blocked replacement keeps the old record and files, so the
             // next update can retry the rename after the conflict is resolved.
             let is_missing = |entry: &crate::lockfile::LockedItem| {
-                !new_hashes.contains_key(&(entry.kind, entry.name.clone()))
+                let key = (entry.kind, entry.name.clone());
+                !new_hashes.contains_key(&key) && !retained_dependencies.contains(&key)
             };
             let mut orphan_rules: std::collections::BTreeSet<String> = source_entries
                 .iter()
@@ -2417,6 +2457,7 @@ pub fn update(
                         .iter()
                         .filter(|e| {
                             !blocked_renames.contains(&(e.kind, e.name.clone()))
+                                && !retained_dependencies.contains(&(e.kind, e.name.clone()))
                                 && !preview.items.iter().any(|i| {
                                     i.action == PreviewAction::Skip
                                         && i.kind == e.kind
@@ -2586,6 +2627,8 @@ pub fn update(
                     .unwrap_or(entry);
                 let status = if let Some(files) = skipped.remove(&(kind, entry.name.clone())) {
                     UpdateStatus::SkippedModified { files }
+                } else if retained_dependencies.contains(&(kind, entry.name.clone())) {
+                    UpdateStatus::UpToDate
                 } else if new_hash == recorded.hash && !recorded.pending.is_empty() {
                     UpdateStatus::CompletedInterrupted
                 } else if new_hash == recorded.hash {
@@ -3151,6 +3194,20 @@ mod tests {
         let mut lock = crate::lockfile::Lockfile::new();
         lock.plugins.push(opencode_plugin("gone", "skipped"));
         drop_bundle_plugins(&at, &mut lock, &["gone".to_string()]);
+        assert!(lock.plugins.is_empty());
+        assert!(plugin_uri_listed(&at));
+    }
+
+    #[test]
+    fn drop_bundle_plugins_leaves_an_opencode_uri_owned_only_by_another_client_record() {
+        let (_tmp, at) = project_with_plugin_uri();
+        let mut lock = crate::lockfile::Lockfile::new();
+        let mut plugin = opencode_plugin("gone", "installed");
+        plugin.client = "claude".into();
+        lock.plugins.push(plugin);
+
+        drop_bundle_plugins(&at, &mut lock, &["gone".to_string()]);
+
         assert!(lock.plugins.is_empty());
         assert!(plugin_uri_listed(&at));
     }

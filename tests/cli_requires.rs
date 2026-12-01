@@ -65,6 +65,42 @@ fn add_pulls_same_source_requires_and_records_provenance() {
 }
 
 #[test]
+fn add_and_update_resolve_requires_of_an_explicit_hidden_skill() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let reg = tmp.path().join("reg");
+    fs::create_dir_all(&home).unwrap();
+    write_item(&reg, "SKILL.md", ".x", "requires:\n  skills: [dep]\n");
+    write_item(&reg, "SKILL.md", "dep", "");
+
+    let run = |args: &[&str]| {
+        common::upskill_cmd(&home)
+            .current_dir(tmp.path())
+            .args(args)
+            .args(["--project", "--claude"])
+            .assert()
+            .success();
+        assert!(tmp.path().join(".claude/skills/.x/SKILL.md").is_file());
+        assert!(tmp.path().join(".claude/skills/dep/SKILL.md").is_file());
+        assert_eq!(
+            required_by(&read_lock(tmp.path()), "skill", "dep"),
+            ["skill:.x"]
+        );
+    };
+    run(&["add", "./reg", ".x"]);
+
+    // Add a recorded bundle so the update has to reach dep through .x.
+    fs::write(
+        reg.join("pack.bundle.yaml"),
+        "schema: 1\nname: pack\ndescription: Test bundle.\nitems:\n  skills: [other]\n",
+    )
+    .unwrap();
+    write_item(&reg, "SKILL.md", "other", "");
+    run(&["add", "./reg", "pack"]);
+    run(&["update", "--yes"]);
+}
+
+#[test]
 fn add_pulls_preload_skills_as_requires() {
     let tmp = tempfile::TempDir::new().unwrap();
     let home = tmp.path().join("home");

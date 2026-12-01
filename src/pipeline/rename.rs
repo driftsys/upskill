@@ -13,6 +13,8 @@ use crate::lockfile::{LockedItem, Lockfile};
 pub(super) struct SourceChanges {
     pub renames: Vec<ItemRename>,
     pub unrecorded: Vec<(ItemKind, String)>,
+    /// Recorded identities still present under their source names.
+    pub present: BTreeSet<(ItemKind, String)>,
 }
 
 impl SourceChanges {
@@ -89,9 +91,20 @@ impl SourceChanges {
             .collect();
         unrecorded.sort();
         unrecorded.dedup();
+        let present = entries
+            .iter()
+            .filter(|entry| {
+                let source_name = entry.source_name.as_ref().unwrap_or(&entry.name);
+                available
+                    .iter()
+                    .any(|(kind, name, _)| *kind == entry.kind && name == source_name)
+            })
+            .map(|entry| (entry.kind, entry.name.clone()))
+            .collect();
         Ok(Self {
             renames,
             unrecorded,
+            present,
         })
     }
 }

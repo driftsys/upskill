@@ -139,11 +139,24 @@ pub(super) fn prepare_install(
 pub(super) fn prepare_update_install(
     source: &InstallSource,
     target: &Path,
-    items: &[String],
+    items: &[(ItemKind, String)],
     options: &AddOptions,
     entries: &[LockedItem],
 ) -> Result<PreparedInstall> {
-    prepare(source, target, items, options, Some(entries))
+    let names: Vec<_> = items.iter().map(|(_, name)| name.clone()).collect();
+    prepare(
+        source,
+        target,
+        &names,
+        options,
+        Some(UpdateSelection { items, entries }),
+    )
+}
+
+#[derive(Clone, Copy)]
+struct UpdateSelection<'a> {
+    items: &'a [(ItemKind, String)],
+    entries: &'a [LockedItem],
 }
 
 fn prepare(
@@ -151,7 +164,7 @@ fn prepare(
     target: &Path,
     items: &[String],
     options: &AddOptions,
-    update_entries: Option<&[LockedItem]>,
+    update: Option<UpdateSelection<'_>>,
 ) -> Result<PreparedInstall> {
     let label = source.to_string();
 
@@ -170,6 +183,7 @@ fn prepare(
         scan_source_items(&local_source)?
     };
     let lock = Lockfile::load(target)?;
+    let update_entries = update.map(|selection| selection.entries);
     let mut changes = match update_entries {
         Some(entries) => super::rename::SourceChanges::detect(&local_source, &lock, entries)?,
         None => super::rename::SourceChanges::default(),
@@ -177,15 +191,6 @@ fn prepare(
     changes
         .renames
         .retain(|rename| options.kinds.is_empty() || options.kinds.contains(&rename.kind));
-    // A new name requests only the kind whose missing entry it replaces.
-    let takes_rename_kind = |kind: ItemKind, name: &str| {
-        items.iter().any(|original| original == name)
-            || !changes.renames.iter().any(|rename| rename.name == name)
-            || changes
-                .renames
-                .iter()
-                .any(|rename| rename.kind == kind && rename.name == name)
-    };
     let mut renamed_options = options.clone();
     let mut renamed_items = items.to_vec();
     for rename in &changes.renames {
@@ -249,8 +254,7 @@ fn prepare(
     // whole source).
     let present_items: Vec<String>;
     let mut nothing_left = false;
-    // The `(kind, name)` pairs that only this recovery requests; for a name
-    // that the caller did not request, only these kinds are installed.
+    // The `(kind, name)` pairs requested by recovery of direct items.
     let recovered: BTreeSet<(ItemKind, String)> = vanished_bundles
         .iter()
         .filter_map(|bundle| options.bundle_members.get(bundle))
@@ -258,7 +262,6 @@ fn prepare(
         .chain(&options.direct_requests)
         .cloned()
         .collect();
-    let original_names: BTreeSet<String> = items.iter().cloned().collect();
     let items: &[String] = if options.allow_vanished && !discovery::is_bundle_file(&local_source) {
         let mut seen = BTreeSet::new();
         let wanted: Vec<String> = items
@@ -320,14 +323,48 @@ fn prepare(
         }
     }
 
+    // Explicit requests can name a top-level hidden item that discovery
+    // skipped. Use the same effective names as the closure's source index.
+    let mut available_items = scanned_items;
+    for name in items.iter().filter(|name| name.starts_with('.')) {
+        let dir = local_source.join(name);
+        if dir.file_name().and_then(|leaf| leaf.to_str()) != Some(name.as_str()) {
+            continue;
+        }
+        for kind in [ItemKind::Rule, ItemKind::Skill, ItemKind::Agent] {
+            let path = dir.join(kind.entrypoint_filename());
+            if path.is_file() && discovery::probe_effective_name(&path, kind, name) == *name {
+                available_items.push((kind, name.clone()));
+            }
+        }
+    }
+
+    // A positional name in add can request several kinds. Update requests
+    // specific kinds so that a same-named member of another kind follows
+    // its bundle. Renames and recovery can add to this request.
+    let requested_kinds: BTreeSet<_> = update
+        .into_iter()
+        .flat_map(|selection| selection.items)
+        .chain(&recovered)
+        .map(|(kind, name)| (*kind, name.as_str()))
+        .chain(
+            changes
+                .renames
+                .iter()
+                .map(|rename| (rename.kind, rename.name.as_str())),
+        )
+        .collect();
+    let takes_requested_kind = |kind: ItemKind, name: &str| {
+        update.is_none() || items.is_empty() || requested_kinds.contains(&(kind, name))
+    };
+
     // -- `requires` dependency closure (same- and cross-source) --
-    // The directly-requested item set, keyed on effective names from
-    // `scan_source_items` and respecting the `items` filter and excludes.
+    // Use effective names and respect the item filter and excludes.
     // Bundle-file sources resolve their own items, so the item-level
     // closure is skipped for them.
     let requested: Vec<(ItemKind, String)> = {
         let mut seen = BTreeSet::new();
-        scanned_items
+        available_items
             .iter()
             .filter(|(_, n)| !options.excludes.contains(n))
             .filter(|(kind, _)| {
@@ -335,17 +372,7 @@ fn prepare(
                 kinds.is_empty() || kinds.contains(kind)
             })
             .filter(|(_, n)| items.is_empty() || items.contains(n))
-            .filter(|(kind, name)| takes_rename_kind(*kind, name))
-            .filter(|(kind, n)| {
-                // In `update`, `original_names` and the recovered names do not
-                // overlap: every recovered name is listed by a recorded bundle
-                // of the source, and the item filter of `update` leaves those
-                // names out. The first term only states the rule for a name
-                // that the caller requested.
-                original_names.contains(n)
-                    || !recovered.iter().any(|(_, name)| name == n)
-                    || recovered.contains(&(*kind, n.clone()))
-            })
+            .filter(|(kind, name)| takes_requested_kind(*kind, name))
             .filter(|(kind, name)| seen.insert((*kind, name.clone())))
             .map(|(kind, name)| (*kind, name.clone()))
             .collect()
@@ -359,17 +386,10 @@ fn prepare(
     // zero items). Bundle-file sources own their own resolution too.
     let defer_to_name_resolution = !items.is_empty()
         && !discovery::is_bundle_file(&local_source)
-        // In `update`, an empty `requested` gives an empty plan on the closure
-        // path too, for the inputs that the tests cover. This is not proven
-        // when `closure_source_kinds` is narrower than `kinds`. The condition
-        // is kept so that both commands take the same path.
-        && (requested.is_empty()
-            // A name that the scan does not list but that names an item
-            // directory (a hidden one, installed by name): only the name
-            // resolution reads it.
+        && ((requested.is_empty() && update.is_none())
             || items
                 .iter()
-                .any(|n| !scanned_items.iter().any(|(_, scanned)| scanned == n))
+                .any(|n| !available_items.iter().any(|(_, available)| available == n))
             || items
                 .iter()
                 .any(|n| discovery::find_bundle_by_name(&local_source, n).is_some()));
@@ -509,7 +529,7 @@ fn prepare(
         }
     } else {
         let mut seen = BTreeSet::new();
-        let incoming: Vec<(ItemKind, String)> = scanned_items
+        let incoming: Vec<(ItemKind, String)> = available_items
             .iter()
             .filter(|(_, n)| !options.excludes.contains(n))
             .filter(|(kind, _)| entry_names.takes(*kind))
@@ -635,27 +655,17 @@ fn prepare(
             &entry_names,
             options.scope,
         )?;
-        // The name resolution installs every kind of a name. For a name that
-        // only the recovery of `update` requests, keep the recorded kinds.
-        if options.allow_vanished {
-            // `name` is the installed name, so an aliased item that the
-            // caller requested matches neither set and is kept by the
-            // `recovered` term. The `original_names` term never decides
-            // today (see the note in `requested`).
-            let restricted = |kind: ItemKind, name: &str| {
-                !original_names.contains(name)
-                    && recovered.iter().any(|(_, n)| n == name)
-                    && !recovered.contains(&(kind, name.to_string()))
-            };
-            resolved.items.retain(|i| !restricted(i.kind, &i.name));
-            resolved.planned.retain(|p| !restricted(p.kind, &p.name));
+        if update.is_some() {
+            resolved.planned.retain(|item| {
+                takes_requested_kind(item.kind, item.source_name.as_deref().unwrap_or(&item.name))
+            });
+            resolved.items.retain(|item| {
+                resolved
+                    .planned
+                    .iter()
+                    .any(|planned| planned.kind == item.kind && planned.name == item.name)
+            });
         }
-        resolved
-            .items
-            .retain(|item| takes_rename_kind(item.kind, &item.name));
-        resolved
-            .planned
-            .retain(|item| takes_rename_kind(item.kind, &item.name));
         resolved
     };
 
@@ -706,7 +716,7 @@ fn prepare(
     // with an excluded name are the ones it does not take.
     if items.is_empty() {
         excluded.extend(
-            scanned_items
+            available_items
                 .iter()
                 .filter(|(_, n)| options.excludes.contains(n))
                 .filter(|(kind, _)| options.kinds.is_empty() || options.kinds.contains(kind))
@@ -1359,7 +1369,15 @@ impl PreparedInstall {
                 };
                 lock.upsert_bundle(crate::lockfile::LockedBundle {
                     required_by,
-                    kinds: options.kinds.clone(),
+                    kinds: match existing {
+                        Some(existing)
+                            if options.keep_recorded_requirers
+                                && existing.source == rb.source_label =>
+                        {
+                            existing.kinds.clone()
+                        }
+                        _ => options.kinds.clone(),
+                    },
                     name: rb.bundle.name.clone(),
                     source: rb.source_label.clone(),
                     git_ref: rb.git_ref.clone(),
