@@ -1989,3 +1989,82 @@ fn add_of_a_bundle_file_fails_when_a_kind_directory_of_the_registry_is_unreadabl
     assert!(!target.join(".upskill-lock.json").exists(), "no lockfile");
     assert!(!target.join(".claude").exists(), "no client output");
 }
+
+/// Run `add` with a fake `copilot` on `PATH`. `marketplace add` fails as
+/// Copilot CLI 1.0.119 does for a registered marketplace, and
+/// `marketplace list` registers `cp-marketplace` from `registered`.
+/// Returns the logged calls and the stderr of `add`.
+#[cfg(unix)]
+fn add_with_registered_copilot_marketplace(registered: &str) -> (String, String) {
+    use std::os::unix::fs::PermissionsExt;
+    let (tmp, home, source, target) = stage_single_item(
+        "r",
+        "RULE.md",
+        "---\nname: r\ndescription: A rule.\n---\nRule body.\n",
+    );
+    write_files(
+        &source,
+        &[(
+            "bundles/bun.bundle.yaml",
+            "schema: 1\nname: bun\ndescription: A bundle.\nitems:\n  rules: [r]\nplugins:\n  cp-plugin:\n    copilot:\n      source: example/plugins\n      marketplace: cp-marketplace\n      plugin: cp-plugin\n",
+        )],
+    );
+    let bin = tmp.path().join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    let script = bin.join("copilot");
+    let log = tmp.path().join("copilot-calls");
+    fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\necho \"$*\" >> \"$COPILOT_LOG\"\nif [ \"$2 $3\" = 'marketplace add' ]; then\n  echo 'Failed to add marketplace: Marketplace \"cp-marketplace\" already registered' >&2\n  exit 1\nfi\nif [ \"$2 $3\" = 'marketplace list' ]; then\n  printf 'Included with GitHub Copilot:\\n  \\342\\227\\206 awesome-copilot (GitHub: github/awesome-copilot)\\n\\nRegistered marketplaces:\\n  \\342\\200\\242 cp-marketplace (GitHub: {registered})\\n'\nfi\nexit 0\n"
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    let path = std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    )))
+    .unwrap();
+    let result = common::upskill_cmd(&home)
+        .current_dir(&target)
+        .env("PATH", path)
+        .env("COPILOT_LOG", &log)
+        .args([
+            "add",
+            source.to_str().unwrap(),
+            "bun",
+            "--project",
+            "--copilot",
+        ])
+        .assert()
+        .success();
+    (
+        fs::read_to_string(&log).unwrap_or_default(),
+        String::from_utf8_lossy(&result.get_output().stderr).to_string(),
+    )
+}
+
+/// Copilot CLI exits 1 on `plugin marketplace add` when the marketplace is
+/// already registered (#718). When the registered source is the bundle's
+/// source, `add` runs the install step.
+#[cfg(unix)]
+#[test]
+fn add_installs_a_copilot_plugin_whose_marketplace_is_already_registered() {
+    let (calls, stderr) = add_with_registered_copilot_marketplace("example/plugins");
+    assert!(
+        calls.contains("plugin install cp-plugin@cp-marketplace"),
+        "{calls}"
+    );
+    assert!(!stderr.contains("already registered"), "{stderr}");
+}
+
+/// A marketplace name registered from another source is not the bundle's
+/// marketplace: `add` does not install from it and warns with both sources.
+#[cfg(unix)]
+#[test]
+fn add_skips_a_copilot_plugin_whose_marketplace_name_has_another_source() {
+    let (calls, stderr) = add_with_registered_copilot_marketplace("someone/else");
+    assert!(!calls.contains("plugin install"), "{calls}");
+    assert!(stderr.contains("someone/else"), "{stderr}");
+    assert!(stderr.contains("example/plugins"), "{stderr}");
+}

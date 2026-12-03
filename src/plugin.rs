@@ -217,13 +217,41 @@ fn parse_major_version(line: &str) -> Option<u64> {
 }
 
 /// Install a GitHub Copilot CLI plugin via `copilot plugin marketplace add`
-/// followed by `copilot plugin install`. The marketplace-add step is
-/// idempotent. Unlike Claude, Copilot CLI does not support a `--scope` flag.
+/// followed by `copilot plugin install`. A marketplace that is already
+/// registered from the same source is not an error. Unlike Claude, Copilot CLI does not
+/// support a `--scope` flag.
 pub fn install_copilot_plugin(source: &str, marketplace: &str, plugin: &str) -> PluginOutcome {
-    // Step 1: Add marketplace source (idempotent).
+    // Step 1: Add marketplace source. Copilot CLI 1.0.119 exits 1 when the
+    // marketplace is already registered. The install step runs only when
+    // `marketplace list` shows that name registered from `source`; a name
+    // registered from another source would install another plugin.
     let result = run_command("copilot", &["plugin", "marketplace", "add", source]);
     match result {
         PluginOutcome::CliNotFound => return PluginOutcome::CliNotFound,
+        PluginOutcome::Failed {
+            ref stderr,
+            exit_code,
+        } if stderr.contains("already registered") => {
+            let registered = match run_command_output("copilot", &["plugin", "marketplace", "list"])
+            {
+                CommandOutput::Success { stdout } => {
+                    registered_marketplace_source(&stdout, marketplace)
+                }
+                _ => None,
+            };
+            match registered {
+                Some(found) if same_marketplace_source(&found, source) => {}
+                Some(found) => {
+                    return PluginOutcome::Failed {
+                        exit_code,
+                        stderr: format!(
+                            "marketplace \"{marketplace}\" is already registered from {found}, not from {source}"
+                        ),
+                    };
+                }
+                None => return result,
+            }
+        }
         PluginOutcome::Failed { .. } => return result,
         PluginOutcome::Success => {}
         PluginOutcome::ManualInstructions | PluginOutcome::UnsupportedVersion { .. } => {
@@ -235,6 +263,36 @@ pub fn install_copilot_plugin(source: &str, marketplace: &str, plugin: &str) -> 
     // marketplace NAME, not the source.
     let install_ref = format!("{plugin}@{marketplace}");
     run_command("copilot", &["plugin", "install", &install_ref])
+}
+
+/// The source of the marketplace `name` in the output of
+/// `copilot plugin marketplace list`, from a line such as
+/// `  • name (GitHub: owner/repo)`. `None` when no line names it.
+fn registered_marketplace_source(list: &str, name: &str) -> Option<String> {
+    list.lines().find_map(|line| {
+        let rest = line.trim().trim_start_matches(['•', '◆']).trim_start();
+        let detail = rest
+            .strip_prefix(name)?
+            .trim()
+            .strip_prefix('(')?
+            .strip_suffix(')')?;
+        let location = detail
+            .split_once(": ")
+            .map_or(detail, |(_, location)| location);
+        Some(location.trim().to_string())
+    })
+}
+
+/// Compare two marketplace sources: `owner/repo` equals
+/// `https://github.com/owner/repo[.git]`, case ignored.
+fn same_marketplace_source(a: &str, b: &str) -> bool {
+    fn key(source: &str) -> String {
+        let source = source.trim().trim_end_matches('/');
+        let source = source.strip_suffix(".git").unwrap_or(source);
+        let source = source.strip_prefix("https://github.com/").unwrap_or(source);
+        source.to_lowercase()
+    }
+    key(a) == key(b)
 }
 
 // ---------------------------------------------------------------------------
@@ -570,6 +628,34 @@ mod tests {
     fn install_opencode_returns_cli_not_found_when_binary_missing() {
         let result = run_command("nonexistent-opencode-xyz-42", &["plugin", "test-module"]);
         assert_eq!(result, PluginOutcome::CliNotFound);
+    }
+
+    #[test]
+    fn registered_marketplace_source_reads_the_list_line() {
+        let list = "Included with GitHub Copilot:\n  ◆ awesome-copilot (GitHub: github/awesome-copilot)\n\nRegistered marketplaces:\n  • superpowers-marketplace (GitHub: obra/superpowers-marketplace)\n  • metapowers (GitHub: driftsys/metapowers)\n";
+        assert_eq!(
+            registered_marketplace_source(list, "metapowers").as_deref(),
+            Some("driftsys/metapowers")
+        );
+        assert_eq!(
+            registered_marketplace_source(list, "superpowers-marketplace").as_deref(),
+            Some("obra/superpowers-marketplace")
+        );
+        assert_eq!(registered_marketplace_source(list, "meta"), None);
+        assert_eq!(registered_marketplace_source(list, "absent"), None);
+    }
+
+    #[test]
+    fn same_marketplace_source_accepts_github_url_forms() {
+        assert!(same_marketplace_source(
+            "Obra/Superpowers",
+            "https://github.com/obra/superpowers.git"
+        ));
+        assert!(same_marketplace_source(
+            "obra/superpowers",
+            "obra/superpowers/"
+        ));
+        assert!(!same_marketplace_source("obra/superpowers", "someone/else"));
     }
 
     #[test]
