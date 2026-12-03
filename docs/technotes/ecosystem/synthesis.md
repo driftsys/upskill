@@ -94,6 +94,29 @@ links the study with the detail.
 | Release as an APM package                         | APM            | A trial first, then an output adapter of `pack`                                     | [plugin import and export](plugin-import-export.md) |
 | A report of what each release format cannot carry | none           | A rule for every output adapter                                                     | [plugin import and export](plugin-import-export.md) |
 
+## Findings of the upskill audit
+
+The [audit of upskill](upskill.md) read the code on the same criteria. It
+changes four points of this note.
+
+- **The rule format needs no redesign.** upskill already has one canonical
+  activation field, `scope.paths`, with an override per client. The comparison
+  with the `globs` model is done.
+- **The marked section in shared files is not needed.** upskill never writes
+  into `AGENTS.md`, `CLAUDE.md` or `.github/copilot-instructions.md`. This
+  changes when the Codex adapter writes rules into `AGENTS.md`, because Codex
+  has no rules folder. The marked section belongs to the Codex adapter.
+- **The report of loss has two confirmed cases.** A rule with a path scope
+  becomes always active on opencode. Agent tools are dropped for Copilot.
+  Neither is reported. The second can widen the permissions of an agent.
+- **`add` installs no commands and no hooks.** Only a plugin carries them. A
+  consumer who uses `add` gets a part of the mix. This is a gap against goal 1
+  and goal 2.
+
+Smaller findings: `update --check` exits 0 when updates exist, `fmt` has no
+check mode, `remove` leaves two registration entries in the project scope, and
+`requires.version` is not enforced.
+
 ## What is not proposed
 
 - A consumer manifest with a frozen install. Project output is committed, and

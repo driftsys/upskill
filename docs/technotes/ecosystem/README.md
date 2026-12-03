@@ -30,6 +30,8 @@ not record decisions. A decision belongs in an [ADR](../../adr/README.md).
 - [Skill installers and registries](skill-installers.md): `npx skills`,
   `gh skill`, the plugin marketplaces of the clients, and the security
   registries.
+- [upskill](upskill.md): the upskill code, audited on the same criteria as the
+  other tools.
 
 ## Notes per theme
 
