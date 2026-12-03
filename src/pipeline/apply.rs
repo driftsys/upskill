@@ -778,7 +778,7 @@ fn same_case(a: &str, b: &str) -> bool {
 
 /// Existing spelling of a relative path, read component by component.
 /// `canonicalize` does not recover directory-entry case on every platform.
-fn disk_spelling(target: &Path, rel: &Path) -> Result<Option<PathBuf>> {
+pub(super) fn disk_spelling(target: &Path, rel: &Path) -> Result<Option<PathBuf>> {
     if !target.join(rel).try_exists()? {
         return Ok(None);
     }

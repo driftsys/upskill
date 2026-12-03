@@ -492,23 +492,15 @@ pub fn merge_roots(
 }
 
 /// The `<kind>:<name>` of each item that an applied `update` left at the
-/// version of its source: the statuses `Updated`, `UpToDate`,
-/// `CompletedInterrupted` and `Removed`. An item that was skipped, not
+/// version of its source: the statuses that count as a change and
+/// `UpToDate`. An item that was skipped, not
 /// applied, or whose source was skipped is not current. The old name of
 /// an applied rename is also current, so its cached notice is cleared.
 pub fn current_items(report: &UpdateReport) -> Vec<String> {
     report
         .items
         .iter()
-        .filter(|item| {
-            matches!(
-                item.status,
-                UpdateStatus::UpToDate
-                    | UpdateStatus::Updated { .. }
-                    | UpdateStatus::CompletedInterrupted
-                    | UpdateStatus::Removed
-            )
-        })
+        .filter(|item| item.status.is_change() || item.status == UpdateStatus::UpToDate)
         .map(|item| format!("{}:{}", item.kind, item.name))
         .chain(
             report
@@ -1315,6 +1307,12 @@ mod tests {
                     },
                 ),
                 item("completed", UpdateStatus::CompletedInterrupted),
+                item(
+                    "moved",
+                    UpdateStatus::MovedToCurrentLayout {
+                        kept_old_copy: true,
+                    },
+                ),
                 UpdatedItem {
                     kind: ItemKind::Agent,
                     name: "removed".into(),
@@ -1343,6 +1341,7 @@ mod tests {
                 "skill:up-to-date",
                 "skill:updated",
                 "skill:completed",
+                "skill:moved",
                 "agent:removed"
             ])
         );

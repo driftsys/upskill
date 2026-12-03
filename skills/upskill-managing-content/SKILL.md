@@ -117,10 +117,11 @@ for each scope that has updates, for example
 given set of updates once (with `--repeat`, at every run until `upskill update`
 runs), contacts the sources at most once in 24 hours, never fetches or installs,
 and exits 0 in every case after argument parsing. The repeat ends for an item
-when an applied `update` reports it as updated, up to date, completed after an
-interruption, or removed, or applies its rename and clears the old name from the
-cache. A dry run, an `update` that stops with an error, and a modified item that
-`update` skips do not end it. When nothing is new it prints nothing.
+when an applied `update` reports it as updated, moved to the current layout, up
+to date, completed after an interruption, or removed, or applies its rename and
+clears the old name from the cache. A dry run, an `update` that stops with an
+error, and a modified item that `update` skips do not end it. When nothing is
+new it prints nothing.
 
 To set it up, install the `upskill` plugin from the `driftsys/metapowers`
 marketplace: `claude plugin marketplace add driftsys/metapowers`, then
@@ -150,10 +151,10 @@ When you receive the line:
 In Claude Code the line is not printed again for the same set of updates, also
 when the user does not update. In Copilot CLI the line is given to the agent at
 every session start until `upskill update` runs. The repeat ends for an item
-when an applied `update` reports it as updated, up to date, completed after an
-interruption, or removed, or applies its rename and clears the old name from the
-cache. A dry run, an `update` that stops with an error, and a modified item that
-`update` skips do not end it.
+when an applied `update` reports it as updated, moved to the current layout, up
+to date, completed after an interruption, or removed, or applies its rename and
+clears the old name from the cache. A dry run, an `update` that stops with an
+error, and a modified item that `update` skips do not end it.
 
 ### Vendoring a third-party bundle (e.g., superpowers)
 
@@ -173,11 +174,12 @@ install.
 1. Run `upskill remove <item-name>` (or `upskill remove --source <label>` to
    remove every item installed from one source — use the label shown in
    `upskill list` or the lockfile).
-2. `remove` deletes only the files recorded for the item with their recorded
-   hash (a copy with CRLF line endings in place of LF also counts). It keeps
-   each recorded file that you edited, prints `kept modified file: <path>`, and
-   still drops the item from the lockfile. To delete edited files as well, run
-   the command with `--force`.
+2. `remove` deletes files recorded for the item with their recorded hash (a copy
+   with CRLF line endings in place of LF also counts). It also deletes
+   unrecorded upskill temporary files from the item's own output directories. It
+   keeps each recorded file that you edited, prints
+   `kept modified file: <path>`, and still drops the item from the lockfile. To
+   delete edited files as well, run the command with `--force`.
 3. Verify with `upskill list` that the item is gone and `upskill doctor` that
    nothing else depended on it.
 4. Commit the changed lockfile and the deleted per-client files. For each kept
@@ -231,8 +233,22 @@ findings:
   when nothing else of the item would change (see below), otherwise it skips the
   item and exits 1)
 - Lockfile references an item whose source is no longer reachable
-- Orphan per-client files not recorded in the lockfile (a previous install or
-  hand-creation that needs reconciling)
+- Interrupted installs. Rerun the same command to complete them. Paths recorded
+  only in `pending` are listed with their states. For a new item with no
+  completed file record, read those states under `interrupted`.
+- Recorded global Copilot entry files and resources at the earlier paths under
+  `.github/` (`earlier_layout`). Run `upskill update --global` to move unchanged
+  outputs and drop records for missing files. Update keeps edited earlier copies
+  by default. Make unreadable files readable before updating.
+- Unrecorded files at earlier global Copilot paths
+  (`unrecorded_earlier_layout`). Delete them by hand if you no longer need them.
+  upskill leaves them in place.
+- Unreadable paths from an incomplete earlier global Copilot scan
+  (`unreadable_earlier_layout`). Make the paths readable and rerun `doctor`.
+- Stage and exclusion temporary files in recorded output directories
+  (`leftover_files`). Removing an item also deletes these files from its own
+  directories. `remove` keeps these files in shared kind directories or in
+  directories that contain another item's recorded paths.
 - Plugin recorded as installed but missing from the client (uninstalled
   out-of-band → `update` reinstalls it for a source without a kind restriction,
   also in a terminal run for a source whose preview changes nothing; a source
@@ -246,11 +262,9 @@ findings:
 Exits 0 when clean. Exits 1 when drift is found in either scope (missing
 outputs, modified files, unreadable files, stale hashes, orphan entries, missing
 plugins, MCP servers of an installed bundle that are not registered, interrupted
-items: an `add` or `update` that did not complete, which running the same
-command again completes, or `earlier_layout` files: global-scope files at the
-earlier Copilot paths under `.github/`, which `update --global` moves). Skipped
-plugins are warnings only and do not affect the exit code. An item that both
-lockfiles record gets a note, which does not affect the exit code.
+items, recorded earlier global paths, or missing or stale global opencode rule
+entries). Skipped plugins, temporary leftovers, unrecorded earlier global paths,
+incomplete earlier layout scans and items present in both scopes are advisory.
 
 Each client and kind has a support level, which `doctor` prints in the section
 `Support levels:` and `doctor --json` holds under `support`:
@@ -301,10 +315,9 @@ than from this skill.
   did not complete) is shown as a `complete` line, and `update` asks and
   completes it on `y`. `upskill add` skips an item in the same way when a
   destination was edited or was not written by upskill (`add --force` replaces
-  it). For an item with a `files` record in a `schema: 2` lockfile,
-  `upskill doctor` reports each edited file as modified and exits 1. For a
-  `schema: 1` lockfile or an item with an empty `files` record, `doctor` only
-  checks that the entry files exist.
+  it). `upskill doctor` checks the hashes of recorded files and exits 1 for
+  modified files. When an item has neither completed nor pending file records,
+  `doctor` checks whether its entry files exist.
 
 ### Scope
 

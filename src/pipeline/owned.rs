@@ -261,28 +261,51 @@ fn existing_item_files(target: &Path, item: &LockedItem) -> Result<Vec<OwnedFile
 /// relative to `target`. Symbolic links are skipped and not followed. A
 /// file or directory whose name is not UTF-8 is skipped, because the
 /// lockfile cannot record its path exactly.
-fn walk_regular_files(target: &Path, rel: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
+pub(super) fn walk_regular_files(target: &Path, rel: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
+    walk_regular_files_with_errors(target, rel, out, &mut |path, error| {
+        Err(error).with_context(|| format!("reading {}", target.join(path).display()))
+    })
+}
+
+/// Visit the remaining siblings if the error handler returns success.
+pub(super) fn walk_regular_files_with_errors(
+    target: &Path,
+    rel: &Path,
+    out: &mut Vec<PathBuf>,
+    on_error: &mut impl FnMut(&Path, std::io::Error) -> Result<()>,
+) -> Result<()> {
     let dir = target.join(rel);
-    let is_dir = fs::symlink_metadata(&dir)
-        .map(|m| m.file_type().is_dir())
-        .unwrap_or(false);
-    if !is_dir {
-        return Ok(());
-    }
-    let entries = fs::read_dir(&dir).with_context(|| format!("reading {}", dir.display()))?;
+    let entries = match fs::symlink_metadata(&dir) {
+        Ok(meta) if meta.is_dir() => match fs::read_dir(dir) {
+            Ok(entries) => entries,
+            Err(error) => return on_error(rel, error),
+        },
+        Ok(_) => return Ok(()),
+        Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+            return Ok(());
+        }
+        Err(error) => return on_error(rel, error),
+    };
     for entry in entries {
-        let entry = entry.with_context(|| format!("reading {}", dir.display()))?;
-        if entry.file_name().to_str().is_none() {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                on_error(rel, error)?;
+                continue;
+            }
+        };
+        let name = entry.file_name();
+        if name.to_str().is_none() {
             continue;
         }
-        let file_type = entry
-            .file_type()
-            .with_context(|| format!("reading {}", entry.path().display()))?;
-        let child = rel.join(entry.file_name());
-        if file_type.is_dir() {
-            walk_regular_files(target, &child, out)?;
-        } else if file_type.is_file() {
-            out.push(child);
+        let child = rel.join(name);
+        match entry.file_type() {
+            Ok(kind) if kind.is_dir() => {
+                walk_regular_files_with_errors(target, &child, out, on_error)?;
+            }
+            Ok(kind) if kind.is_file() => out.push(child),
+            Ok(_) => {}
+            Err(error) => on_error(&child, error)?,
         }
     }
     Ok(())

@@ -983,13 +983,6 @@ fn run_remove(
         }
     };
 
-    if let RemoveFilter::BySource(label) = &filter {
-        if !yes && !confirm_bulk_remove(label) {
-            eprintln!("aborted");
-            return EXIT_SUCCESS;
-        }
-    }
-
     let at = match resolve_scope(global, project, NoFlag::Global) {
         Ok(at) => at,
         Err(err) => {
@@ -997,6 +990,13 @@ fn run_remove(
             return err.exit_code();
         }
     };
+
+    if let RemoveFilter::BySource(label) = &filter {
+        if !yes && !confirm_bulk_remove(label) {
+            eprintln!("aborted");
+            return EXIT_SUCCESS;
+        }
+    }
 
     print_scope_line(&at);
     match remove(&at, filter, force) {
@@ -1815,13 +1815,14 @@ fn render_item(item: &upskill::pipeline::PreviewItem) -> String {
 }
 
 /// The result line printed after a source was applied: the non-zero counts
-/// of `<n> updated`, `<n> completed`, `<n> removed`, `<n> skipped`,
+/// of `<n> updated`, `<n> moved to the current layout`, `<n> completed`, `<n> removed`, `<n> skipped`,
 /// `<n> modified file(s) kept` and `<n> file(s) changed`, separated by
 /// `, `, or `applied` when every count is 0.
 fn render_result(result: &SourceResult) -> String {
     let mut parts = Vec::new();
     for (n, what) in [
         (result.updated, "updated"),
+        (result.moved, "moved to the current layout"),
         (result.completed, "completed"),
         (result.removed, "removed"),
         (result.skipped, "skipped"),
@@ -1843,7 +1844,7 @@ fn render_result(result: &SourceResult) -> String {
     }
 }
 
-/// The closing summary of a terminal run: the items updated, completed or
+/// The closing summary of a terminal run: the items updated, moved, completed or
 /// removed ([`UpdateReport::changed_items`]) out of the items that the run
 /// covers ([`UpdateReport::items_in_run`]), and the sources applied out of the
 /// sources considered, then ` <k> source(s) not applied.` when a source with
@@ -1894,7 +1895,7 @@ fn closing_summary(report: &UpdateReport) -> String {
 /// no source with changes was declined, no file was kept as a note, no item
 /// was skipped, no source was skipped and no lockfile was adopted;
 /// otherwise the closing summary ([`closing_summary`]), followed by `Changed <n> file(s) written or
-/// deleted` when files changed but no item was updated, completed or
+/// deleted` when files changed but no item was updated, moved, completed or
 /// removed. Without `--quiet` the blocks named the kept and the skipped
 /// files; with `--quiet` it prints each `kept modified file` note and the
 /// `skipped` lines of [`print_skipped`] to stderr. With a skipped item it then prints
@@ -2014,6 +2015,12 @@ fn print_update_report(report: &UpdateReport, dry_run: bool) {
                     style::success(&format!("updated → {}", short(new_hash)))
                 }
             }
+            UpdateStatus::MovedToCurrentLayout {
+                kept_old_copy: true,
+            } => style::success("moved to the current layout (old copy kept)"),
+            UpdateStatus::MovedToCurrentLayout {
+                kept_old_copy: false,
+            } => style::success("moved to the current layout"),
             UpdateStatus::Removed => style::error_label("removed — no longer in source"),
             UpdateStatus::CompletedInterrupted => style::success("completed — interrupted before"),
             UpdateStatus::SkippedModified { .. } => {
@@ -2189,7 +2196,7 @@ fn print_doctor_report(report: &DoctorReport) {
 
     if !report.earlier_layout.is_empty() {
         println!(
-            "{} files at earlier global paths ({} item(s)) — run 'upskill update --global' to move them",
+            "{} recorded earlier global paths ({} item(s))",
             style::error_label("doctor:"),
             report.earlier_layout.len()
         );
@@ -2200,8 +2207,52 @@ fn print_doctor_report(report: &DoctorReport) {
                 style::name(&e.name)
             );
             for path in &e.files {
-                println!("    - {}", style::dim(&path.display().to_string()));
+                let remedy = if e.missing_files.contains(path) {
+                    "missing · run 'upskill update --global' to drop the record"
+                } else if report
+                    .unreadable_files
+                    .iter()
+                    .any(|item| item.files.contains(path))
+                {
+                    "unreadable · make the file readable before running 'upskill update --global'"
+                } else if report
+                    .modified_files
+                    .iter()
+                    .any(|item| item.files.contains(path))
+                {
+                    "modified · 'upskill update --global' will keep the old copy by default"
+                } else {
+                    "run 'upskill update --global' to move the output"
+                };
+                println!("    - {} ({remedy})", path.display());
             }
+        }
+    }
+
+    if !report.unrecorded_earlier_layout.is_empty() {
+        println!(
+            "{} unrecorded files at earlier global paths. upskill does not own these files; delete them by hand if you no longer need them",
+            style::dim("note:")
+        );
+        for path in &report.unrecorded_earlier_layout {
+            println!("    - {}", path.display());
+        }
+    }
+
+    if !report.unreadable_earlier_layout.is_empty() {
+        println!(
+            "{} earlier global path scan was incomplete. Make these paths readable and rerun doctor",
+            style::dim("note:")
+        );
+        for path in &report.unreadable_earlier_layout {
+            println!("    - {}", path.display());
+        }
+    }
+
+    if !report.leftover_files.is_empty() {
+        println!("{} leftover upskill temporary files", style::dim("note:"));
+        for path in &report.leftover_files {
+            println!("    - {}", path.display());
         }
     }
 
@@ -2347,6 +2398,13 @@ fn print_doctor_report(report: &DoctorReport) {
                 style::dim(kind_label(i.kind)),
                 style::name(&i.name)
             );
+            for file in &i.pending_files {
+                let error = file
+                    .error
+                    .as_deref()
+                    .map_or_else(String::new, |error| format!(", {error}"));
+                println!("    - {} ({}{error})", file.path.display(), file.state);
+            }
         }
     }
 

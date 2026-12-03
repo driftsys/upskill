@@ -6,13 +6,35 @@
 //! parent module so consumers `use upskill::pipeline::InstallReport;`
 //! works unchanged.
 
-use serde::Serialize;
-use std::path::PathBuf;
+use serde::{Serialize, Serializer, ser::SerializeSeq};
+use std::path::{Path, PathBuf};
 
 use super::ItemKind;
+use super::owned::rel_to_record;
 use crate::generate::Client;
 use crate::model::PackOnlyKind;
 use crate::scope::Scope;
+
+fn serialize_relative_path<S: Serializer>(path: &Path, serializer: S) -> Result<S::Ok, S::Error> {
+    match rel_to_record(path) {
+        Ok(portable) => serializer.serialize_str(&portable),
+        Err(_) => path.serialize(serializer),
+    }
+}
+
+fn serialize_relative_paths<S: Serializer>(
+    paths: &[PathBuf],
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    let mut list = serializer.serialize_seq(Some(paths.len()))?;
+    for path in paths {
+        match rel_to_record(path) {
+            Ok(portable) => list.serialize_element(&portable)?,
+            Err(_) => list.serialize_element(path)?,
+        }
+    }
+    list.end()
+}
 
 #[derive(Debug, Clone)]
 pub struct InstalledItem {
@@ -507,6 +529,38 @@ pub struct OrphanedMcp {
 pub struct InterruptedItem {
     pub kind: ItemKind,
     pub name: String,
+    /// Paths in the pending journal that have no completed file record.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pending_files: Vec<PendingFile>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PendingFile {
+    #[serde(serialize_with = "serialize_relative_path")]
+    pub path: PathBuf,
+    pub state: PendingFileState,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PendingFileState {
+    Present,
+    Missing,
+    Modified,
+    Unreadable,
+}
+
+impl std::fmt::Display for PendingFileState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Present => "present",
+            Self::Missing => "missing",
+            Self::Modified => "modified",
+            Self::Unreadable => "unreadable",
+        })
+    }
 }
 
 /// A dependency-pulled item whose every requirer is no longer installed.
@@ -519,15 +573,21 @@ pub struct OrphanedDependency {
     pub former_requirers: Vec<String>,
 }
 
-/// Files of one item of the global scope that are still at the paths that a
-/// released version wrote, where the current version writes elsewhere (the
-/// Copilot paths). `upskill update --global` moves them.
+/// Paths of one global item in the Copilot layout that a released version
+/// wrote. `upskill update --global` migrates outputs and drops absent records.
 #[derive(Debug, Clone, Serialize)]
 pub struct EarlierLayoutFile {
     pub kind: ItemKind,
     pub name: String,
-    /// Paths relative to the global scope root.
+    /// All earlier paths, relative to the global scope root.
+    #[serde(serialize_with = "serialize_relative_paths")]
     pub files: Vec<PathBuf>,
+    /// Earlier paths that are no longer present on disk.
+    #[serde(
+        skip_serializing_if = "Vec::is_empty",
+        serialize_with = "serialize_relative_paths"
+    )]
+    pub missing_files: Vec<PathBuf>,
 }
 
 /// An item that the lockfiles of both reported scopes record.
@@ -576,6 +636,21 @@ pub struct DoctorReport {
     /// Files of a global install at the paths of an earlier version. Always
     /// empty for the project scope. Non-empty → `is_clean()` returns false.
     pub earlier_layout: Vec<EarlierLayoutFile>,
+    /// Files at earlier global paths outside the lockfile's coverage.
+    /// Advisory. Always empty for the project scope.
+    #[serde(serialize_with = "serialize_relative_paths")]
+    pub unrecorded_earlier_layout: Vec<PathBuf>,
+    /// Paths that could not be inspected during the earlier global layout scan.
+    /// Advisory. Omitted when the scan encountered no errors.
+    #[serde(
+        skip_serializing_if = "Vec::is_empty",
+        serialize_with = "serialize_relative_paths"
+    )]
+    pub unreadable_earlier_layout: Vec<PathBuf>,
+    /// Stage and exclusion temporary files in recorded output directories.
+    /// Advisory.
+    #[serde(serialize_with = "serialize_relative_paths")]
+    pub leftover_files: Vec<PathBuf>,
     /// Rules installed for opencode whose entry is missing from the global
     /// opencode config. Always empty for the project scope. Non-empty →
     /// `is_clean()` returns false.
@@ -626,7 +701,7 @@ impl DoctorReport {
 pub enum UpdateStatus {
     /// The source of the item was applied, and the source hash of the item
     /// equals the hash recorded in the lockfile entry; the item has no
-    /// `pending` record. The status comes from this hash comparison only:
+    /// `pending` record or detected move from the earlier global layout:
     /// an item reported as up to date can have had files written or
     /// deleted (for example a missing output written again, or the files
     /// of a client that the selection no longer targets deleted) or its
@@ -647,6 +722,9 @@ pub enum UpdateStatus {
         old_hash: Option<String>,
         new_hash: Option<String>,
     },
+    /// At least one earlier global Copilot output was moved to the current
+    /// layout, with the same source hash.
+    MovedToCurrentLayout { kept_old_copy: bool },
     /// The item had an interrupted operation (a non-empty `pending`
     /// record) and its source hash did not change. The operation was
     /// completed: its planned files were written and its `pending` record
@@ -681,10 +759,12 @@ pub enum UpdateStatus {
 impl UpdateStatus {
     /// True for a status that counts as a change of the item in the
     /// summaries of `update`: [`UpdateStatus::Updated`],
-    /// [`UpdateStatus::CompletedInterrupted`], and [`UpdateStatus::Removed`].
+    /// [`UpdateStatus::MovedToCurrentLayout`], [`UpdateStatus::CompletedInterrupted`],
+    /// and [`UpdateStatus::Removed`].
     pub fn is_change(&self) -> bool {
         match self {
             UpdateStatus::Updated { .. }
+            | UpdateStatus::MovedToCurrentLayout { .. }
             | UpdateStatus::CompletedInterrupted
             | UpdateStatus::Removed => true,
             UpdateStatus::UpToDate
@@ -877,6 +957,7 @@ pub enum SourceDecision {
 pub struct SourceResult {
     pub source: String,
     pub updated: usize,
+    pub moved: usize,
     pub completed: usize,
     pub removed: usize,
     /// Modified files that were kept, counted for this source before the
@@ -1074,6 +1155,7 @@ mod tests {
             kind: ItemKind::Skill,
             name: "x".into(),
             files: vec![PathBuf::from(".github/skills/x/SKILL.md")],
+            missing_files: vec![],
         });
         assert!(!report.is_clean());
     }
@@ -1089,6 +1171,7 @@ mod tests {
         dirty.interrupted.push(InterruptedItem {
             kind: ItemKind::Rule,
             name: "x".into(),
+            pending_files: vec![],
         });
         let mut both = DoctorScopes {
             scopes: vec![
@@ -1177,13 +1260,16 @@ mod tests {
     }
 
     #[test]
-    fn is_change_is_true_for_updated_completed_and_removed_only() {
+    fn is_change_is_true_for_updated_moved_completed_and_removed_only() {
         let changes = [
             UpdateStatus::Updated {
                 old_hash: None,
                 new_hash: None,
             },
             UpdateStatus::CompletedInterrupted,
+            UpdateStatus::MovedToCurrentLayout {
+                kept_old_copy: false,
+            },
             UpdateStatus::Removed,
         ];
         for status in &changes {
