@@ -952,6 +952,7 @@ mod tests {
             conflicts: Vec::new(),
             kept_modified: Vec::new(),
             removed_excluded: Vec::new(),
+            exclusion_cleanup_warnings: Vec::new(),
             kept_excluded: Vec::new(),
             excluded: Vec::new(),
             pack_only_skipped: Vec::new(),

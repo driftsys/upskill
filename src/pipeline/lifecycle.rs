@@ -133,14 +133,15 @@ pub fn remove(at: &ScopeRoot, filter: RemoveFilter, force: bool) -> Result<Remov
     remove_items(at, lock, filter, &to_remove, force)
 }
 
-/// Delete the files of exactly the excluded items, keeping the whole item
-/// when any recorded file was modified. The caller drops the removed items'
-/// records when it saves the lockfile. Co-located items and bundles stay.
-pub(super) fn remove_excluded_files(
+/// Move aside the files of exactly the excluded items, keeping the whole
+/// item when any recorded file was modified. Co-located items and bundles
+/// stay. The caller restores the staged files on any pre-save error.
+pub(super) fn stage_excluded_files(
     target: &Path,
     lock: &crate::lockfile::Lockfile,
     is_excluded: impl Fn(&crate::lockfile::LockedItem) -> bool,
     report: &mut super::InstallReport,
+    staged: &mut ExcludedFiles,
 ) -> Result<()> {
     let mut to_remove = Vec::new();
     let mut plans = Vec::new();
@@ -159,13 +160,98 @@ pub(super) fn remove_excluded_files(
     }
     if !to_remove.is_empty() {
         check_removal_outside_sources(target, lock, &to_remove)?;
-        let mut reported = std::collections::BTreeSet::new();
         for plan in plans {
-            execute_removal(target, &plan, &mut reported)?;
+            for rel in plan.delete {
+                staged.move_aside(target, rel)?;
+            }
+            staged.absent.extend(plan.absent);
             report.removed_excluded.push((plan.kind, plan.name));
         }
     }
     Ok(())
+}
+
+#[derive(Default)]
+pub(super) struct ExcludedFiles {
+    moved: std::collections::BTreeMap<PathBuf, PathBuf>,
+    absent: Vec<PathBuf>,
+}
+
+impl ExcludedFiles {
+    fn move_aside(&mut self, target: &Path, rel: PathBuf) -> Result<()> {
+        if self.moved.contains_key(&rel) {
+            return Ok(());
+        }
+        let full = target.join(&rel);
+        let result: Result<()> = (|| {
+            let (file, temporary) = tempfile::Builder::new()
+                .prefix(".upskill-excluded-")
+                .suffix(".tmp")
+                .tempfile_in(full.parent().context("missing parent directory")?)?
+                .keep()?;
+            drop(file);
+            if let Err(err) = fs::rename(&full, &temporary) {
+                let _ = fs::remove_file(temporary);
+                return Err(err.into());
+            }
+            self.moved.insert(rel, temporary);
+            Ok(())
+        })();
+        result.with_context(|| format!("move excluded file {}", full.display()))
+    }
+
+    /// Attempt every restore. If a destination was recreated or a rename
+    /// fails, leave that backup in place and report where to find it.
+    pub(super) fn restore(self, target: &Path, error: anyhow::Error) -> anyhow::Error {
+        let failures: Vec<_> = self
+            .moved
+            .into_iter()
+            .filter_map(|(rel, backup)| {
+                let full = target.join(rel);
+                let result = match fs::symlink_metadata(&full) {
+                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                        fs::rename(&backup, &full)
+                    }
+                    Err(err) => Err(err),
+                    Ok(_) => Err(std::io::Error::other("destination already exists")),
+                };
+                result.err().map(|err| {
+                    format!(
+                        "cannot restore {} from {}: {err}",
+                        full.display(),
+                        backup.display()
+                    )
+                })
+            })
+            .collect();
+        if failures.is_empty() {
+            error
+        } else {
+            error.context(failures.join("\n"))
+        }
+    }
+
+    /// After the save, remaining temporary files are unowned and have no
+    /// entrypoint name. Warn about them and leave them for manual cleanup.
+    pub(super) fn finish(self, target: &Path) -> Vec<String> {
+        let mut warnings = Vec::new();
+        for (rel, backup) in self.moved {
+            match fs::remove_file(&backup) {
+                Ok(()) => prune_empty_parents(target, &rel),
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                    prune_empty_parents(target, &rel);
+                }
+                Err(err) => warnings.push(format!(
+                    "could not delete temporary excluded file {}: {err}",
+                    backup.display()
+                )),
+            }
+        }
+        for rel in self.absent {
+            prune_empty_parents(target, &rel);
+        }
+        warnings
+    }
 }
 
 /// The part of `remove` that runs once the items are selected: check, adopt

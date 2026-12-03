@@ -416,7 +416,6 @@ fn failed_exclude_removal_leaves_the_lockfile_unsaved() {
     for schema in [3, 1] {
         let env = Env::new();
         let reg = env.registry("reg");
-        write_skill(&reg, "a", "", "installed");
         write_skill(&reg, "d", "", "excluded");
         env.run(&["add", s(&reg), "d"]);
         let lock_path = env.consumer().join(".upskill-lock.json");
@@ -436,9 +435,7 @@ fn failed_exclude_removal_leaves_the_lockfile_unsaved() {
             fs::set_permissions(&dir, original).unwrap();
             return;
         }
-        let result = env
-            .command(&["add", s(&reg), "a", "--exclude", "d"])
-            .output();
+        let result = env.command(&["add", s(&reg), "--exclude", "d"]).output();
         fs::set_permissions(&dir, original).unwrap();
         let result = result.unwrap();
 
@@ -453,6 +450,7 @@ fn failed_exclude_removal_leaves_the_lockfile_unsaved() {
         assert!(has_lock_item(&env.lock(), "d"));
         assert!(env.installed("d") && !env.installed("a"));
 
+        write_skill(&reg, "a", "", "installed");
         env.run(&["add", s(&reg), "a", "--exclude", "d"]);
         assert!(!env.installed("d") && env.installed("a"));
         let after = env.lock();
@@ -463,6 +461,215 @@ fn failed_exclude_removal_leaves_the_lockfile_unsaved() {
             assert_eq!(fs::read_to_string(&backup_path).unwrap(), before);
         }
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn failed_exclude_removal_restores_files_already_moved() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let env = Env::new();
+    let reg = env.registry("reg");
+    write_skill(&reg, "d", "", "excluded");
+    let source_refs = reg.join("d/references");
+    fs::create_dir(&source_refs).unwrap();
+    fs::write(source_refs.join("note.md"), "reference\n").unwrap();
+    env.run(&["add", s(&reg), "d"]);
+
+    let lock_path = env.consumer().join(".upskill-lock.json");
+    let before = fs::read(&lock_path).unwrap();
+    let dir = env.consumer().join(".claude/skills/d");
+    let entry = dir.join("SKILL.md");
+    let entry_before = fs::read(&entry).unwrap();
+    let refs = dir.join("references");
+    let original = fs::metadata(&refs).unwrap().permissions();
+    fs::set_permissions(&refs, fs::Permissions::from_mode(0o555)).unwrap();
+    if fs::write(refs.join("write-probe"), "").is_ok() {
+        fs::set_permissions(&refs, original).unwrap();
+        return;
+    }
+    let result = env.command(&["add", s(&reg), "--exclude", "d"]).output();
+    fs::set_permissions(&refs, original).unwrap();
+    let result = result.unwrap();
+
+    assert_eq!(result.status.code(), Some(1), "{result:?}");
+    assert!(result.stdout.is_empty(), "{result:?}");
+    assert!(
+        String::from_utf8_lossy(&result.stderr).contains("d/references/note.md"),
+        "{result:?}"
+    );
+    assert_eq!(fs::read(&lock_path).unwrap(), before);
+    assert_eq!(
+        fs::read(entry).expect("restore the skill entry"),
+        entry_before
+    );
+    assert_eq!(
+        fs::read(dir.join("references/note.md")).unwrap(),
+        b"reference\n"
+    );
+    assert_eq!(fs::read_dir(dir).unwrap().count(), 2);
+}
+
+#[test]
+fn failed_pending_journal_save_leaves_the_excluded_item_in_place() {
+    let env = Env::new();
+    let reg = env.registry("reg");
+    write_skill(&reg, "a", "", "new");
+    write_skill(&reg, "d", "", "excluded");
+    env.run(&["add", s(&reg), "d"]);
+    let lock_path = env.consumer().join(".upskill-lock.json");
+    let before = fs::read(&lock_path).unwrap();
+    fs::create_dir(lock_path.with_extension("json.tmp")).unwrap();
+
+    let result = env
+        .command(&["add", s(&reg), "a", "--exclude", "d"])
+        .assert()
+        .failure()
+        .stderr(predicates::str::contains(".upskill-lock.json.tmp"));
+
+    assert!(result.get_output().stdout.is_empty());
+    assert_eq!(fs::read(&lock_path).unwrap(), before);
+    assert!(env.installed("d") && !env.installed("a"));
+}
+
+#[test]
+fn failed_final_save_restores_an_excluded_item() {
+    let env = Env::new();
+    let reg = env.registry("reg");
+    write_skill(&reg, "d", "", "excluded");
+    env.run(&["add", s(&reg), "d"]);
+    let lock_path = env.consumer().join(".upskill-lock.json");
+    let before = fs::read(&lock_path).unwrap();
+    let stage = lock_path.with_extension("json.tmp");
+    fs::create_dir(&stage).unwrap();
+
+    env.command(&["add", s(&reg), "--exclude", "d"])
+        .assert()
+        .failure()
+        .stderr(predicates::str::contains(".upskill-lock.json.tmp"));
+    assert_eq!(fs::read(&lock_path).unwrap(), before);
+    assert_skill_body(&env, "d", "excluded");
+
+    fs::remove_dir(stage).unwrap();
+    env.run(&["add", s(&reg), "--exclude", "d"]);
+    assert!(!env.installed("d"));
+    assert_eq!(excluded_names(&env.lock()), ["d"]);
+}
+
+#[test]
+fn interruption_before_the_final_save_restores_an_excluded_item() {
+    use upskill::pipeline::{AddOptions, install_with_lockfile_cancellable};
+    use upskill::plugin::PluginScope;
+    use upskill::select::{ClientSelection, SelectedClient};
+    use upskill::source::InstallSource;
+
+    let env = Env::new();
+    let reg = env.registry("reg");
+    write_skill(&reg, "a", "", "new");
+    write_skill(&reg, "d", "", "excluded");
+    env.run(&["add", s(&reg), "d"]);
+    let target = env.consumer();
+    let entry = target.join(".claude/skills/d/SKILL.md");
+    let error = install_with_lockfile_cancellable(
+        &InstallSource::LocalPath(reg.clone()),
+        &target,
+        &["a".into()],
+        PluginScope::Project,
+        &AddOptions {
+            excludes: vec!["d".into()],
+            selection: ClientSelection::restrict(&[SelectedClient::Claude]),
+            ..Default::default()
+        },
+        || !entry.exists(),
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("interrupted"), "{error:#}");
+    assert_skill_body(&env, "d", "excluded");
+    let lock = env.lock();
+    assert!(has_lock_item(&lock, "d"));
+    let a = lock["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["name"] == "a")
+        .unwrap();
+    assert!(!a["pending"].as_array().unwrap().is_empty());
+
+    env.run(&["add", s(&reg), "a", "--exclude", "d"]);
+    assert!(!env.installed("d") && env.installed("a"));
+    assert_eq!(excluded_names(&env.lock()), ["d"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn failed_exclusion_cleanup_warns_and_leaves_an_unowned_temporary_file() {
+    use std::os::unix::fs::PermissionsExt;
+    use upskill::pipeline::{AddOptions, install_with_lockfile_cancellable};
+    use upskill::plugin::PluginScope;
+    use upskill::source::InstallSource;
+
+    let env = Env::new();
+    let reg = env.registry("reg");
+    write_skill(&reg, "d", "", "excluded");
+    env.run(&["add", s(&reg), "d"]);
+    let target = env.consumer();
+    let dir = target.join(".claude/skills/d");
+    let entry = dir.join("SKILL.md");
+    let before = fs::read(&entry).unwrap();
+    let original = fs::metadata(&dir).unwrap().permissions();
+    let read_only = fs::Permissions::from_mode(0o555);
+    fs::set_permissions(&dir, read_only.clone()).unwrap();
+    let may_write = fs::write(dir.join("write-probe"), "").is_ok();
+    fs::set_permissions(&dir, original.clone()).unwrap();
+    if may_write {
+        return;
+    }
+
+    let result = install_with_lockfile_cancellable(
+        &InstallSource::LocalPath(reg.clone()),
+        &target,
+        &[],
+        PluginScope::Project,
+        &AddOptions {
+            excludes: vec!["d".into()],
+            ..Default::default()
+        },
+        || {
+            if !entry.exists() {
+                fs::set_permissions(&dir, read_only.clone()).unwrap();
+            }
+            false
+        },
+    );
+    fs::set_permissions(&dir, original).unwrap();
+    let report = result.unwrap();
+    let files: Vec<_> = fs::read_dir(&dir)
+        .unwrap()
+        .map(|file| file.unwrap().path())
+        .collect();
+    let [temporary] = files.as_slice() else {
+        panic!("expected one temporary file, found {files:?}");
+    };
+    assert_eq!(fs::read(temporary).unwrap(), before);
+    let [warning] = report.exclusion_cleanup_warnings.as_slice() else {
+        panic!(
+            "expected one cleanup warning, found {:?}",
+            report.exclusion_cleanup_warnings
+        );
+    };
+    assert!(warning.contains(s(temporary)), "{warning}");
+    assert!(!has_lock_item(&env.lock(), "d"));
+    let doctor = || {
+        common::upskill_cmd(&env.tmp.path().join("home"))
+            .current_dir(&target)
+            .args(["doctor", "--project"])
+            .assert()
+            .success();
+    };
+    doctor();
+    env.run(&["add", s(&reg), "d"]);
+    doctor();
+    assert!(entry.is_file() && temporary.is_file());
 }
 
 #[test]

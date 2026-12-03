@@ -166,7 +166,9 @@ pub(super) fn apply_plan(
         new_entries,
         keep_unwithheld_edits,
     )?;
-    let outcome = execute_plan(target, lock, planned, decision, new_entries)?;
+    let outcome = execute_plan(target, lock, planned, decision, new_entries, |lock| {
+        lock.save(target)
+    })?;
     if new_entries.is_some() {
         lock.save(target)?;
     }
@@ -573,6 +575,7 @@ pub(super) fn execute_plan(
     planned: &[PlannedItem],
     decision: PlanDecision,
     new_entries: Option<&[LockedItem]>,
+    save_journal: impl FnOnce(&Lockfile) -> Result<()>,
 ) -> Result<ApplyOutcome> {
     let changes = decision.items;
     // Record the planned files of every item that this run changes on disk
@@ -656,7 +659,7 @@ pub(super) fn execute_plan(
             }
         }
         if any_pending {
-            lock.save(target)?;
+            save_journal(lock)?;
         }
     }
 

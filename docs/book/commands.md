@@ -882,15 +882,25 @@ item was modified, `add` removes nothing of the item: its files and its lock
 entry stay, the exclude is recorded, and stderr gets
 `kept — excluded <kind> <name>: <path> was modified` for each modified file. A
 kept item is reported only by these warnings, which `--quiet` still prints.
-`add` removes the excluded files before saving the lockfile or writing the
-planned outputs. If a removal fails, `add` returns an error and leaves the
-lockfile unchanged. On success, the removal and the completed install are
-recorded in the same save. An `--exclude` name that matches no item of the entry
-source and no item that the resolver skipped is a usage error (exit code 2) that
-writes nothing, so the lockfile is unchanged. `add` and `update` print
-`excluded <kind> <name>` on stderr, once for each item that an exclude kept out
-of the run; `--quiet` hides the line, and `update` prints it with `--dry-run`
-too. `doctor` reports nothing about excludes.
+`add` writes the planned outputs after saving any pending records, then moves
+the excluded files to temporary names in their own directories. When it removes
+a global opencode rule, it removes that instruction entry in the same config
+write that registers this run's rules. If a move, that config write, or the
+final lockfile save fails, or if `add` handles an interrupt before that save, it
+restores the moved files and any config it changed for the removal. The lockfile
+retains the excluded items and any pending records already saved. An
+exclusion-only run leaves the lockfile unchanged on failure. The final save
+records the successful removals and the completed install together. `add` then
+deletes the temporary exclusion files. If it cannot delete one, it warns and
+leaves the unowned file for manual cleanup. The cleanup warning does not affect
+the exit status. Later installs and `doctor` ignore the file.
+
+An `--exclude` name that matches no item of the entry source and no item that
+the resolver skipped is a usage error (exit code 2) that writes nothing, so the
+lockfile is unchanged. `add` and `update` print `excluded <kind> <name>` on
+stderr, once for each item that an exclude kept out of the run; `--quiet` hides
+the line, and `update` prints it with `--dry-run` too. `doctor` reports nothing
+about excludes.
 
 A destination that exists and is not a regular file (for example a directory or
 a symbolic link) fails the command before any file of that source is written.
@@ -2074,10 +2084,14 @@ that its source no longer contains is removed by `update` with the rules of
    of the source resource for which the file has the matching read bit), they
    are set to the target, and the other permission bits of the file are left as
    they are. On an error, delete that stage file and stop.
-4. For each written item, set `files` to the planned files and the records of
-   its kept stale files, clear `pending` (so the older `pending` hashes of a
-   planned path are dropped), and save the lockfile with the bundle, plugin and
-   MCP records from the install.
+4. For `add` with removals due to `--exclude`, move the excluded files aside and
+   update the global opencode instruction entries when a removed rule targeted
+   opencode. For each written item, set `files` to the planned files and the
+   records of its kept stale files, clear `pending` (so the older `pending`
+   hashes of a planned path are dropped), and save the lockfile with the bundle,
+   plugin and MCP records from the install. This save also records the excludes
+   and drops the entries of removed excluded items. After the save, delete the
+   files moved aside for exclusions.
 
 If the command fails or is stopped between steps 2 and 4, the lockfile keeps the
 `pending` records. A file that holds the bytes of its `pending` record or of its
@@ -2098,32 +2112,33 @@ scope at the same time are not supported.
 
 A `schema: 1` lockfile is still read. The first `add`, `update` or `remove`
 adopts it before writing planned outputs or removing items with `remove`. An
-`add --exclude` uses adoption in memory for the exclusion and saves it after the
-exclusion succeeds. Adoption keeps a copy of the old lockfile as
-`.upskill-lock.json.v1` (when that file already exists, from an earlier
-adoption, it is kept unchanged and not replaced), records each file that exists
-at the output paths of every installed item with its current hash, saves the
-lockfile as `schema: 3`, and prints the adopted paths to stderr. Adoption cannot
-tell an edited file from one an earlier version wrote. It records two kinds of
-files as unchanged: generated files that were edited before the upgrade, and
-files that were added inside an item directory. The command that adopts them, or
-a later `update`, may replace or delete them, and a later `remove` may delete
-them. Adoption records only the files that exist. For an item that still has at
-least one file, `doctor` therefore no longer reports the other outputs of that
-item that were already missing before adoption. The adopted paths are printed
-also when the command fails after the adoption was saved. `update --dry-run` and
-`doctor` do not adopt, and neither does a `remove` that fails because a name is
-not in the lockfile, or a `remove` that is refused because the source directory
-of another installed item overlaps a file that it would delete, or because the
-recorded local source of an item that stays installed exists and cannot be read.
-An `add` does not adopt when it is refused because a source item overlaps an
-output path of the run or contains a recorded file of an item from another
-source, because an item conflicts with an item installed from another source,
-because two items would install under one name, or because an installed name is
-empty, `.` or `..` or contains a path separator. An `update` refused for one of
-these reasons does not adopt, because it checks every source before it adopts,
-and neither does an `update` whose first source is a directory that resolves to
-no item and no bundle file while the lockfile records items from it.
+`add --exclude` adopts in memory and saves the adoption with the pending journal
+when one is needed, or with the final lockfile save. Adoption keeps a copy of
+the old lockfile as `.upskill-lock.json.v1` (when that file already exists, from
+an earlier adoption, it is kept unchanged and not replaced), records each file
+that exists at the output paths of every installed item with its current hash,
+saves the lockfile as `schema: 3`, and prints the adopted paths to stderr.
+Adoption cannot tell an edited file from one an earlier version wrote. It
+records two kinds of files as unchanged: generated files that were edited before
+the upgrade, and files that were added inside an item directory. The command
+that adopts them, or a later `update`, may replace or delete them, and a later
+`remove` may delete them. Adoption records only the files that exist. For an
+item that still has at least one file, `doctor` therefore no longer reports the
+other outputs of that item that were already missing before adoption. The
+adopted paths are printed also when the command fails after the adoption was
+saved. `update --dry-run` and `doctor` do not adopt, and neither does a `remove`
+that fails because a name is not in the lockfile, or a `remove` that is refused
+because the source directory of another installed item overlaps a file that it
+would delete, or because the recorded local source of an item that stays
+installed exists and cannot be read. An `add` does not adopt when it is refused
+because a source item overlaps an output path of the run or contains a recorded
+file of an item from another source, because an item conflicts with an item
+installed from another source, because two items would install under one name,
+or because an installed name is empty, `.` or `..` or contains a path separator.
+An `update` refused for one of these reasons does not adopt, because it checks
+every source before it adopts, and neither does an `update` whose first source
+is a directory that resolves to no item and no bundle file while the lockfile
+records items from it.
 
 ## Per-client output paths
 

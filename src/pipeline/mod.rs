@@ -226,14 +226,14 @@ fn source_key(label: &str) -> String {
 /// lockfile, writes the plan with one call, then merges the resulting
 /// [`InstallReport`] into `<target>/.upskill-lock.json` via
 /// [`crate::lockfile`], with each item's written files in `files`. The
-/// commit removes items newly excluded by the command before any lockfile
-/// save. It journals planned writes in `pending` before applying them
-/// (see `apply::execute_plan`), then saves the result with the bundles,
-/// plugins, MCP servers and excludes. Existing lockfile entries for the
-/// same `(kind, name)` are
-/// replaced, except that their `required_by` is refreshed
-/// (`prepared::refresh_required_by`), as is `required_by` of every other
-/// entry unless a kind restriction limits the refresh to planned entries.
+/// commit journals planned writes in `pending` before applying them
+/// (see `apply::execute_plan`), then stages the removal of items newly
+/// excluded by the command. The final save records the new items, bundles,
+/// plugins, MCP servers, excludes and removals. Existing lockfile entries
+/// for the same `(kind, name)` are replaced, except that their
+/// `required_by` is refreshed (`prepared::refresh_required_by`), as is
+/// `required_by` of every other entry unless a kind restriction limits the
+/// refresh to planned entries.
 /// Entries installed from a different source are otherwise left in place.
 ///
 /// Unless `options.overwrite` is true, an item with a modified or unowned
@@ -269,6 +269,20 @@ pub fn install_with_lockfile(
     items: &[String],
     plugin_scope: crate::plugin::PluginScope,
     options: &AddOptions,
+) -> Result<InstallReport> {
+    install_with_lockfile_cancellable(source, target, items, plugin_scope, options, || false)
+}
+
+/// Like [`install_with_lockfile`]. When the command supplies exclusions,
+/// check for interruption before staging them and before saving the
+/// completed lockfile.
+pub fn install_with_lockfile_cancellable(
+    source: &InstallSource,
+    target: &Path,
+    items: &[String],
+    plugin_scope: crate::plugin::PluginScope,
+    options: &AddOptions,
+    interrupted: impl Fn() -> bool,
 ) -> Result<InstallReport> {
     if let InstallSource::LocalPath(path) = source {
         let at = crate::scope::ScopeRoot {
@@ -333,7 +347,8 @@ pub fn install_with_lockfile(
         output::RecordedUse::AddReads,
     )?;
     let pack_only_skipped = prepared.pack_only_skipped();
-    let mut report = prepared.commit(target, plugin_scope, own_excludes)?;
+    let mut report =
+        prepared.commit_cancellable(target, plugin_scope, own_excludes, &interrupted)?;
     report.pack_only_skipped = pack_only_skipped;
     Ok(report)
 }
