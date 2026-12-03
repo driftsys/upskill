@@ -218,8 +218,7 @@ fn parse_major_version(line: &str) -> Option<u64> {
 
 /// Install a GitHub Copilot CLI plugin via `copilot plugin marketplace add`
 /// followed by `copilot plugin install`. A marketplace that is already
-/// registered from the same source is not an error (see
-/// [`registered_marketplace_source`]). Unlike Claude, Copilot CLI does not
+/// registered from the same source is not an error. Unlike Claude, Copilot CLI does not
 /// support a `--scope` flag.
 pub fn install_copilot_plugin(source: &str, marketplace: &str, plugin: &str) -> PluginOutcome {
     // Step 1: Add marketplace source. Copilot CLI 1.0.119 exits 1 when the
