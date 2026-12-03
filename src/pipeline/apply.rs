@@ -1934,8 +1934,9 @@ mod pre_check_tests {
         let mut lock = stale_record(".claude/skills/s/notes/a.md", b"old");
         let plan = [planned("s", ".claude/skills/s/notes")];
         let err = apply_plan(tmp.path(), &mut lock, &plan, true, None, false).unwrap_err();
+        // The message uses the platform separator, so match the end of it.
         assert!(
-            format!("{err:#}").contains(".claude/skills/s/notes"),
+            format!("{err:#}").contains("notes is a directory; remove it"),
             "{err:#}"
         );
         assert_eq!(fs::read(dir.join("a.md")).unwrap(), b"old");
