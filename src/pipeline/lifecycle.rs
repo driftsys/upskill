@@ -18,7 +18,7 @@ use crate::scope::{Scope, ScopeRoot};
 
 use super::apply::{
     check_item_records, check_lockfile_records, check_no_item_symlink, check_no_item_symlink_above,
-    deletable, delete_recorded, prune_empty_parents,
+    deletable, delete_recorded, disk_spelling, prune_empty_parents,
 };
 use super::output::{
     RecordedPath, earlier_global_roots, migrated_global_path, output_path, released_output_path,
@@ -26,6 +26,7 @@ use super::output::{
 };
 use super::owned::{
     FileState, adopt_schema1, adopt_schema1_in_memory, classify, walk_regular_files,
+    walk_regular_files_with_errors,
 };
 use super::prepared::prepare_update_install;
 use super::{
@@ -59,7 +60,8 @@ use super::{
 /// exists but cannot be read is handled as a modified file; any other error
 /// while inspecting a recorded path fails the command before any deletion.
 /// Unrecorded stage and exclusion temporary files in the removed items'
-/// own output directories are also deleted. Other unrecorded files are kept.
+/// own output directories are also deleted. Directories shared with another
+/// item's recorded paths and other unrecorded files are kept.
 /// Empty directories are removed up to the kind directory (for example
 /// `.claude/skills`), which stays.
 ///
@@ -276,13 +278,35 @@ fn remove_items(
     let keys: Vec<(ItemKind, String)> =
         to_remove.iter().map(|i| (i.kind, i.name.clone())).collect();
     let recorded = recorded_file_paths(&lock);
+    let resolved_dirs: Vec<_> = lock
+        .items
+        .iter()
+        .flat_map(|item| {
+            item.files.iter().chain(&item.pending).filter_map(|file| {
+                let rel = deletable(&file.path)?;
+                let parent = target.join(rel.parent()?);
+                let dir = parent
+                    .ancestors()
+                    .find_map(|ancestor| ancestor.canonicalize().ok())?;
+                Some((item.kind, item.name.as_str(), dir))
+            })
+        })
+        .collect();
     let leftovers: Vec<_> = to_remove
         .iter()
         .flat_map(|item| {
             // A flat entrypoint's kind directory is shared by other items.
             let dirs = recorded_output_dirs(item)
                 .into_iter()
-                .filter(|dir| dir.components().count() > 2);
+                .filter(|dir| dir.components().count() > 2)
+                .filter(|dir| {
+                    // Client roots and kind directories can alias one another.
+                    target.join(dir).canonicalize().is_ok_and(|dir| {
+                        !resolved_dirs.iter().any(|(kind, name, other)| {
+                            (*kind != item.kind || *name != item.name) && other.starts_with(&dir)
+                        })
+                    })
+                });
             temporary_files(target, dirs, &recorded)
                 .into_iter()
                 .map(|path| RecordedPath {
@@ -910,6 +934,8 @@ fn closure_source_kinds(
 ///   moves unchanged outputs and drops absent paths from the record.
 /// - **unrecorded earlier layout** (advisory) — unowned files under the
 ///   earlier global Copilot kind directories.
+/// - **unreadable earlier layout** (advisory) — paths the earlier global
+///   Copilot scan could not inspect.
 /// - **missing rule entries** — for the global scope only: a rule recorded for
 ///   opencode whose absolute path is not in the `instructions` array of the
 ///   global opencode config. A config that is not strict JSON (for example
@@ -937,7 +963,7 @@ pub fn doctor(at: &ScopeRoot) -> Result<DoctorReport> {
     let dirs: BTreeSet<_> = lock.items.iter().flat_map(recorded_output_dirs).collect();
     report.leftover_files = temporary_files(target, dirs, &recorded);
     let earlier_files = if at.scope == Scope::Global {
-        scan_earlier_global_files(target)
+        scan_earlier_global_files(target, &mut report.unreadable_earlier_layout)
     } else {
         Vec::new()
     };
@@ -1065,16 +1091,42 @@ pub fn doctor(at: &ScopeRoot) -> Result<DoctorReport> {
         // here, see `update --check` and `update --dry-run`.
     }
 
-    let covered: BTreeSet<_> = report
-        .earlier_layout
-        .iter()
-        .flat_map(|item| &item.files)
-        .chain(&report.leftover_files)
-        .collect();
-    report.unrecorded_earlier_layout = earlier_files
-        .into_iter()
-        .filter(|path| !recorded.contains(path) && !covered.contains(path))
-        .collect();
+    if !earlier_files.is_empty() {
+        let earlier_roots: Vec<_> = earlier_global_roots()
+            .map(|root| {
+                let actual = disk_spelling(target, &root)
+                    .ok()
+                    .flatten()
+                    .unwrap_or_else(|| root.clone());
+                (root, actual)
+            })
+            .collect();
+        let covered: BTreeSet<_> = report
+            .earlier_layout
+            .iter()
+            .flat_map(|item| &item.files)
+            .chain(&report.leftover_files)
+            .chain(&recorded)
+            .filter(|path| earlier_roots.iter().any(|(root, _)| path.starts_with(root)))
+            .map(|path| {
+                disk_spelling(target, path)
+                    .ok()
+                    .flatten()
+                    .unwrap_or_else(|| path.clone())
+            })
+            .collect();
+        report.unrecorded_earlier_layout = earlier_files
+            .into_iter()
+            .filter(|path| {
+                // The walk starts at the configured roots and reads the
+                // on-disk spelling of each descendant.
+                !earlier_roots.iter().any(|(root, actual)| {
+                    path.strip_prefix(root)
+                        .is_ok_and(|suffix| covered.contains(&actual.join(suffix)))
+                })
+            })
+            .collect();
+    }
 
     // -- Global opencode rule entries (ADR-0008, issue #581) --
     // A rule installed for opencode in the global scope is listed in the
@@ -1267,14 +1319,26 @@ fn remove_mcp_command(scope: Scope, name: &str, bundle: &str) -> String {
 }
 
 /// Scan the known earlier Copilot directories without following symlinks.
-fn scan_earlier_global_files(target: &Path) -> Vec<PathBuf> {
+fn scan_earlier_global_files(target: &Path, unreadable: &mut Vec<PathBuf>) -> Vec<PathBuf> {
     let mut files = Vec::new();
     for dir in earlier_global_roots() {
         let parent = dir.parent().expect("earlier layout has a client root");
-        if fs::symlink_metadata(target.join(parent)).is_ok_and(|meta| meta.is_dir()) {
-            let _ = walk_regular_files(target, &dir, &mut files);
+        match fs::symlink_metadata(target.join(parent)) {
+            Ok(meta) if meta.is_dir() => {
+                walk_regular_files_with_errors(target, &dir, &mut files, &mut |path, _| {
+                    unreadable.push(path.to_path_buf());
+                    Ok(())
+                })
+                .expect("the scan records all walk errors");
+            }
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                unreadable.push(parent.to_path_buf());
+            }
+            _ => {}
         }
     }
+    unreadable.sort();
+    unreadable.dedup();
     files.sort();
     files.dedup();
     files
@@ -2740,7 +2804,7 @@ pub fn update(
             let moved = if at.scope == Scope::Global {
                 moved_global_items(&install_report, &current)
             } else {
-                BTreeSet::new()
+                BTreeMap::new()
             };
             // Only the actual commit can confirm a replacement: neither a
             // conflict-free preview nor a planned item proves it was recorded.
@@ -2886,10 +2950,12 @@ pub fn update(
                     UpdateStatus::UpToDate
                 } else if new_hash == recorded.hash && !recorded.pending.is_empty() {
                     UpdateStatus::CompletedInterrupted
-                } else if new_hash == recorded.hash && moved.contains(&(kind, entry.name.clone())) {
-                    UpdateStatus::MovedToCurrentLayout
                 } else if new_hash == recorded.hash {
-                    UpdateStatus::UpToDate
+                    moved
+                        .get(&(kind, entry.name.clone()))
+                        .map_or(UpdateStatus::UpToDate, |&kept_old_copy| {
+                            UpdateStatus::MovedToCurrentLayout { kept_old_copy }
+                        })
                 } else {
                     UpdateStatus::Updated {
                         old_hash: recorded.hash.clone(),
@@ -2923,12 +2989,12 @@ pub fn update(
                     Some(entry) if entry.hash == *new_hash && !entry.pending.is_empty() => {
                         UpdateStatus::CompletedInterrupted
                     }
-                    Some(entry)
-                        if entry.hash == *new_hash && moved.contains(&(*kind, name.clone())) =>
-                    {
-                        UpdateStatus::MovedToCurrentLayout
+                    Some(entry) if entry.hash == *new_hash => {
+                        let Some(&kept_old_copy) = moved.get(&(*kind, name.clone())) else {
+                            continue;
+                        };
+                        UpdateStatus::MovedToCurrentLayout { kept_old_copy }
                     }
-                    Some(entry) if entry.hash == *new_hash => continue,
                     _ => UpdateStatus::Updated {
                         old_hash: recorded.and_then(|e| e.hash.clone()),
                         new_hash: new_hash.clone(),
@@ -2965,7 +3031,7 @@ pub fn update(
                 if item.status.is_change() {
                     match item.status {
                         UpdateStatus::Updated { .. } => result.updated += 1,
-                        UpdateStatus::MovedToCurrentLayout => result.moved += 1,
+                        UpdateStatus::MovedToCurrentLayout { .. } => result.moved += 1,
                         UpdateStatus::CompletedInterrupted => result.completed += 1,
                         UpdateStatus::Removed => result.removed += 1,
                         UpdateStatus::UpToDate
@@ -3129,14 +3195,15 @@ fn collect_recorded_local_items(
     )
 }
 
-/// An earlier file that was deleted and still has a planned output at its
-/// corresponding current path is a move. A stale resource removed from the
-/// source or a missing old file does not count.
+/// A move deletes an earlier file with a current counterpart, or writes that
+/// counterpart while keeping the edited old copy. The value indicates whether
+/// an edited old copy with a current counterpart was kept.
 fn moved_global_items(
     report: &super::InstallReport,
     before: &Lockfile,
-) -> BTreeSet<(ItemKind, String)> {
+) -> BTreeMap<(ItemKind, String), bool> {
     let changed: BTreeSet<_> = report.changed.iter().map(PathBuf::as_path).collect();
+    let kept: BTreeSet<_> = report.kept_modified.iter().map(PathBuf::as_path).collect();
     report
         .planned
         .iter()
@@ -3149,17 +3216,20 @@ fn moved_global_items(
                 .items
                 .iter()
                 .find(|entry| entry.kind == item.kind && entry.name == item.name)?;
-            entry
-                .files
-                .iter()
-                .chain(&entry.pending)
-                .any(|file| {
-                    let old = Path::new(&file.path);
-                    changed.contains(old)
-                        && migrated_global_path(item.kind, &item.name, old)
-                            .is_some_and(|new| item.files.iter().any(|file| file.rel == new))
-                })
-                .then_some(key)
+            let mut moved = false;
+            let mut kept_old_copy = false;
+            for file in entry.files.iter().chain(&entry.pending) {
+                let old = Path::new(&file.path);
+                let Some(new) = migrated_global_path(item.kind, &item.name, old) else {
+                    continue;
+                };
+                if item.files.iter().any(|file| file.rel == new) {
+                    let kept_old = kept.contains(old);
+                    moved |= changed.contains(old) || (kept_old && changed.contains(new.as_path()));
+                    kept_old_copy |= kept_old;
+                }
+            }
+            moved.then_some((key, kept_old_copy))
         })
         .collect()
 }

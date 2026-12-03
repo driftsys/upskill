@@ -419,7 +419,9 @@ file at the earlier path when that file is unchanged. An edited file at the
 earlier path is kept by default and named in the output. If the earlier file is
 missing, update drops its earlier path from the record. When at least one file
 moves and the source hash stays the same, update reports the item as
-`moved to the current layout` and counts it as changed:
+`moved to the current layout` and counts it as changed. Writing the new output
+while keeping its edited earlier copy also counts as a move. The item line then
+includes `old copy kept`.
 
 ```text
 Updated 1 of 1 item(s)
@@ -895,16 +897,17 @@ leaves the lockfile unchanged on failure. The final save records the successful
 removals and the completed install together. `add` then deletes the temporary
 exclusion files. If it cannot delete one, it warns and leaves the unowned file
 for manual cleanup. The cleanup warning does not affect the exit status. The
-temporary files are named `.upskill-excluded-*.tmp`. upskill does not delete
-such a file later, and `doctor` does not report it. A leftover file can stop a
-later install of an item at that path. A process that is killed after the move
-and before the final save leaves the moved files under their temporary names:
-the lockfile still records the excluded item, and a later `add --exclude` of
-that item drops the record and leaves the temporary files. The guarantee above
-covers failures before the final save: a hand-shake file write after the save
-can still fail after the removal is recorded. A global `opencode.json` that
-cannot be parsed makes the run fail and restores the files. These limits are
-tracked in #714.
+temporary files are named `.upskill-excluded-*.tmp`. In recorded output
+directories, `doctor` lists them in `leftover_files`, and `remove` cleans them
+up in the removed item's own directories. Leftovers outside those directories
+need manual cleanup. A leftover file can stop a later install of an item at that
+path. A process that is killed after the move and before the final save leaves
+the moved files under their temporary names: the lockfile still records the
+excluded item, and a later `add --exclude` of that item drops the record and
+leaves the temporary files. The guarantee above covers failures before the final
+save: a hand-shake file write after the save can still fail after the removal is
+recorded. A global `opencode.json` that cannot be parsed makes the run fail and
+restores the files. These limits are tracked in #714.
 
 An `--exclude` name that matches no item of the entry source and no item that
 the resolver skipped is a usage error (exit code 2) that writes nothing, so the
@@ -1054,17 +1057,17 @@ The command is quiet by design:
   changes. Nothing else changes.
 - An `upskill update` that applies (not `--dry-run`, `--check` or `--notice`)
   and returns its report, with exit code 0, 1 or 130 (an interrupt), removes
-  from the cached updates of its scope the items that it reports as updated, up
-  to date, completed after an interruption, or removed, and the old names of
-  applied renames, so the notice does not report updates that are already
-  installed. An `update` that stops with an error removes nothing: the items
-  that it had updated stay in the notice until the next check in which every
-  source of the scope answers. A failure to read or write the cache file does
-  not change the result of `update` and prints nothing. When a session-start run
-  of `--notice` and an `update` of the same scope save the cache file at the
-  same time, the notice can list installed updates until the next check in which
-  every source of the scope answers. A check that reaches only some sources
-  keeps such an entry.
+  from the cached updates of its scope the items that it reports as updated,
+  moved to the current layout, up to date, completed after an interruption, or
+  removed, and the old names of applied renames, so the notice does not report
+  updates that are already installed. An `update` that stops with an error
+  removes nothing: the items that it had updated stay in the notice until the
+  next check in which every source of the scope answers. A failure to read or
+  write the cache file does not change the result of `update` and prints
+  nothing. When a session-start run of `--notice` and an `update` of the same
+  scope save the cache file at the same time, the notice can list installed
+  updates until the next check in which every source of the scope answers. A
+  check that reaches only some sources keeps such an entry.
 - It contacts the sources at most once in 24 hours for each scope, with the same
   lookups as `update --check` and a time limit of 5 seconds for all sources.
   Between two lookups, it uses the result of the last one. A lookup that reaches
@@ -1198,18 +1201,20 @@ In the item's own output directories identified by the lockfile, including
 resource subdirectories, `remove` also deletes unrecorded regular files named
 `.upskill-stage-<16 hex digits>` or `.upskill-excluded-*.tmp`. These names are
 reserved for temporary files. `remove` keeps other unrecorded files and
-temporary files in shared kind directories such as `.claude/rules`. It deletes
-item directories left empty and keeps client roots and kind directories. Before
-it deletes anything, `remove` checks the `files` and `pending` records of every
-item in the lockfile of the scope, also the items that it does not remove. A
-recorded path that is outside the layout that upskill writes for its item
-(another item's directory, a path outside the client roots, an absolute path or
-a path with a `..` component) makes `remove` fail with exit code 1. The error
-names the lockfile, the list, the item and the path; no file is deleted. If a
-directory inside the item part of a recorded path (below the kind directory) is
-a symbolic link, `remove` fails before it deletes anything. An item whose
-`files` and `pending` records are both empty has nothing deleted. The lockfile
-entry of every removed item is dropped, including when files were kept.
+temporary files in shared kind directories such as `.claude/rules` or in
+directories that contain another item's recorded paths, including through
+symbolic links. It deletes item directories left empty and keeps client roots
+and kind directories. Before it deletes anything, `remove` checks the `files`
+and `pending` records of every item in the lockfile of the scope, also the items
+that it does not remove. A recorded path that is outside the layout that upskill
+writes for its item (another item's directory, a path outside the client roots,
+an absolute path or a path with a `..` component) makes `remove` fail with exit
+code 1. The error names the lockfile, the list, the item and the path; no file
+is deleted. If a directory inside the item part of a recorded path (below the
+kind directory) is a symbolic link, `remove` fails before it deletes anything.
+An item whose `files` and `pending` records are both empty has nothing deleted.
+The lockfile entry of every removed item is dropped, including when files were
+kept.
 
 Before it deletes anything, and also with `--force`, `remove` fails with exit
 code 1 when the source directory of another installed item, recorded from a
@@ -1436,13 +1441,15 @@ scope. Each scope has the following findings.
   another form are not reported. Causes exit 1.
 - **Earlier layout** (global scope only) — recorded entry files and resources at
   earlier global Copilot paths. Run `upskill update --global` to move unchanged
-  files and drop records for missing earlier files. This bucket includes those
-  missing paths and causes exit 1.
+  files and drop records for missing earlier files. Update keeps edited copies
+  by default. Make an unreadable file readable before updating. This bucket
+  includes missing paths and causes exit 1.
 - **Unrecorded earlier layout** (global scope only) — regular files outside the
   lockfile's coverage under `$HOME/.github/skills`, `$HOME/.github/instructions`
   and `$HOME/.github/agents`. The scan skips symbolic links. upskill does not
   own these files. Delete them by hand if you no longer need them. This finding
-  is advisory.
+  is advisory. The scan lists unreadable paths in a separate advisory and
+  continues scanning the other paths.
 
 `doctor` also prints a note for each item that the lockfiles of both scopes
 record, `note: <kind> <name> is installed in both scopes`. The note does not
@@ -1459,10 +1466,10 @@ Exits 0 when clean, 1 when any drift bucket is non-empty (missing outputs,
 modified files, unreadable files, stale hashes, orphan entries, missing plugins,
 unregistered MCP servers, interrupted items, files at earlier global paths,
 missing rule entries, or stale rule entries). Skipped plugins, unverifiable MCP
-entries, orphaned MCP servers, temporary leftovers and unrecorded earlier paths
-are advisory. `doctor` never fetches; remote-source drift detection is
-`update --check` (a lookup of the remote commit, without a fetch) and
-`update --dry-run` (a fetch and a preview).
+entries, orphaned MCP servers, temporary leftovers, unrecorded earlier paths and
+incomplete earlier layout scans are advisory. `doctor` never fetches;
+remote-source drift detection is `update --check` (a lookup of the remote
+commit, without a fetch) and `update --dry-run` (a fetch and a preview).
 
 Pass `--json` for a stable machine-readable document. Exit code is unchanged.
 The document has one element in `scopes` for each checked scope (also when
@@ -1473,6 +1480,9 @@ list `support`, which holds one object for each client and kind with the keys
 `scopes`; the keys `scope` and `root` come first. `earlier_layout`,
 `unrecorded_earlier_layout` and `leftover_files` are always present. The two
 earlier layout arrays are empty for the project scope.
+`unreadable_earlier_layout` appears when the global scan could not inspect one
+or more paths. These path fields and the paths in `pending_files` are relative
+to the scope root and use forward slashes.
 
 ```json
 {
@@ -1540,6 +1550,7 @@ Each element of `scopes` has these keys besides `scope` and `root`:
       "missing_files": [".github/skills/<name>/SKILL.md"] }
   ],
   "unrecorded_earlier_layout": [".github/agents/local.agent.md"],
+  "unreadable_earlier_layout": [".github/skills/unreadable"],
   "leftover_files": [".claude/skills/<name>/.upskill-stage-0123456789abcdef"],
   "missing_rule_entries": [
     { "name": "...", "client": "opencode",
@@ -2083,15 +2094,18 @@ git source also carries `commit`, the commit of the source at the last `add` or
 delete the recorded files that the new version no longer produces, unless
 another item installed by the same command writes that path, and only when the
 file is unchanged: a modified recorded file is kept and stays in the record. A
-file that the record does not list is never deleted. Before it writes or deletes
-anything, the command (`add`, `update` and `update --dry-run` alike) checks the
-`files` and `pending` records of every item in the lockfile of the scope, also
-the items that it does not select. A recorded path that is outside the layout
-that upskill writes for its item fails the command with exit code 1; the error
-names the lockfile, the list, the item and the path, and no file and no lockfile
-is written or deleted. A file at a path that the new version writes is replaced
-only when it is unchanged, absent or already equal to the new bytes; otherwise
-the item is not written (see [`upskill add`](#upskill-add-source-items) and
+file that the record does not list is kept, with the temporary-file cleanup
+exception described under
+[`upskill remove`](#upskill-remove-name---source-label---force). Before it
+writes or deletes anything, the command (`add`, `update` and `update --dry-run`
+alike) checks the `files` and `pending` records of every item in the lockfile of
+the scope, also the items that it does not select. A recorded path that is
+outside the layout that upskill writes for its item fails the command with exit
+code 1; the error names the lockfile, the list, the item and the path, and no
+file and no lockfile is written or deleted. A file at a path that the new
+version writes is replaced only when it is unchanged, absent or already equal to
+the new bytes; otherwise the item is not written (see
+[`upskill add`](#upskill-add-source-items) and
 [`upskill update`](#upskill-update-name)) unless `--force` is given. An item
 that its source no longer contains is removed by `update` with the rules of
 `remove`. File ownership and temporary file cleanup are described in

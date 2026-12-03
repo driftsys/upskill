@@ -314,6 +314,16 @@ fn global_update_keeps_an_edited_file_at_the_old_path() {
         "edited by the user\n"
     );
     assert!(stderr(&out).contains(OLD[1]) || stdout(&out).contains(OLD[1]));
+    let lock = fs::read_to_string(e.home.join(".upskill-lock.json")).unwrap();
+    assert!(lock.contains(NEW[1]), "{lock}");
+    let text = stdout(&out);
+    assert!(text.contains("Updated 4 of 4 item(s)"), "{text}");
+    assert!(
+        text.lines().any(|line| line.contains("api-conventions")
+            && line.contains("moved to the current layout")
+            && line.contains("old copy kept")),
+        "{text}"
+    );
 }
 
 #[test]
@@ -702,6 +712,8 @@ fn doctor_reports_unrecorded_earlier_global_paths_without_claiming_them() {
         "{report}"
     );
     let text = stdout(&run(&e, &e.outside, &["doctor", "--global"]));
+    #[cfg(windows)]
+    let text = text.replace('\\', "/");
     assert!(
         text.contains(
             "upskill does not own these files; delete them by hand if you no longer need them"
@@ -725,6 +737,133 @@ fn doctor_reports_unrecorded_earlier_global_paths_without_claiming_them() {
 }
 
 #[test]
+fn doctor_does_not_report_differently_cased_recorded_paths_as_unrecorded() {
+    let e = env();
+    released_global_install(&e);
+    let recorded = e.home.join(OLD[0]);
+    let lowercase = recorded.with_file_name("skill.md");
+    let temporary = recorded.with_file_name("case-probe.md");
+    fs::rename(&recorded, &temporary).unwrap();
+    fs::rename(&temporary, &lowercase).unwrap();
+
+    let (code, report) = doctor_json(&e, &e.outside, &["--global"]);
+    assert_eq!(code, Some(1), "{report}");
+    assert!(
+        earlier_layout_files(&report, 0)
+            .iter()
+            .any(|path| path == OLD[0])
+    );
+    let unrecorded = if recorded.exists() {
+        serde_json::json!([])
+    } else {
+        serde_json::json!([".github/skills/create-api-endpoint/skill.md"])
+    };
+    assert_eq!(
+        report["scopes"][0]["unrecorded_earlier_layout"], unrecorded,
+        "{report}"
+    );
+    if recorded.exists() {
+        let kind_dir = e.home.join(".github/skills");
+        let temporary = kind_dir.with_file_name("case-probe");
+        fs::rename(&kind_dir, &temporary).unwrap();
+        fs::rename(&temporary, kind_dir.with_file_name("Skills")).unwrap();
+        let (_, report) = doctor_json(&e, &e.outside, &["--global"]);
+        assert_eq!(
+            report["scopes"][0]["unrecorded_earlier_layout"],
+            serde_json::json!([]),
+            "{report}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn doctor_reports_an_unreadable_earlier_directory_and_scans_its_siblings() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let e = env();
+    let skills = e.home.join(".github/skills");
+    for name in ["first", "second"] {
+        let dir = skills.join(name);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("note.md"), "example").unwrap();
+    }
+    let mut entries = fs::read_dir(&skills).unwrap();
+    // Block the directory that the filesystem returns first so the next
+    // entry is only reported if the scan continues.
+    let blocked_dir = entries.next().unwrap().unwrap().path();
+    let visible_file = entries.next().unwrap().unwrap().path().join("note.md");
+    let blocked = blocked_dir.strip_prefix(&e.home).unwrap().to_str().unwrap();
+    let visible = visible_file
+        .strip_prefix(&e.home)
+        .unwrap()
+        .to_str()
+        .unwrap();
+
+    let permissions = fs::metadata(&blocked_dir).unwrap().permissions();
+    fs::set_permissions(&blocked_dir, fs::Permissions::from_mode(0o000)).unwrap();
+    let unreadable = fs::read_dir(&blocked_dir).is_err();
+    let json = run(&e, &e.outside, &["doctor", "--global", "--json"]);
+    let human = run(&e, &e.outside, &["doctor", "--global"]);
+    fs::set_permissions(&blocked_dir, permissions).unwrap();
+    if !unreadable {
+        return;
+    }
+
+    assert!(json.status.success(), "{}", stderr(&json));
+    let report: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
+    let scope = &report["scopes"][0];
+    assert_eq!(
+        scope["unreadable_earlier_layout"],
+        serde_json::json!([blocked]),
+        "{scope}"
+    );
+    assert_eq!(
+        scope["unrecorded_earlier_layout"],
+        serde_json::json!([visible]),
+        "{scope}"
+    );
+    assert!(human.status.success(), "{}", stderr(&human));
+    let text = stdout(&human);
+    assert!(
+        text.contains("earlier global path scan was incomplete"),
+        "{text}"
+    );
+    assert!(text.contains(blocked), "{text}");
+}
+
+#[test]
+fn doctor_explains_that_update_keeps_a_modified_earlier_resource() {
+    let e = env();
+    let resources = e.source.join("create-api-endpoint/scripts");
+    fs::create_dir(&resources).unwrap();
+    fs::write(resources.join("run.sh"), "echo example\n").unwrap();
+    let install = run(
+        &e,
+        &e.outside,
+        &["add", "--global", e.source.to_str().unwrap()],
+    );
+    assert!(install.status.success(), "{}", stderr(&install));
+    let old = ".github/skills/create-api-endpoint/scripts/run.sh";
+    let new = ".copilot/skills/create-api-endpoint/scripts/run.sh";
+    fs::create_dir_all(e.home.join(old).parent().unwrap()).unwrap();
+    fs::rename(e.home.join(new), e.home.join(old)).unwrap();
+    let lock = e.home.join(".upskill-lock.json");
+    fs::write(&lock, fs::read_to_string(&lock).unwrap().replace(new, old)).unwrap();
+    fs::write(e.home.join(old), "user edit").unwrap();
+
+    let out = run(&e, &e.outside, &["doctor", "--global"]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = stdout(&out);
+    assert!(
+        text.lines().any(|line| line.contains(old)
+            && line.contains("update --global")
+            && line.contains("keep the old copy")),
+        "{text}"
+    );
+}
+
+#[test]
 fn doctor_reports_an_edited_earlier_file_after_its_record_is_removed() {
     let e = env();
     released_global_install(&e);
@@ -741,12 +880,14 @@ fn doctor_reports_an_edited_earlier_file_after_its_record_is_removed() {
         serde_json::json!([OLD[1]]),
         "{report}"
     );
-    let remove_again = run(
+    assert!(e.home.join(NEW[0]).is_file());
+    let remove = run(
         &e,
         &e.outside,
-        &["remove", "--global", "--force", "--source", "local:unknown"],
+        &["remove", "--global", "--force", "create-api-endpoint"],
     );
-    assert!(remove_again.status.success(), "{}", stderr(&remove_again));
+    assert!(remove.status.success(), "{}", stderr(&remove));
+    assert!(!e.home.join(NEW[0]).exists());
     assert_eq!(fs::read_to_string(edited).unwrap(), "user edit");
 }
 

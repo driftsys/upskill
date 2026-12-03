@@ -180,6 +180,23 @@ fn doctor_lists_an_interrupted_new_item_once_even_when_a_file_is_missing() {
 }
 
 #[test]
+fn doctor_json_uses_portable_paths_for_pending_files() {
+    let (tmp, home) = installed();
+    edit_entry(tmp.path(), |entry| {
+        entry["pending"] = entry["files"].clone();
+        entry["pending"][0]["path"] = serde_json::json!(".claude//skills/tool/SKILL.md");
+        entry["files"] = serde_json::json!([]);
+    });
+
+    let report = doctor_json(tmp.path(), &home, 1);
+    assert_eq!(
+        report["interrupted"][0]["pending_files"][0],
+        serde_json::json!({"path": ".claude/skills/tool/SKILL.md", "state": "present"}),
+        "{report}"
+    );
+}
+
+#[test]
 fn doctor_reports_stage_and_exclusion_leftovers_as_advisory() {
     let (tmp, home) = installed();
     let dir = ".claude/skills/tool";
@@ -210,6 +227,8 @@ fn doctor_reports_stage_and_exclusion_leftovers_as_advisory() {
         .assert()
         .success();
     let stdout = String::from_utf8_lossy(&out.get_output().stdout);
+    #[cfg(windows)]
+    let stdout = stdout.replace('\\', "/");
     for path in &leftovers {
         assert!(stdout.contains(path), "{stdout}");
         assert!(tmp.path().join(path).is_file());
@@ -250,6 +269,47 @@ fn remove_cleans_temporary_files_in_the_items_directories() {
     assert!(!claude.parent().unwrap().exists());
     assert!(unrelated.is_file());
     assert!(user_file.is_file());
+}
+
+#[cfg(unix)]
+#[test]
+fn remove_keeps_temporary_files_in_a_directory_shared_through_a_symlink() {
+    let (tmp, home) = installed();
+    let root = tmp.path();
+    let source = entry(root).unwrap()["source"].as_str().unwrap().to_owned();
+    let rule = root.join("rules/tool/RULE.md");
+    fs::create_dir_all(rule.parent().unwrap()).unwrap();
+    fs::write(
+        &rule,
+        "---\nschema: 1\nname: tool\ndescription: A rule\n---\nA rule.\n",
+    )
+    .unwrap();
+    common::upskill_cmd(&home)
+        .current_dir(root)
+        .args(["add", "./rules", "--opencode", "--project"])
+        .assert()
+        .success();
+
+    let kind_dir = root.join(".agents/rules");
+    let skill_dir = root.join(".claude/skills");
+    let rule_output = skill_dir.join("tool/RULE.md");
+    fs::rename(kind_dir.join("tool/RULE.md"), &rule_output).unwrap();
+    fs::remove_dir_all(&kind_dir).unwrap();
+    std::os::unix::fs::symlink(&skill_dir, &kind_dir).unwrap();
+    let shared = skill_dir.join("tool/.upskill-stage-0123456789abcdef");
+    let exclusive = root.join(".github/skills/tool/.upskill-excluded-example.tmp");
+    fs::write(&shared, "shared directory").unwrap();
+    fs::write(&exclusive, "exclusive directory").unwrap();
+
+    common::upskill_cmd(&home)
+        .current_dir(root)
+        .args(["remove", "--project", "--source", &source])
+        .assert()
+        .success();
+    assert!(!skill(root, ".claude").exists());
+    assert!(rule_output.is_file());
+    assert!(!exclusive.exists());
+    assert_eq!(fs::read_to_string(shared).unwrap(), "shared directory");
 }
 
 fn doctor_json(root: &Path, home: &Path, code: i32) -> serde_json::Value {

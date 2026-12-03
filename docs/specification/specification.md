@@ -306,7 +306,9 @@ deletes the file at the earlier path when it is unchanged. An edited file at the
 earlier path is kept by default and named in the output. If an earlier file is
 missing, an applied update drops its earlier path from the record. An item whose
 source hash stays the same and whose output moves gets the status
-`moved to the current layout` and counts as changed:
+`moved to the current layout` and counts as changed. Writing the new output
+while keeping its edited earlier copy also counts as a move. The item line then
+includes `old copy kept`.
 
 ```text
 Updated 1 of 1 item(s)
@@ -687,15 +689,17 @@ the lockfile unchanged. The final save records the removal and the completed
 install together. `add` then deletes the temporary exclusion files. A temporary
 file that cannot be deleted is reported as a warning and left unowned for manual
 cleanup. The warning does not affect the exit status. The temporary files are
-named `.upskill-excluded-*.tmp`. upskill does not delete such a file later, and
-`doctor` does not report it. A leftover file can stop a later install of an item
-at that path. A process that is killed after the move and before the final save
-leaves the moved files under their temporary names: the lockfile still records
-the excluded item, and a later `add --exclude` of that item drops the record and
-leaves the temporary files. The guarantee above covers failures before the final
-save: a hand-shake file write after the save can still fail after the removal is
-recorded. A global `opencode.json` that cannot be parsed makes the run fail and
-restores the files. These limits are tracked in #714.
+named `.upskill-excluded-*.tmp`. In recorded output directories, `doctor` lists
+them in `leftover_files`, and `remove` cleans them up in the removed item's own
+directories. Leftovers outside those directories need manual cleanup. A leftover
+file can stop a later install of an item at that path. A process that is killed
+after the move and before the final save leaves the moved files under their
+temporary names: the lockfile still records the excluded item, and a later
+`add --exclude` of that item drops the record and leaves the temporary files.
+The guarantee above covers failures before the final save: a hand-shake file
+write after the save can still fail after the removal is recorded. A global
+`opencode.json` that cannot be parsed makes the run fail and restores the files.
+These limits are tracked in #714.
 
 An `--exclude` name that matches no item of the entry source and no item that
 the resolver skipped is a usage error (exit code 2) that writes nothing, so the
@@ -916,32 +920,33 @@ directories identified by the lockfile, including resource subdirectories,
 `remove` also deletes unrecorded regular files named
 `.upskill-stage-<16 hex digits>` or `.upskill-excluded-*.tmp`. These names are
 reserved for temporary files. `remove` keeps other unrecorded files and
-temporary files in shared kind directories. Empty item directories are deleted.
-Client roots and kind directories are kept. Before any deletion, `remove` checks
-the `files` and `pending` records of every item in the lockfile of the scope,
-also of items that it does not remove. A recorded path outside the layout that
-upskill writes for its item (the entry file or the resource directory of the
-item, for any client and scope, including the paths of released versions) makes
-`remove` fail with exit code 1; the error names the lockfile, the list, the item
-and the path, and nothing is deleted. Absolute paths and paths with a `..`
-component are outside that layout. A symbolic link in the item part of a
-recorded path's parent directories makes `remove` fail before any deletion. An
-item whose `files` and `pending` records are both empty has no file deleted.
-Before any deletion and before the adoption, also with `--force`, `remove` fails
-with exit code 1 when the source directory of another installed item recorded
-from a local-path source contains a recorded file of an item being removed
-(including a modified file that `remove` keeps), or a temporary file selected
-for deletion. The error names both items and asks to remove the other item
-first. The command leaves the files and lockfile in place. A git source is not
-fetched for this check, only the recorded local sources of the items that stay
-installed are read, such a source that does not exist is skipped, and such a
-source that exists and cannot be read fails `remove` with exit code 1 and an
-error that names its source label, before any deletion. With a `schema: 1`
-lockfile, the recorded files are those that the adoption (§4) would record; the
-check runs before the adoption and saves nothing. The lockfile entry of each
-removed item is dropped. `remove` adopts a `schema: 1` lockfile and prints the
-adoption notice, except when a name is not in the lockfile, which is an error,
-and when the check above refuses it.
+temporary files in shared kind directories or in directories that contain
+another item's recorded paths, including through symbolic links. Empty item
+directories are deleted. Client roots and kind directories are kept. Before any
+deletion, `remove` checks the `files` and `pending` records of every item in the
+lockfile of the scope, also of items that it does not remove. A recorded path
+outside the layout that upskill writes for its item (the entry file or the
+resource directory of the item, for any client and scope, including the paths of
+released versions) makes `remove` fail with exit code 1; the error names the
+lockfile, the list, the item and the path, and nothing is deleted. Absolute
+paths and paths with a `..` component are outside that layout. A symbolic link
+in the item part of a recorded path's parent directories makes `remove` fail
+before any deletion. An item whose `files` and `pending` records are both empty
+has no file deleted. Before any deletion and before the adoption, also with
+`--force`, `remove` fails with exit code 1 when the source directory of another
+installed item recorded from a local-path source contains a recorded file of an
+item being removed (including a modified file that `remove` keeps), or a
+temporary file selected for deletion. The error names both items and asks to
+remove the other item first. The command leaves the files and lockfile in place.
+A git source is not fetched for this check, only the recorded local sources of
+the items that stay installed are read, such a source that does not exist is
+skipped, and such a source that exists and cannot be read fails `remove` with
+exit code 1 and an error that names its source label, before any deletion. With
+a `schema: 1` lockfile, the recorded files are those that the adoption (§4)
+would record; the check runs before the adoption and saves nothing. The lockfile
+entry of each removed item is dropped. `remove` adopts a `schema: 1` lockfile
+and prints the adoption notice, except when a name is not in the lockfile, which
+is an error, and when the check above refuses it.
 
 ### 2.4 `list` / `doctor`
 
@@ -1006,43 +1011,48 @@ and when the check above refuses it.
   earlier Copilot paths (`earlier_layout`). Entry files and resources are
   included. Each item lists every earlier path in `files`. When any are absent,
   it also lists them in `missing_files`. `upskill update --global` moves
-  unchanged outputs and drops absent paths from the record. The scan lists
-  regular files outside the lockfile's coverage under `$HOME/.github/skills`,
-  `$HOME/.github/instructions` and `$HOME/.github/agents` in
-  `unrecorded_earlier_layout`. It skips symbolic links. Those files are advisory
-  and upskill leaves them in place. Delete them by hand if they are no longer
-  needed. Both earlier layout keys are always present in JSON and hold empty
-  arrays in the project scope. The global report also includes rules recorded
-  for opencode whose absolute path is missing from the `instructions` array of
-  the global opencode config (`missing_rule_entries`; `upskill update --global`
-  writes them again, also when the file has no `instructions` array; it cannot
-  repair a file that is not strict JSON or whose `instructions` is not an
-  array), and entries of the form `<home>/.agents/rules/<name>/RULE.md` in that
-  array for a name that the lockfile does not record as an opencode rule
-  (`stale_rule_entries`; for a rule that the lockfile records for other clients,
-  `recorded` is `true` and `upskill update --global` and `upskill add --global`
-  delete the entry; for a name that the lockfile does not record, `recorded` is
-  `false` and the user deletes the entry by hand; entries in another form are
-  not reported). `doctor` also prints a note for each item that the lockfiles of
-  both scopes record; the note does not change the exit code. After the scope
-  reports, `doctor` prints the support level of each client and kind
-  (`Support levels:`; the compiled table in `src/support.rs`, stated in the user
-  guide page "Support levels"); the section does not change the exit code and is
-  not based on a detection of client versions (the plugin check runs
-  `opencode --version` before any `opencode plugin list`, ADR-0008). Exit 0 when
-  clean, 1 when any drift bucket is non-empty, including `earlier_layout`.
-  Skipped plugins, temporary leftovers and unrecorded earlier global paths are
-  advisory. `doctor` compares each recorded path against all of its hashes in
-  `files` and `pending`. Paths outside the client roots, with fewer than three
-  components or with a `..` component are skipped. When neither record contains
-  files, `doctor` checks the per-client entry files. For schema 1 global items
-  it also recognizes resources at their earlier Copilot layout paths. The
-  `interrupted` bucket lists paths recorded only in `pending` under
-  `pending_files`, with a scope-relative `path` and a `state` of `present`,
-  `missing`, `modified` or `unreadable`. Unreadable paths include an `error`
-  string. For a new item without completed file records the pending file
-  findings appear under `interrupted`. An absent earlier-layout record of an
-  existing item is reported under `earlier_layout`.
+  unchanged outputs and drops absent paths from the record. Update keeps edited
+  copies by default. Make an unreadable file readable before updating. The scan
+  lists regular files outside the lockfile's coverage under
+  `$HOME/.github/skills`, `$HOME/.github/instructions` and
+  `$HOME/.github/agents` in `unrecorded_earlier_layout`. Ownership comparisons
+  use the on-disk spelling. The scan skips symbolic links and continues past
+  unreadable paths, which it lists in `unreadable_earlier_layout` when present.
+  Both lists are advisory. upskill leaves the unrecorded files in place. Delete
+  them by hand if they are no longer needed. `earlier_layout` and
+  `unrecorded_earlier_layout` are always present in JSON and hold empty arrays
+  in the project scope. The earlier layout paths, leftover file paths and
+  pending file paths in JSON use forward slashes. The global report also
+  includes rules recorded for opencode whose absolute path is missing from the
+  `instructions` array of the global opencode config (`missing_rule_entries`;
+  `upskill update --global` writes them again, also when the file has no
+  `instructions` array; it cannot repair a file that is not strict JSON or whose
+  `instructions` is not an array), and entries of the form
+  `<home>/.agents/rules/<name>/RULE.md` in that array for a name that the
+  lockfile does not record as an opencode rule (`stale_rule_entries`; for a rule
+  that the lockfile records for other clients, `recorded` is `true` and
+  `upskill update --global` and `upskill add --global` delete the entry; for a
+  name that the lockfile does not record, `recorded` is `false` and the user
+  deletes the entry by hand; entries in another form are not reported). `doctor`
+  also prints a note for each item that the lockfiles of both scopes record; the
+  note does not change the exit code. After the scope reports, `doctor` prints
+  the support level of each client and kind (`Support levels:`; the compiled
+  table in `src/support.rs`, stated in the user guide page "Support levels");
+  the section does not change the exit code and is not based on a detection of
+  client versions (the plugin check runs `opencode --version` before any
+  `opencode plugin list`, ADR-0008). Exit 0 when clean, 1 when any drift bucket
+  is non-empty, including `earlier_layout`. Skipped plugins, temporary leftovers
+  and unrecorded earlier global paths are advisory. `doctor` compares each
+  recorded path against all of its hashes in `files` and `pending`. Paths
+  outside the client roots, with fewer than three components or with a `..`
+  component are skipped. When neither record contains files, `doctor` checks the
+  per-client entry files. For schema 1 global items it also recognizes resources
+  at their earlier Copilot layout paths. The `interrupted` bucket lists paths
+  recorded only in `pending` under `pending_files`, with a scope-relative `path`
+  and a `state` of `present`, `missing`, `modified` or `unreadable`. Unreadable
+  paths include an `error` string. For a new item without completed file records
+  the pending file findings appear under `interrupted`. An absent earlier-layout
+  record of an existing item is reported under `earlier_layout`.
 
 ### 2.5 `new` / `lint` / `fmt`
 

@@ -1895,7 +1895,7 @@ fn closing_summary(report: &UpdateReport) -> String {
 /// no source with changes was declined, no file was kept as a note, no item
 /// was skipped, no source was skipped and no lockfile was adopted;
 /// otherwise the closing summary ([`closing_summary`]), followed by `Changed <n> file(s) written or
-/// deleted` when files changed but no item was updated, completed or
+/// deleted` when files changed but no item was updated, moved, completed or
 /// removed. Without `--quiet` the blocks named the kept and the skipped
 /// files; with `--quiet` it prints each `kept modified file` note and the
 /// `skipped` lines of [`print_skipped`] to stderr. With a skipped item it then prints
@@ -2015,7 +2015,12 @@ fn print_update_report(report: &UpdateReport, dry_run: bool) {
                     style::success(&format!("updated → {}", short(new_hash)))
                 }
             }
-            UpdateStatus::MovedToCurrentLayout => style::success("moved to the current layout"),
+            UpdateStatus::MovedToCurrentLayout {
+                kept_old_copy: true,
+            } => style::success("moved to the current layout (old copy kept)"),
+            UpdateStatus::MovedToCurrentLayout {
+                kept_old_copy: false,
+            } => style::success("moved to the current layout"),
             UpdateStatus::Removed => style::error_label("removed — no longer in source"),
             UpdateStatus::CompletedInterrupted => style::success("completed — interrupted before"),
             UpdateStatus::SkippedModified { .. } => {
@@ -2204,6 +2209,18 @@ fn print_doctor_report(report: &DoctorReport) {
             for path in &e.files {
                 let remedy = if e.missing_files.contains(path) {
                     "missing · run 'upskill update --global' to drop the record"
+                } else if report
+                    .unreadable_files
+                    .iter()
+                    .any(|item| item.files.contains(path))
+                {
+                    "unreadable · make the file readable before running 'upskill update --global'"
+                } else if report
+                    .modified_files
+                    .iter()
+                    .any(|item| item.files.contains(path))
+                {
+                    "modified · 'upskill update --global' will keep the old copy by default"
                 } else {
                     "run 'upskill update --global' to move the output"
                 };
@@ -2218,6 +2235,16 @@ fn print_doctor_report(report: &DoctorReport) {
             style::dim("note:")
         );
         for path in &report.unrecorded_earlier_layout {
+            println!("    - {}", path.display());
+        }
+    }
+
+    if !report.unreadable_earlier_layout.is_empty() {
+        println!(
+            "{} earlier global path scan was incomplete. Make these paths readable and rerun doctor",
+            style::dim("note:")
+        );
+        for path in &report.unreadable_earlier_layout {
             println!("    - {}", path.display());
         }
     }

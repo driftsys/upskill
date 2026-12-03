@@ -6,13 +6,35 @@
 //! parent module so consumers `use upskill::pipeline::InstallReport;`
 //! works unchanged.
 
-use serde::Serialize;
-use std::path::PathBuf;
+use serde::{Serialize, Serializer, ser::SerializeSeq};
+use std::path::{Path, PathBuf};
 
 use super::ItemKind;
+use super::owned::rel_to_record;
 use crate::generate::Client;
 use crate::model::PackOnlyKind;
 use crate::scope::Scope;
+
+fn serialize_relative_path<S: Serializer>(path: &Path, serializer: S) -> Result<S::Ok, S::Error> {
+    match rel_to_record(path) {
+        Ok(portable) => serializer.serialize_str(&portable),
+        Err(_) => path.serialize(serializer),
+    }
+}
+
+fn serialize_relative_paths<S: Serializer>(
+    paths: &[PathBuf],
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    let mut list = serializer.serialize_seq(Some(paths.len()))?;
+    for path in paths {
+        match rel_to_record(path) {
+            Ok(portable) => list.serialize_element(&portable)?,
+            Err(_) => list.serialize_element(path)?,
+        }
+    }
+    list.end()
+}
 
 #[derive(Debug, Clone)]
 pub struct InstalledItem {
@@ -514,6 +536,7 @@ pub struct InterruptedItem {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct PendingFile {
+    #[serde(serialize_with = "serialize_relative_path")]
     pub path: PathBuf,
     pub state: PendingFileState,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -557,9 +580,13 @@ pub struct EarlierLayoutFile {
     pub kind: ItemKind,
     pub name: String,
     /// All earlier paths, relative to the global scope root.
+    #[serde(serialize_with = "serialize_relative_paths")]
     pub files: Vec<PathBuf>,
     /// Earlier paths that are no longer present on disk.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        skip_serializing_if = "Vec::is_empty",
+        serialize_with = "serialize_relative_paths"
+    )]
     pub missing_files: Vec<PathBuf>,
 }
 
@@ -611,9 +638,18 @@ pub struct DoctorReport {
     pub earlier_layout: Vec<EarlierLayoutFile>,
     /// Files at earlier global paths outside the lockfile's coverage.
     /// Advisory. Always empty for the project scope.
+    #[serde(serialize_with = "serialize_relative_paths")]
     pub unrecorded_earlier_layout: Vec<PathBuf>,
+    /// Paths that could not be inspected during the earlier global layout scan.
+    /// Advisory. Omitted when the scan encountered no errors.
+    #[serde(
+        skip_serializing_if = "Vec::is_empty",
+        serialize_with = "serialize_relative_paths"
+    )]
+    pub unreadable_earlier_layout: Vec<PathBuf>,
     /// Stage and exclusion temporary files in recorded output directories.
     /// Advisory.
+    #[serde(serialize_with = "serialize_relative_paths")]
     pub leftover_files: Vec<PathBuf>,
     /// Rules installed for opencode whose entry is missing from the global
     /// opencode config. Always empty for the project scope. Non-empty →
@@ -688,7 +724,7 @@ pub enum UpdateStatus {
     },
     /// At least one earlier global Copilot output was moved to the current
     /// layout, with the same source hash.
-    MovedToCurrentLayout,
+    MovedToCurrentLayout { kept_old_copy: bool },
     /// The item had an interrupted operation (a non-empty `pending`
     /// record) and its source hash did not change. The operation was
     /// completed: its planned files were written and its `pending` record
@@ -728,7 +764,7 @@ impl UpdateStatus {
     pub fn is_change(&self) -> bool {
         match self {
             UpdateStatus::Updated { .. }
-            | UpdateStatus::MovedToCurrentLayout
+            | UpdateStatus::MovedToCurrentLayout { .. }
             | UpdateStatus::CompletedInterrupted
             | UpdateStatus::Removed => true,
             UpdateStatus::UpToDate
@@ -1231,7 +1267,9 @@ mod tests {
                 new_hash: None,
             },
             UpdateStatus::CompletedInterrupted,
-            UpdateStatus::MovedToCurrentLayout,
+            UpdateStatus::MovedToCurrentLayout {
+                kept_old_copy: false,
+            },
             UpdateStatus::Removed,
         ];
         for status in &changes {

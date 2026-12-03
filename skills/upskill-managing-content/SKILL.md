@@ -117,10 +117,11 @@ for each scope that has updates, for example
 given set of updates once (with `--repeat`, at every run until `upskill update`
 runs), contacts the sources at most once in 24 hours, never fetches or installs,
 and exits 0 in every case after argument parsing. The repeat ends for an item
-when an applied `update` reports it as updated, up to date, completed after an
-interruption, or removed, or applies its rename and clears the old name from the
-cache. A dry run, an `update` that stops with an error, and a modified item that
-`update` skips do not end it. When nothing is new it prints nothing.
+when an applied `update` reports it as updated, moved to the current layout, up
+to date, completed after an interruption, or removed, or applies its rename and
+clears the old name from the cache. A dry run, an `update` that stops with an
+error, and a modified item that `update` skips do not end it. When nothing is
+new it prints nothing.
 
 To set it up, install the `upskill` plugin from the `driftsys/metapowers`
 marketplace: `claude plugin marketplace add driftsys/metapowers`, then
@@ -150,10 +151,10 @@ When you receive the line:
 In Claude Code the line is not printed again for the same set of updates, also
 when the user does not update. In Copilot CLI the line is given to the agent at
 every session start until `upskill update` runs. The repeat ends for an item
-when an applied `update` reports it as updated, up to date, completed after an
-interruption, or removed, or applies its rename and clears the old name from the
-cache. A dry run, an `update` that stops with an error, and a modified item that
-`update` skips do not end it.
+when an applied `update` reports it as updated, moved to the current layout, up
+to date, completed after an interruption, or removed, or applies its rename and
+clears the old name from the cache. A dry run, an `update` that stops with an
+error, and a modified item that `update` skips do not end it.
 
 ### Vendoring a third-party bundle (e.g., superpowers)
 
@@ -173,11 +174,12 @@ install.
 1. Run `upskill remove <item-name>` (or `upskill remove --source <label>` to
    remove every item installed from one source — use the label shown in
    `upskill list` or the lockfile).
-2. `remove` deletes only the files recorded for the item with their recorded
-   hash (a copy with CRLF line endings in place of LF also counts). It keeps
-   each recorded file that you edited, prints `kept modified file: <path>`, and
-   still drops the item from the lockfile. To delete edited files as well, run
-   the command with `--force`.
+2. `remove` deletes files recorded for the item with their recorded hash (a copy
+   with CRLF line endings in place of LF also counts). It also deletes
+   unrecorded upskill temporary files from the item's own output directories. It
+   keeps each recorded file that you edited, prints
+   `kept modified file: <path>`, and still drops the item from the lockfile. To
+   delete edited files as well, run the command with `--force`.
 3. Verify with `upskill list` that the item is gone and `upskill doctor` that
    nothing else depended on it.
 4. Commit the changed lockfile and the deleted per-client files. For each kept
@@ -236,14 +238,17 @@ findings:
   completed file record, read those states under `interrupted`.
 - Recorded global Copilot entry files and resources at the earlier paths under
   `.github/` (`earlier_layout`). Run `upskill update --global` to move unchanged
-  outputs and drop records for missing files.
+  outputs and drop records for missing files. Update keeps edited earlier copies
+  by default. Make unreadable files readable before updating.
 - Unrecorded files at earlier global Copilot paths
   (`unrecorded_earlier_layout`). Delete them by hand if you no longer need them.
   upskill leaves them in place.
+- Unreadable paths from an incomplete earlier global Copilot scan
+  (`unreadable_earlier_layout`). Make the paths readable and rerun `doctor`.
 - Stage and exclusion temporary files in recorded output directories
   (`leftover_files`). Removing an item also deletes these files from its own
-  directories. Shared kind directories can contain temporary files from more
-  than one item, so `remove` leaves those files in place.
+  directories. `remove` keeps these files in shared kind directories or in
+  directories that contain another item's recorded paths.
 - Plugin recorded as installed but missing from the client (uninstalled
   out-of-band → `update` reinstalls it for a source without a kind restriction,
   also in a terminal run for a source whose preview changes nothing; a source
@@ -258,8 +263,8 @@ Exits 0 when clean. Exits 1 when drift is found in either scope (missing
 outputs, modified files, unreadable files, stale hashes, orphan entries, missing
 plugins, MCP servers of an installed bundle that are not registered, interrupted
 items, recorded earlier global paths, or missing or stale global opencode rule
-entries). Skipped plugins, temporary leftovers, unrecorded earlier global paths
-and items present in both scopes are advisory.
+entries). Skipped plugins, temporary leftovers, unrecorded earlier global paths,
+incomplete earlier layout scans and items present in both scopes are advisory.
 
 Each client and kind has a support level, which `doctor` prints in the section
 `Support levels:` and `doctor --json` holds under `support`:

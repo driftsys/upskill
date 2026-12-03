@@ -1307,7 +1307,12 @@ mod tests {
                     },
                 ),
                 item("completed", UpdateStatus::CompletedInterrupted),
-                item("moved", UpdateStatus::MovedToCurrentLayout),
+                item(
+                    "moved",
+                    UpdateStatus::MovedToCurrentLayout {
+                        kept_old_copy: true,
+                    },
+                ),
                 UpdatedItem {
                     kind: ItemKind::Agent,
                     name: "removed".into(),
