@@ -39,10 +39,12 @@ default PATH of the agent shell lacks them. Use `cargo test --no-fail-fast` to
 see every failing test binary.
 
 Resume at the first slice in the table below whose state is not a pull request
-number. v0.9.9 was released after slice 5. From slice 7 on, the implementer is
-Codex CLI with `gpt-6.2-sol`. The review seats are Copilot CLI with
-`gpt-6.2-sol` (code) and Copilot CLI with `claude-sonnet-5.5` (documentation),
-both with the maintainer's az account (`COPILOT_GITHUB_TOKEN`).
+number. v0.9.9 was released after slice 5. Release gate: the next release waits
+for #712 item 1 and #714 items 1 and 2 (K1 debt that review pass 2 left open in
+slices 7 and 8). From slice 7 on, the implementer is Codex CLI with
+`gpt-6.2-sol`. The review seats are Copilot CLI with `gpt-6.2-sol` (code) and
+Copilot CLI with `claude-sonnet-5.5` (documentation), both with the maintainer's
+az account (`COPILOT_GITHUB_TOKEN`).
 
 ## Process for each slice
 
@@ -73,8 +75,8 @@ both with the maintainer's az account (`COPILOT_GITHUB_TOKEN`).
 | 6     | #674, #675             | doctor and `remove-mcp` for an MCP record of a bundle that is gone    | #707    |
 | 7     | #693, #694, #628       | `update` item filter and `requires` closure                           | #711    |
 | 8     | #614, #618             | Exclude handling                                                      | #713    |
-| 9     | #498, #519, #520       | doctor scans: pending paths, stage files, earlier output paths        | Current |
-| 10    | #483, #486, #493       | Write path (mode bits, hard links, empty directory) and summary lines | Planned |
+| 9     | #498, #519, #520       | doctor scans: pending paths, stage files, earlier output paths        | #716    |
+| 10    | #483, #486, #493       | Write path (mode bits, hard links, empty directory) and summary lines | Current |
 | 11    | #491, #496, #501       | Line endings, schema-1 adoption, CRLF wording                         | Planned |
 | 12    | #482, #561, #545       | Windows `.\` sources, overlap refusals, opencode plugin removal       | Planned |
 | 13    | #505, #512, #556       | `update` interrupt and message layout                                 | Planned |

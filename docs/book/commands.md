@@ -192,6 +192,10 @@ alongside the rendered item. For rules and agents that render to a flat file
 and the body's relative links are rewritten to match. See
 [format-spec §2.4](format-spec.md).
 
+`Installed <n> files from <source>` counts the item files written, including
+entrypoints and supporting files for each client. The line is omitted when `add`
+writes no item files.
+
 `add` refuses an install when a source item directory is the same as, is inside,
 or contains a path that the install deletes or writes for an item that it
 installs: the entrypoint or the resource directory of that item for any client
@@ -570,15 +574,14 @@ the block has no item line, no `write` line and no vanished-bundle line, it says
 note.
 
 A preview changes something when applying the source writes or deletes a file
-(also a file with the same bytes whose executable bits differ from the target
-executable bits, on Unix: each executable bit of its source resource for which
-the file has the matching read bit; a difference in the other permission bits is
-not a change), changes the lockfile record of an item, completes an interrupted
-item, removes an item, drops the record of a vanished bundle, or creates or
-changes a hand-shake file (`CLAUDE.md` and `.vscode/settings.json` only in the
-project scope). A `skip` line and a `kept modified file` note are not changes. A
-source whose preview changes nothing is printed without a question and is not
-applied.
+(also an owned resource whose bytes are kept and whose executable bits need to
+change on Unix), changes the lockfile record of an item, completes an
+interrupted item, removes an item, drops the record of a vanished bundle, or
+creates or changes a hand-shake file (`CLAUDE.md` and `.vscode/settings.json`
+only in the project scope). A `skip` line and a `kept modified file` note are
+not changes. A source whose preview changes nothing is printed without a
+question and is not applied. The target executable bits are the executable bits
+of the source resource for which the destination has the matching read bits.
 
 The answers to `Apply? [y/N/q]`:
 
@@ -612,11 +615,12 @@ either cause (the item count `<m>` includes the items of these sources), and by
 after `q` or end of input. When no item was updated, moved, completed or removed
 but files were written or deleted (for example the files of a client that the
 flags no longer select), the summary is followed by
-`Changed <n> file(s) written or deleted`. The line
-`everything is up to date — nothing to do` replaces the summary when no source
-was applied, no source with changes was declined, no file was kept with a note,
-no item was skipped, no source was skipped and no `schema: 1` lockfile was
-adopted.
+`Changed <n> file(s) written or deleted` and an indented list of the paths, one
+per line. The line `everything is up to date — nothing to do` replaces the
+summary when no source was applied, no source with changes was declined, no file
+was kept with a note, and no item or source was skipped, provided no paths were
+recorded by a `schema: 1` adoption. When only the adoption records paths, the
+run prints the adoption notice and omits the closing summary.
 
 A terminal run exits with code 1 when an item is skipped in a source that was
 applied or in a source whose preview changes nothing, when a source could not be
@@ -639,17 +643,19 @@ A run with `--yes`, or without a terminal, prints `Updated <n> of <m> item(s)`
 and one status line per item when an item changed or was skipped, files were
 written or deleted, a vanished bundle record was dropped (one
 `bundle <name> removed — no longer in source (<source>)` line per bundle), or a
-lockfile was adopted. A run whose only output is `kept modified file` notes
-prints nothing on stdout. It reports a completed interrupted item as
+source was skipped. A run whose only output is `kept modified file` notes prints
+nothing on stdout. It reports a completed interrupted item as
 `completed — interrupted before` and counts it. `<n>` and `<m>` have the meaning
 of the terminal closing summary; `<m>` can be larger than the number of status
 lines, because a dependency that the plan of a source installs unchanged has no
 status line. When no item was updated, moved, completed or removed, but files
-were written or deleted, it prints `Changed <n> file(s) written or deleted`. It
-prints `everything is up to date — nothing to do` when nothing changed, no item
-was skipped, no source was skipped, no file was kept with a note and no lockfile
-was adopted. `update` prints the plugin results of the plugin step of each
-applied source and of the plugin repair (a recorded plugin that `doctor` reports
+were written or deleted, it prints `Changed <n> file(s) written or deleted` and
+an indented list of the paths, one per line. An update whose only change is an
+adoption that records paths prints the adoption notice without an item summary.
+A run with no changes to report prints
+`everything is up to date — nothing to do`, including when the adoption records
+no paths. `update` prints the plugin results of the plugin step of each applied
+source and of the plugin repair (a recorded plugin that `doctor` reports
 missing, or one recorded as skipped, that the apply did not attempt) with the
 printer of `add`, once per attempted plugin: `Plugins: <n> plugin(s) installed`
 with one line per plugin on stdout, and on stderr, one line per plugin:
@@ -917,26 +923,32 @@ the line, and `update` prints it with `--dry-run` too. `doctor` reports nothing
 about excludes.
 
 A destination that exists and is not a regular file (for example a directory or
-a symbolic link) fails the command before any file of that source is written.
-Two exceptions concern recorded files of the same item that the new version no
-longer contains. A directory at the path of a planned file is accepted when it
-holds at least one file and every file in it, at any depth, is such a recorded
-file; an empty directory, or one that holds an empty subdirectory, fails. A
-regular file where the new version needs a directory is accepted when it is such
-a recorded file. These files are handled as described above: an unchanged one is
-deleted, and a modified one is kept and the item is skipped (with `--force`, it
-is deleted). Three cases are not "before any change": an `update` over several
-sources has already applied the sources it updated before, a `schema: 1`
-lockfile has already been adopted and saved, and when the deletion of a file of
-an item that its source no longer contains fails, the install of that source has
-already been written and saved. A removal that is refused when it is planned (a
-symbolic link above a recorded path, or a recorded path that cannot be
-inspected) fails before the install of that source is written. This applies also
-with `--force`. For `update`, two other cases also fail a source before any file
-of that source is written, in every mode: a directory source that resolves to no
-item and no bundle file while the lockfile records items from it, and a
-hand-shake file that cannot be updated (for example an `opencode.json` whose
-`instructions` is not an array).
+a symbolic link) normally fails the command before any file of that source is
+written. `add` and `update` replace an empty directory with the planned file
+when the path is already in that item's `files` or `pending` record. When a
+directory at a destination is refused, the error says
+`<path> is a directory; remove it, then run the command again`.
+
+A layout change can first delete stale recorded files of the same item and prune
+the directories they leave empty. This also applies when an old resource
+directory becomes a file, provided every entry in the directory tree leads to a
+stale recorded file. The directory's own path can be absent from the item's
+records. A regular file where the new version needs a directory is accepted when
+it is such a stale file. An unchanged stale file is deleted. A modified stale
+file is kept and the item is skipped unless `--force` allows its deletion. If a
+parent directory cannot be created, the error names the destination file. Three
+cases are not "before any change": an `update` over several sources has already
+applied the sources it updated before, a `schema: 1` lockfile has already been
+adopted and saved, and when the deletion of a file of an item that its source no
+longer contains fails, the install of that source has already been written and
+saved. A removal that is refused when it is planned (a symbolic link above a
+recorded path, or a recorded path that cannot be inspected) fails before the
+install of that source is written. This applies also with `--force`. For
+`update`, two other cases also fail a source before any file of that source is
+written, in every mode: a directory source that resolves to no item and no
+bundle file while the lockfile records items from it, and a hand-shake file that
+cannot be updated (for example an `opencode.json` whose `instructions` is not an
+array).
 
 Older installations may record `gitlab:org/repo` or
 `gitlab+gitlab.example.com:org/team/repo:skills/team.bundle.yaml` source labels.
@@ -2122,17 +2134,21 @@ that its source no longer contains is removed by `update` with the rules of
    file written by an earlier command that failed stays recorded. An item that
    writes and deletes nothing gets no `pending` record; when no item gets one,
    the lockfile is not saved in this step.
-3. For each item, delete the stale recorded files, then write each file to a new
-   file `.upskill-stage-<16 hex digits>` in the destination directory, set the
-   mode of the source resource on it (a generated file, which has no such mode,
-   gets the default mode of a new file), and rename it to the destination. A
-   recorded file that is unchanged and already holds the generated bytes, or a
-   CRLF variant of them as described in
-   [`upskill add`](#upskill-add-source-items), is not written; when its
-   executable bits differ from the target executable bits (each executable bit
-   of the source resource for which the file has the matching read bit), they
-   are set to the target, and the other permission bits of the file are left as
-   they are. On an error, delete that stage file and stop.
+3. For each item, delete the stale recorded files, remove any accepted empty
+   directory at a destination, and write each file to a new file
+   `.upskill-stage-<16 hex digits>` in its destination directory. After writing
+   the stage file, copy the existing file's permissions, including its
+   executable bits and any read-only mode. For a case-only rename, read those
+   permissions before deleting the old spelling. A new resource gets the source
+   resource's mode and a new generated file gets the default mode of a new file.
+   The atomic rename makes the destination a separate file. Any hard link to the
+   replaced generated file or copied resource keeps its old content. For an
+   existing file, the planned executable bits apply only when the file already
+   holds the planned bytes or a CRLF variant of them as described in
+   [`upskill add`](#upskill-add-source-items) and is left in place. Each
+   executable bit of the source resource requires the matching read bit in the
+   destination. The other permission bits are preserved. On an error, delete
+   that stage file and stop.
 4. For `add` with removals due to `--exclude`, move the excluded files aside and
    update the global opencode instruction entries when a removed rule targeted
    opencode. For each written item, set `files` to the planned files and the

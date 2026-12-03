@@ -557,6 +557,180 @@ fn update_replaces_a_resource_directory_with_a_file() {
     );
 }
 
+#[test]
+fn update_completes_an_interrupted_resource_directory_to_file_change() {
+    use sha2::Digest;
+
+    let (tmp, home) = res_project(|skill| {
+        fs::create_dir(skill.join("notes")).unwrap();
+        fs::write(skill.join("notes/a.md"), "Old nested file.\n").unwrap();
+    });
+    let source = tmp.path().join("source/res/notes");
+    fs::remove_dir_all(&source).unwrap();
+    fs::write(&source, "Replacement file.\n").unwrap();
+
+    // Simulate interruption after the journal save and stale file deletion,
+    // before pruning the empty directory.
+    let lock_path = tmp.path().join(".upskill-lock.json");
+    let mut lock: serde_json::Value =
+        serde_json::from_slice(&fs::read(&lock_path).unwrap()).unwrap();
+    let entry = &mut lock["items"][0];
+    let hash: String = sha2::Sha256::digest(b"Replacement file.\n")
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    entry["pending"] = serde_json::json!([{
+        "client": "claude",
+        "path": ".claude/skills/res/notes",
+        "sha256": hash,
+    }]);
+    fs::write(&lock_path, serde_json::to_vec(&lock).unwrap()).unwrap();
+    let dest = tmp.path().join(".claude/skills/res/notes");
+    fs::remove_file(dest.join("a.md")).unwrap();
+
+    common::upskill_cmd(&home)
+        .current_dir(tmp.path())
+        .args(["update", "--project"])
+        .assert()
+        .success();
+    assert_eq!(fs::read_to_string(dest).unwrap(), "Replacement file.\n");
+    assert_eq!(
+        recorded_paths(tmp.path(), "res"),
+        [".claude/skills/res/SKILL.md", ".claude/skills/res/notes"]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn update_preserves_permissions_when_rewriting_files() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (tmp, home) = res_project(|skill| {
+        let script = skill.join("task.sh");
+        fs::write(&script, "echo old\n").unwrap();
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o644)).unwrap();
+    });
+    let dest = res_skill_md(tmp.path());
+    let script = dest.with_file_name("task.sh");
+    fs::set_permissions(&dest, fs::Permissions::from_mode(0o440)).unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o750)).unwrap();
+    let hard_link = tmp.path().join("old-skill");
+    fs::hard_link(&dest, &hard_link).unwrap();
+    let old_content = fs::read(&hard_link).unwrap();
+    change_res_source(tmp.path());
+    fs::write(tmp.path().join("source/res/task.sh"), "echo new\n").unwrap();
+
+    common::upskill_cmd(&home)
+        .current_dir(tmp.path())
+        .args(["update", "--project"])
+        .assert()
+        .success();
+
+    assert!(fs::read_to_string(&dest).unwrap().contains("Changed."));
+    assert_eq!(fs::read(&script).unwrap(), b"echo new\n");
+    assert_eq!(fs::read(&hard_link).unwrap(), old_content);
+    for (path, mode) in [(dest, 0o440), (script, 0o750)] {
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o7777,
+            mode,
+            "{}",
+            path.display()
+        );
+    }
+}
+
+#[test]
+fn update_replaces_an_empty_directory_at_a_recorded_file_path() {
+    let (tmp, home) = res_project(|_| {});
+    let dest = res_skill_md(tmp.path());
+    fs::remove_file(&dest).unwrap();
+    fs::create_dir(&dest).unwrap();
+
+    common::upskill_cmd(&home)
+        .current_dir(tmp.path())
+        .args(["update", "--project"])
+        .assert()
+        .success();
+    assert!(fs::read_to_string(&dest).unwrap().contains("Read notes."));
+}
+
+#[test]
+fn update_replaces_an_empty_directory_at_a_pending_file_path() {
+    let (tmp, home) = res_project(|_| {});
+    let dest = res_skill_md(tmp.path());
+    fs::remove_file(&dest).unwrap();
+    fs::create_dir(&dest).unwrap();
+    let lock_path = tmp.path().join(".upskill-lock.json");
+    let mut lock: serde_json::Value =
+        serde_json::from_slice(&fs::read(&lock_path).unwrap()).unwrap();
+    let entry = &mut lock["items"][0];
+    entry["pending"] = entry["files"].take();
+    entry["files"] = serde_json::json!([]);
+    fs::write(&lock_path, serde_json::to_vec(&lock).unwrap()).unwrap();
+
+    common::upskill_cmd(&home)
+        .current_dir(tmp.path())
+        .args(["update", "--project"])
+        .assert()
+        .success();
+    assert!(fs::read_to_string(&dest).unwrap().contains("Read notes."));
+    assert_eq!(
+        recorded_paths(tmp.path(), "res"),
+        [".claude/skills/res/SKILL.md"]
+    );
+}
+
+#[test]
+fn update_refuses_a_nonempty_directory_at_a_recorded_file_path() {
+    let (tmp, home) = res_project(|_| {});
+    let dest = res_skill_md(tmp.path());
+    fs::remove_file(&dest).unwrap();
+    fs::create_dir(&dest).unwrap();
+    let child = dest.join("keep.txt");
+    fs::write(&child, "Keep this.\n").unwrap();
+
+    let out = common::upskill_cmd(&home)
+        .current_dir(tmp.path())
+        .args(["update", "--project", "--force"])
+        .assert()
+        .code(1);
+    let stderr = String::from_utf8_lossy(&out.get_output().stderr);
+    assert!(
+        stderr.contains(&format!(
+            "{} is a directory; remove it, then run the command again",
+            dest.display()
+        )),
+        "{stderr}"
+    );
+    assert_eq!(fs::read_to_string(child).unwrap(), "Keep this.\n");
+}
+
+#[test]
+fn update_refuses_an_empty_directory_at_an_unrecorded_file_path() {
+    let (tmp, home) = res_project(|_| {});
+    let dest = res_skill_md(tmp.path()).with_file_name("notes.txt");
+    fs::create_dir(&dest).unwrap();
+    fs::write(tmp.path().join("source/res/notes.txt"), "New notes.\n").unwrap();
+    let lock = tmp.path().join(".upskill-lock.json");
+    let before = fs::read(&lock).unwrap();
+
+    let out = common::upskill_cmd(&home)
+        .current_dir(tmp.path())
+        .args(["update", "--project", "--force"])
+        .assert()
+        .code(1);
+    let stderr = String::from_utf8_lossy(&out.get_output().stderr);
+    assert!(
+        stderr.contains(&format!(
+            "{} is a directory; remove it, then run the command again",
+            dest.display()
+        )),
+        "{stderr}"
+    );
+    assert!(dest.is_dir());
+    assert_eq!(fs::read(lock).unwrap(), before);
+}
+
 /// Add `<tmp>/src/my-skill` to a project (with `add_args` appended), then
 /// point the recorded source at `<proj>/<nested>`, a directory inside the
 /// item's own output path that holds a changed copy of the skill. Assert that
@@ -1060,7 +1234,7 @@ fn update_skips_an_item_whose_deselected_client_file_is_also_edited() {
 }
 
 #[test]
-fn update_summary_counts_the_deleted_file_of_a_deselected_client() {
+fn update_summary_counts_and_lists_the_deleted_file_of_a_deselected_client() {
     let (tmp, home) = copilot_res_project();
     let out = common::upskill_cmd(&home)
         .current_dir(tmp.path())
@@ -1070,7 +1244,7 @@ fn update_summary_counts_the_deleted_file_of_a_deselected_client() {
     let stdout = String::from_utf8_lossy(&out.get_output().stdout).to_string();
     assert!(!stdout.contains("nothing to do"), "{stdout}");
     assert!(
-        stdout.contains("Changed 1 file(s) written or deleted"),
+        stdout.contains("Changed 1 file(s) written or deleted\n  .github/skills/res/SKILL.md\n"),
         "{stdout}"
     );
     assert!(!copilot_res_md(tmp.path()).exists());
@@ -1250,7 +1424,7 @@ fn update_that_adopts_a_schema_1_lockfile_deletes_the_files_of_an_orphan() {
 }
 
 #[test]
-fn update_that_only_adopts_a_schema_1_lockfile_does_not_print_nothing_to_do() {
+fn update_that_only_adopts_a_schema_1_lockfile_prints_the_adoption_notice() {
     let (tmp, home) = res_project(|_| {});
     downgrade_to_schema_1(tmp.path());
 
@@ -1260,8 +1434,34 @@ fn update_that_only_adopts_a_schema_1_lockfile_does_not_print_nothing_to_do() {
         .assert()
         .success();
     let stdout = String::from_utf8_lossy(&out.get_output().stdout).to_string();
-    assert!(!stdout.contains("nothing to do"), "{stdout}");
-    assert!(stdout.contains("Updated 0 of 1 item(s)"), "{stdout}");
+    let stderr = String::from_utf8_lossy(&out.get_output().stderr);
+    assert!(stdout.is_empty(), "{stdout}");
+    assert!(stderr.contains("note: adopted 1 files"), "{stderr}");
+}
+
+#[test]
+fn update_that_adopts_no_paths_prints_nothing_to_do() {
+    let (tmp, home) = res_project(|_| {});
+    // Schema 1 looked for global Copilot files below .github. The current
+    // layout already has the expected file below .copilot.
+    common::upskill_cmd(&home)
+        .current_dir(tmp.path())
+        .args(["add", "./source", "--copilot", "--global"])
+        .assert()
+        .success();
+    downgrade_to_schema_1(&home);
+
+    let out = common::upskill_cmd(&home)
+        .current_dir(tmp.path())
+        .args(["update", "--global"])
+        .assert()
+        .success();
+    let stdout = String::from_utf8_lossy(&out.get_output().stdout);
+    let stderr = String::from_utf8_lossy(&out.get_output().stderr);
+    assert!(stdout.contains("nothing to do"), "{stdout}");
+    assert!(!stderr.contains("note: adopted"), "{stderr}");
+    let lock = fs::read_to_string(home.join(".upskill-lock.json")).unwrap();
+    assert!(lock.contains("\"schema\": 3"), "{lock}");
 }
 
 /// Two sources that both require the skill `sarif` from a third source;

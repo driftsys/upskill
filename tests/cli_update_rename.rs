@@ -123,6 +123,32 @@ fn update_recovers_case_only_rule_rename_with_new_disk_spelling() {
     assert_eq!(disk_names(&p.target.join(".claude/rules")), ["guard.md"]);
 }
 
+#[cfg(unix)]
+#[test]
+fn update_preserves_permissions_on_a_case_only_rule_rename() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let p = Project::new();
+    p.item("guard", "RULE", "Guard");
+    p.add(&["--claude"]);
+    let rules = p.target.join(".claude/rules");
+    let renamed = rules.join("guard.md");
+    if !renamed.exists() {
+        return;
+    }
+    fs::set_permissions(rules.join("Guard.md"), fs::Permissions::from_mode(0o440)).unwrap();
+
+    p.item("guard", "RULE", "guard");
+    let out = p.update(&["--yes"]);
+
+    p.assert_renamed("Guard", "guard", &out);
+    assert_eq!(disk_names(&rules), ["guard.md"]);
+    assert_eq!(
+        fs::metadata(renamed).unwrap().permissions().mode() & 0o7777,
+        0o440
+    );
+}
+
 #[test]
 fn update_recovers_case_only_skill_folder_rename() {
     let p = Project::new();

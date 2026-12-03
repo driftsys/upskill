@@ -1303,6 +1303,7 @@ impl PreparedInstall {
         report.conflicts = outcome.skipped;
         report.forced = outcome.forced;
         report.changed = outcome.changed;
+        report.written_files = outcome.written_files;
         // A skipped item keeps its lockfile entry, or gets none. An item kept
         // for its modified files keeps its lockfile entry, except for its
         // commit. In both, only `required_by` can change, by the refresh below.
