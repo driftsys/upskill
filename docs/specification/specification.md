@@ -673,19 +673,28 @@ requirers are absent and its entry has no `direct` flag. `add` prints
 was modified, `add` removes nothing of the item: its files and its lock entry
 stay, the exclude is recorded, and stderr gets
 `kept — excluded <kind> <name>: <path> was modified` for each modified file. A
-kept item is reported only by these warnings, which `--quiet` still prints.
-`add` saves any pending records, writes the planned outputs, and moves each
-excluded file to a temporary name in its own directory. When it removes a global
-opencode rule, it removes that instruction entry and registers the run's rules
-in one config write. If a move, that config write, or the final lockfile save
-fails, or if `add` handles an interrupt before that save, it restores the moved
-files and any instruction entries changed for the removal. The lockfile retains
-the excluded items and any pending records already saved. An exclusion-only
-failure leaves the lockfile unchanged. The final save records the removal and
-the completed install together. `add` then deletes the temporary exclusion
-files. A temporary file that cannot be deleted is reported as a warning and left
-unowned for manual cleanup. The warning does not affect the exit status. Later
-installs and `doctor` ignore the file.
+kept item is reported only by these warnings, which `--quiet` still prints, as
+it prints the warning for a temporary file that cannot be deleted. `add` saves
+any pending records, writes the planned outputs, and moves each excluded file to
+a temporary name in its own directory. When it removes a global opencode rule,
+it removes that instruction entry and registers the run's rules in one config
+write. If a move, that config write, or the final lockfile save fails, or if
+`add` handles an interrupt before that save, it restores the moved files and any
+instruction entries changed for the removal. The lockfile retains the excluded
+items and any pending records already saved. An exclusion-only failure leaves
+the lockfile unchanged. The final save records the removal and the completed
+install together. `add` then deletes the temporary exclusion files. A temporary
+file that cannot be deleted is reported as a warning and left unowned for manual
+cleanup. The warning does not affect the exit status. The temporary files are
+named `.upskill-excluded-*.tmp`. upskill does not delete such a file later, and
+`doctor` does not report it. A leftover file can stop a later install of an item
+at that path. A process that is killed after the move and before the final save
+leaves the moved files under their temporary names: the lockfile still records
+the excluded item, and a later `add --exclude` of that item drops the record and
+leaves the temporary files. The guarantee above covers failures before the final
+save: a hand-shake file write after the save can still fail after the removal is
+recorded. A global `opencode.json` that cannot be parsed makes the run fail and
+restores the files. These limits are tracked in #714.
 
 An `--exclude` name that matches no item of the entry source and no item that
 the resolver skipped is a usage error (exit code 2) that writes nothing, so the
