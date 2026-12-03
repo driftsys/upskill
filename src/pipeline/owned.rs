@@ -7,6 +7,7 @@
 //! module writes nothing to stdout or stderr.
 
 use anyhow::{Context, Result};
+use std::collections::BTreeSet;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
@@ -15,11 +16,8 @@ use super::ALL_CLIENTS;
 use super::ItemKind;
 use super::hash::{content_hash, sha256_hex};
 use super::output::released_output_path;
-use super::plan::PlanNames;
 use crate::generate::Client;
 use crate::lockfile::{LOCKFILE_NAME, LockedItem, Lockfile, OwnedFile, SCHEMA1_BACKUP_NAME};
-use crate::scope::Scope;
-use crate::select::ClientSelection;
 use crate::source::{InstallSource, parse_install_source_label};
 
 /// Match the normalized content hash or the raw hash of a legacy record.
@@ -98,11 +96,18 @@ pub(super) fn rel_to_record(rel: &Path) -> Result<String> {
     Ok(parts.join("/"))
 }
 
+pub(super) struct Schema1Adoption {
+    /// Recorded paths for the adoption notice, sorted and without duplicates.
+    pub paths: Vec<String>,
+    /// Items for which no full plan could be recovered.
+    pub entrypoint_only: BTreeSet<(ItemKind, String)>,
+}
+
 /// The in-memory part of [`adopt_schema1`]: records for every item each
 /// existing file in its output plan with its current content hash, and sets
 /// `schema` to 3. Writes nothing: no backup file and no lockfile save.
 /// Returns `None` and does nothing when `lock.needs_adoption()` is false.
-/// Otherwise returns the recorded paths, sorted, for the adoption notice.
+/// Otherwise returns the recorded paths and the items that used the fallback.
 ///
 /// An item whose name is empty or is not a plain relative path records no
 /// file. `lock` is changed only after every item's files were computed.
@@ -110,14 +115,19 @@ pub(super) fn adopt_schema1_in_memory(
     target: &Path,
     lock: &mut Lockfile,
     source_root: impl Fn(&str) -> Option<PathBuf>,
-) -> Result<Option<Vec<String>>> {
+) -> Result<Option<Schema1Adoption>> {
     if !lock.needs_adoption() {
         return Ok(None);
     }
 
     let mut all_files = Vec::with_capacity(lock.items.len());
+    let mut entrypoint_only = BTreeSet::new();
     for item in &lock.items {
-        all_files.push(existing_item_files(target, item, &source_root)?);
+        let (files, used_fallback) = existing_item_files(target, item, &source_root)?;
+        if used_fallback {
+            entrypoint_only.insert((item.kind, item.name.clone()));
+        }
+        all_files.push(files);
     }
 
     let mut paths = Vec::new();
@@ -129,7 +139,10 @@ pub(super) fn adopt_schema1_in_memory(
     paths.dedup();
 
     lock.schema = crate::lockfile::CURRENT_SCHEMA;
-    Ok(Some(paths))
+    Ok(Some(Schema1Adoption {
+        paths,
+        entrypoint_only,
+    }))
 }
 
 /// One-time step for a schema-1 lockfile. Runs
@@ -146,12 +159,12 @@ pub(super) fn adopt_schema1(
     source_root: impl Fn(&str) -> Option<PathBuf>,
 ) -> Result<Option<Vec<String>>> {
     let mut adopted = lock.clone();
-    let Some(paths) = adopt_schema1_in_memory(target, &mut adopted, source_root)? else {
+    let Some(adoption) = adopt_schema1_in_memory(target, &mut adopted, source_root)? else {
         return Ok(None);
     };
     save_schema1_adoption(target, &adopted)?;
     *lock = adopted;
-    Ok(Some(paths))
+    Ok(Some(adoption.paths))
 }
 
 /// Back up the schema-1 file and save its in-memory adoption.
@@ -186,7 +199,7 @@ fn is_safe_name(name: &str) -> bool {
 
 /// Clients an item was written for. An empty list means every client;
 /// an unknown client name is skipped.
-fn item_clients(item: &LockedItem) -> Vec<Client> {
+pub(super) fn item_clients(item: &LockedItem) -> Vec<Client> {
     if item.clients.is_empty() {
         return ALL_CLIENTS.to_vec();
     }
@@ -205,50 +218,27 @@ fn adoption_plan(root: &Path, item: &LockedItem) -> Result<Option<Vec<(Client, P
     } else {
         root.to_path_buf()
     };
-    let name = item.source_name.as_ref().unwrap_or(&item.name);
-    let mut filter = crate::bundle::ResolvedItems::default();
-    match item.kind {
-        ItemKind::Rule => &mut filter.rules,
-        ItemKind::Skill => &mut filter.skills,
-        ItemKind::Agent => &mut filter.agents,
-    }
-    .push(name.clone());
-    let mut names = PlanNames {
-        kinds: vec![item.kind],
-        ..PlanNames::default()
-    };
-    if name != &item.name {
-        names.aliases.insert(name.clone(), item.name.clone());
-    }
-    let report = super::install::install_from_local_path_selective(
-        &root,
-        Some(&filter),
-        &ClientSelection::all(),
-        &names,
-        Scope::Project,
-    )?;
     let clients = item_clients(item);
-    Ok(report
-        .planned
-        .into_iter()
-        .find(|p| p.name == item.name)
-        .map(|p| {
+    Ok(
+        super::install::plan_item_for_adoption(&root, item)?.map(|p| {
             p.files
                 .into_iter()
                 .filter(|f| clients.contains(&f.client))
                 .map(|f| (f.client, f.rel))
                 .collect()
-        }))
+        }),
+    )
 }
 
-/// Existing regular files from the plan, sorted by client and path.
+/// Existing regular files from the plan, sorted by client and path, and
+/// whether only entrypoints were planned because no full plan was available.
 fn existing_item_files(
     target: &Path,
     item: &LockedItem,
     source_root: &impl Fn(&str) -> Option<PathBuf>,
-) -> Result<Vec<OwnedFile>> {
+) -> Result<(Vec<OwnedFile>, bool)> {
     if !is_safe_name(&item.name) {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), false));
     }
     let root = source_root(&item.source).or_else(|| {
         match parse_install_source_label(&item.source).ok()? {
@@ -256,14 +246,14 @@ fn existing_item_files(
             _ => None,
         }
     });
-    let planned = root
-        .and_then(|root| adoption_plan(&root, item).ok().flatten())
-        .unwrap_or_else(|| {
-            item_clients(item)
-                .into_iter()
-                .map(|client| (client, released_output_path(item.kind, client, &item.name)))
-                .collect()
-        });
+    let planned = root.and_then(|root| adoption_plan(&root, item).ok().flatten());
+    let used_fallback = planned.is_none();
+    let planned = planned.unwrap_or_else(|| {
+        item_clients(item)
+            .into_iter()
+            .map(|client| (client, released_output_path(item.kind, client, &item.name)))
+            .collect()
+    });
     let mut files = Vec::new();
     for (client, rel) in planned {
         if rel != released_output_path(item.kind, client, &item.name) {
@@ -289,7 +279,7 @@ fn existing_item_files(
     }
     files.sort_by(|a, b| (&a.client, &a.path).cmp(&(&b.client, &b.path)));
     files.dedup();
-    Ok(files)
+    Ok((files, used_fallback))
 }
 
 /// Append to `out` every regular file below `target/rel`, as paths

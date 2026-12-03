@@ -1224,6 +1224,7 @@ impl PreparedInstall {
             owned::adopt_schema1_in_memory(target, &mut lock, |label| {
                 self.adoption_source_root(label)
             })?
+            .map(|adoption| adoption.paths)
         };
         let result = (|| {
             let new_items = self.new_items(&lock);

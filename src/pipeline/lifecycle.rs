@@ -22,11 +22,11 @@ use super::apply::{
 };
 use super::output::{
     RecordedPath, earlier_global_roots, migrated_global_path, output_path, released_output_path,
-    resource_base_path,
+    released_resource_base_path, resource_base_path,
 };
 use super::owned::{
-    FileState, adopt_schema1_in_memory, classify, save_schema1_adoption, walk_regular_files,
-    walk_regular_files_with_errors,
+    FileState, Schema1Adoption, adopt_schema1_in_memory, classify, item_clients,
+    save_schema1_adoption, walk_regular_files, walk_regular_files_with_errors,
 };
 use super::prepared::prepare_update_install;
 use super::{
@@ -45,7 +45,9 @@ use super::{
 ///
 /// A `schema: 1` lockfile is adopted first (see
 /// `owned::adopt_schema1`), after the unknown-name check, so a
-/// command that fails on an unknown name changes nothing.
+/// command that fails on an unknown name changes nothing. If adoption
+/// could record only entrypoints for a removed item, report the unrecorded
+/// regular files that remain in that item's output directories.
 ///
 /// Only the files in an item's `files` and `pending` records are
 /// considered; a file is owned when it matches a hash of either record.
@@ -325,17 +327,57 @@ fn remove_items(
     if adopted.is_some() {
         save_schema1_adoption(target, &lock)?;
     }
+    let recorded_after_adoption = adopted
+        .as_ref()
+        .filter(|adoption| !adoption.entrypoint_only.is_empty())
+        .map(|_| recorded_file_paths(&lock));
     let result = remove_selected(at, &mut lock, &filter, &keys, &leftovers, force);
     match (result, adopted) {
         (Ok(mut report), adopted) => {
-            report.adopted = adopted;
+            if let Some(adoption) = adopted {
+                if let Some(recorded) = recorded_after_adoption {
+                    report.kept_unrecorded =
+                        kept_unrecorded_files(target, to_remove, &adoption, &recorded);
+                }
+                report.adopted = Some(adoption.paths);
+            }
             Ok(report)
         }
-        (Err(err), Some(paths)) if !paths.is_empty() => {
-            Err(err.context(AdoptedBeforeFailure { paths }))
+        (Err(err), Some(adoption)) if !adoption.paths.is_empty() => {
+            Err(err.context(AdoptedBeforeFailure {
+                paths: adoption.paths,
+            }))
         }
         (Err(err), _) => Err(err),
     }
+}
+
+fn kept_unrecorded_files(
+    target: &Path,
+    removed: &[LockedItem],
+    adoption: &Schema1Adoption,
+    recorded: &BTreeSet<PathBuf>,
+) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    for item in removed {
+        if !adoption
+            .entrypoint_only
+            .contains(&(item.kind, item.name.clone()))
+        {
+            continue;
+        }
+        for client in item_clients(item) {
+            let dir = released_resource_base_path(item.kind, client, &item.name);
+            if check_no_item_symlink(target, &dir).is_ok() {
+                let _ =
+                    walk_regular_files_with_errors(target, &dir, &mut files, &mut |_, _| Ok(()));
+            }
+        }
+    }
+    files.retain(|path| !recorded.contains(path));
+    files.sort();
+    files.dedup();
+    files
 }
 
 /// Refuse a `remove` when the source directory of another installed item,
@@ -2496,7 +2538,8 @@ pub fn update(
                         prepared.adoption_source_root(label)
                     }
                 })
-        })?;
+        })?
+        .map(|adoption| adoption.paths);
         let mut deleted = Vec::new();
         for (_, source_entries, prepared) in &prepared_sources {
             let planned = prepared.planned_hashes();

@@ -190,11 +190,12 @@ pub(super) fn apply_plan(
 /// [`classify`] before anything is written. A destination whose content
 /// matches the planned content hash is not a conflict, except for a case-only
 /// path owned by another source or source folder (see below). Other
-/// `Modified` and `Unowned` destinations are conflicts. An item without a conflict, or
-/// any item when `overwrite` is true, is written ([`Disposition::Write`]):
-/// a conflicting regular file is replaced. When `overwrite` is false, an
-/// item with at least one conflict is not written: none of its files is
-/// written or deleted, and its lockfile record is unchanged here (a
+/// `Modified` and `Unowned` destinations are conflicts. An item without a
+/// conflict, or any item when `overwrite` is true, is written
+/// ([`Disposition::Write`]): a conflicting regular file is replaced. When
+/// `overwrite` is false, an item with at least one conflict is not written:
+/// none of its files is written or deleted, and its lockfile record is
+/// unchanged here (a
 /// `KeepEdits` item below receives the commit of the fetched source, and
 /// `prepared::refresh_required_by` can change `required_by` of any
 /// entry). It is [`Disposition::KeepEdits`] (nothing is withheld from it)

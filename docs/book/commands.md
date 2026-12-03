@@ -262,8 +262,9 @@ its content differs from the planned content. A case variant of a path that
 another entry records is also a conflict when both spellings identify the same
 file on disk and the source or source folder differs.
 
-upskill hashes valid UTF-8 after replacing each CRLF (`\r\n`) with LF (`\n`). It
-preserves lone carriage returns and hashes other files byte for byte. A recorded
+upskill hashes valid UTF-8 after removing every run of one or more carriage
+returns (`\r`) immediately before a line feed (`\n`). It preserves carriage
+returns elsewhere and hashes files with invalid UTF-8 byte for byte. A recorded
 file is unchanged when its content hash matches the record. A match against the
 raw bytes also counts for older records. The same normalization applies to
 source registry content, so changing only LF and CRLF line endings does not
@@ -1197,10 +1198,10 @@ does the same.
 The lockfile can record a file in the item's `files` or `pending` list (see
 [State files](#state-files)). Each recorded file is in one of three states:
 
-- **Owned** — a regular file whose content matches the recorded SHA-256.
-  `remove` deletes it.
-- **Modified** — the content differs from the recorded SHA-256, or the path is
-  no longer a regular file (for example a symbolic link or a directory). The
+- **Owned** — a regular file whose content matches the recorded hash. `remove`
+  deletes it.
+- **Modified** — the content differs from the recorded hash, or the path is no
+  longer a regular file (for example a symbolic link or a directory). The
   comparison uses the content hash or the raw hash for an older record (see
   [Modified and unmanaged files](#upskill-add-source-items)). `remove` keeps it
   and prints `kept modified file: <path>` to stderr. With `--force`, `remove`
@@ -1227,6 +1228,11 @@ kind directory) is a symbolic link, `remove` fails before it deletes anything.
 An item whose `files` and `pending` records are both empty has nothing deleted.
 The lockfile entry of every removed item is dropped, including when files were
 kept.
+
+`remove` reads local sources for schema-1 adoption and does not fetch remote
+sources. When it adopts only the entrypoints of a removed item, it prints
+`kept unrecorded file: <path>` to stderr for each unrecorded regular file it
+finds still in that item's output directories, including with `--quiet`.
 
 Before it deletes anything, and also with `--force`, `remove` fails with exit
 code 1 when the source directory of another installed item, recorded from a
@@ -2101,15 +2107,16 @@ lockfile is written with `schema: 3`. A `schema: 2` lockfile is read and written
 back as `schema: 3`, so an upskill version older than the `excludes` list
 refuses it instead of dropping that list. Each item entry may carry `files` and
 `pending` lists. Both lists record the client, path and content hash of each
-file. `add` and `update` record the planned files of each applied item in
-`files`. An item of a git source also carries `commit`, the commit of the source
-at the last `add` or `update` of the item; an item that `update` skips keeps its
-older commit (see [`upskill update`](#upskill-update-name)). When they reinstall
-an item, they delete the recorded files that the new version no longer produces,
-unless another item installed by the same command writes that path, and only
-when the file is unchanged: a modified recorded file is kept and stays in the
-record. A file that the record does not list is kept, with the temporary-file
-cleanup exception described under
+file. Older records hold the raw hash, which is still accepted. `add` and
+`update` record the planned files of each applied item in `files`. An item of a
+git source also carries `commit`, the commit of the source at the last `add` or
+`update` of the item; an item that `update` skips keeps its older commit (see
+[`upskill update`](#upskill-update-name)). When they reinstall an item, they
+delete the recorded files that the new version no longer produces, unless
+another item installed by the same command writes that path, and only when the
+file is unchanged: a modified recorded file is kept and stays in the record. A
+file that the record does not list is kept, with the temporary-file cleanup
+exception described under
 [`upskill remove`](#upskill-remove-name---source-label---force). Before it
 writes or deletes anything, the command (`add`, `update` and `update --dry-run`
 alike) checks the `files` and `pending` records of every item in the lockfile of
@@ -2190,29 +2197,30 @@ adopts it before writing planned outputs or removing items with `remove`. An
 when one is needed, or with the final lockfile save. Adoption keeps a copy of
 the old lockfile as `.upskill-lock.json.v1` (when that file already exists, from
 an earlier adoption, it is kept unchanged and not replaced), records the content
-hash of each existing file that the item and client plan would write to the
-schema-1 layout, saves the lockfile as `schema: 3`, and prints the adopted paths
-to stderr. When the source is missing, unreadable, or has not been fetched by
-the command, only the legacy entrypoints identified by the lockfile can be
-adopted. A hand-written file beside the planned files stays unrecorded. If you
-edited a file at a planned path before adoption, its current content becomes the
-baseline. A later update or removal can replace or delete it. For an item that
-still has at least one file, `doctor` therefore no longer reports the other
-outputs of that item that were already missing before adoption. The adopted
-paths are printed also when the command fails after the adoption was saved.
-`update --dry-run` and `doctor` do not adopt, and neither does a `remove` that
-fails because a name is not in the lockfile, or a `remove` that is refused
-because the source directory of another installed item overlaps a file that it
-would delete, or because the recorded local source of an item that stays
-installed exists and cannot be read. An `add` does not adopt when it is refused
-because a source item overlaps an output path of the run or contains a recorded
-file of an item from another source, because an item conflicts with an item
-installed from another source, because two items would install under one name,
-or because an installed name is empty, `.` or `..` or contains a path separator.
-An `update` refused for one of these reasons does not adopt, because it checks
-every source before it adopts, and neither does an `update` whose first source
-is a directory that resolves to no item and no bundle file while the lockfile
-records items from it.
+hash of each existing file in the item's current project-layout plan for each
+client, saves the lockfile as `schema: 3`, and prints the adopted paths to
+stderr. Adoption uses the recorded source folder when available. It records only
+the legacy entrypoints when the source is missing, unreadable, or has not been
+fetched, the item is missing from the source, the name does not identify a
+unique item, or planning that item fails. A hand-written file beside the planned
+files stays unrecorded. If you edited a file at a planned path before adoption,
+its current content becomes the baseline. A later update or removal can replace
+or delete it. For an item that still has at least one file, `doctor` therefore
+no longer reports the other outputs of that item that were already missing
+before adoption. The adopted paths are printed also when the command fails after
+the adoption was saved. `update --dry-run` and `doctor` do not adopt, and
+neither does a `remove` that fails because a name is not in the lockfile, or a
+`remove` that is refused because the source directory of another installed item
+overlaps a file that it would delete, or because the recorded local source of an
+item that stays installed exists and cannot be read. An `add` does not adopt
+when it is refused because a source item overlaps an output path of the run or
+contains a recorded file of an item from another source, because an item
+conflicts with an item installed from another source, because two items would
+install under one name, or because an installed name is empty, `.` or `..` or
+contains a path separator. An `update` refused for one of these reasons does not
+adopt, because it checks every source before it adopts, and neither does an
+`update` whose first source is a directory that resolves to no item and no
+bundle file while the lockfile records items from it.
 
 ## Per-client output paths
 

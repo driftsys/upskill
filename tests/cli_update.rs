@@ -1724,12 +1724,11 @@ fn skill_with_text_resource(skill: &Path, bytes: &[u8]) {
 }
 
 #[test]
-fn lf_record_accepts_crlf_on_disk_when_the_planned_resource_uses_crlf() {
+fn lf_record_accepts_crlf_on_disk_when_the_planned_content_changes() {
     let (tmp, home) = res_project(|skill| skill_with_text_resource(skill, b"echo a\n"));
     let installed = tmp.path().join(TEXT_RESOURCE);
-    let hash_before = recorded_hash(tmp.path(), TEXT_RESOURCE);
     rewrite_with_crlf(&installed);
-    rewrite_with_crlf(&tmp.path().join("source/res/scripts/a.sh"));
+    fs::write(tmp.path().join("source/res/scripts/a.sh"), b"echo b\r\n").unwrap();
 
     common::upskill_cmd(&home)
         .current_dir(tmp.path())
@@ -1737,8 +1736,7 @@ fn lf_record_accepts_crlf_on_disk_when_the_planned_resource_uses_crlf() {
         .assert()
         .success();
 
-    assert_eq!(fs::read(installed).unwrap(), b"echo a\r\n");
-    assert_eq!(recorded_hash(tmp.path(), TEXT_RESOURCE), hash_before);
+    assert_eq!(fs::read(installed).unwrap(), b"echo b\r\n");
 }
 
 #[test]
@@ -1866,15 +1864,31 @@ fn update_preserves_crlf_lockfile_line_endings_when_it_saves() {
 
 #[test]
 fn doctor_detects_changed_line_ending_bytes_in_a_binary_resource() {
-    let (tmp, home) = res_project(|skill| skill_with_text_resource(skill, b"\xff\n"));
-    fs::write(tmp.path().join(TEXT_RESOURCE), b"\xff\r\n").unwrap();
+    use sha2::Digest;
 
+    let bytes = b"\xff\r\n";
+    let (tmp, home) = res_project(|skill| skill_with_text_resource(skill, bytes));
+    let raw_hash: String = sha2::Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    assert_eq!(recorded_hash(tmp.path(), TEXT_RESOURCE), raw_hash);
     common::upskill_cmd(&home)
+        .current_dir(tmp.path())
+        .args(["doctor", "--project"])
+        .assert()
+        .success();
+
+    fs::write(tmp.path().join(TEXT_RESOURCE), b"\xff\n").unwrap();
+
+    let out = common::upskill_cmd(&home)
         .current_dir(tmp.path())
         .args(["doctor", "--json", "--project"])
         .assert()
-        .failure()
-        .stdout(predicates::str::contains(TEXT_RESOURCE));
+        .failure();
+    let report: serde_json::Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
+    let files = &report["scopes"][0]["modified_files"][0]["files"];
+    assert_eq!(files, &serde_json::json!([TEXT_RESOURCE]));
 }
 
 #[test]

@@ -206,13 +206,14 @@ destination is also a conflict when it is a case variant of a path that another
 entry records, both spellings identify the same file on disk, and the source or
 source folder differs, even when the content matches.
 
-The content hash is SHA-256 over valid UTF-8 bytes with every CRLF (`\r\n`)
-replaced by LF (`\n`). Lone carriage returns and invalid UTF-8 bytes are hashed
-as they are. A file matches its `files` or `pending` record when its content
-hash equals the recorded hash or when its raw hash equals a legacy record. A
-regular destination with the planned content hash is up to date and keeps its
-bytes unless the command moves a case-only path. Source directory hashes apply
-the same normalization to file contents. A source previously recorded with CRLF
+The content hash is SHA-256 over valid UTF-8 bytes after removing each run of
+one or more carriage returns (`\r`) immediately before a line feed (`\n`).
+Carriage returns elsewhere and bytes of files with invalid UTF-8 are hashed as
+they are. A file matches its `files` or `pending` record when its content hash
+equals the recorded hash or when its raw hash equals a legacy record. A regular
+destination with the planned content hash is up to date and keeps its bytes
+unless the command moves a case-only path. Source directory hashes apply the
+same normalization to file contents. A source previously recorded with CRLF
 bytes can report a hash change once after upgrade.
 
 A destination that exists and is not a regular file (for example a directory or
@@ -618,11 +619,13 @@ requires an item of a skipped source) passed the checks of the prepare step, for
 the first such source that also resolves to items or, for a directory source,
 holds an item or a bundle file (§4); in a terminal the adoption notice is
 printed before the block of that source. The adoption stays when the run fails
-or is stopped. The adoption covers the whole lockfile: an entry of a skipped
-source gets the `files` record of its files on disk; no other field of that
-entry changes and none of its files is written. When every source is skipped,
-nothing is adopted. When a later step fails after a source was skipped, the line
-of the skipped source is still printed, before the error.
+or is stopped. The adoption covers the whole lockfile. For a skipped source that
+was not fetched, only the existing entrypoint of each item and client is
+recorded. An item from a local-path source can still get a full plan (§4). No
+other field of a skipped entry changes and none of its files is written. When
+every source is skipped, nothing is adopted. When a later step fails after a
+source was skipped, the line of the skipped source is still printed, before the
+error.
 
 `update` reports the command items (`items.commands`), hook items
 (`items.hooks`) and LSP servers of every bundle it prepares in the same skip
@@ -922,10 +925,10 @@ scope, removing a rule that is installed for opencode also deletes its
 `instructions` entry from the global opencode config.
 
 The lockfile can record a file in the item's `files` or `pending` list (§4). A
-recorded file is **owned** when it is a regular file with the recorded SHA-256:
-`remove` deletes it. It is **modified** when neither its content hash nor its
-raw hash matches (§2.1), or when it is no longer a regular file: `remove` keeps
-it and prints `kept modified file: <path>` to stderr; `--force` deletes a
+recorded file is **owned** when it is a regular file that matches the recorded
+hash. `remove` deletes it. It is **modified** when neither its content hash nor
+its raw hash matches (§2.1), or when it is no longer a regular file. `remove`
+keeps it and prints `kept modified file: <path>` to stderr; `--force` deletes a
 modified regular file, but never a path that is not a regular file. A recorded
 regular file that cannot be read is handled as modified. An absent recorded file
 is ignored. In the item's own output directories identified by the lockfile,
@@ -933,7 +936,11 @@ including resource subdirectories, `remove` also deletes unrecorded regular
 files named `.upskill-stage-<16 hex digits>` or `.upskill-excluded-*.tmp`. These
 names are reserved for temporary files. `remove` keeps other unrecorded files
 and temporary files in shared kind directories or in directories that contain
-another item's recorded paths, including through symbolic links. Empty item
+another item's recorded paths, including through symbolic links. When `remove`
+adopts only the entrypoints of a removed item (§4), it prints
+`kept unrecorded file: <path>` to stderr for each unrecorded regular file it
+finds still in the item's output directories, including with `--quiet`. It reads
+local sources for adoption and does not fetch remote sources. Empty item
 directories are deleted. Client roots and kind directories are kept. Before any
 deletion, `remove` checks the `files` and `pending` records of every item in the
 lockfile of the scope, also of items that it does not remove. A recorded path
@@ -980,9 +987,9 @@ is an error, and when the check above refuses it.
   items, and the `excludes` key of the scope in `--json` (omitted when empty).
 - `doctor` — verify on-disk state matches the lock file. The per-scope buckets
   are missing per-client outputs (reinstall fixes), modified recorded files
-  (content differs from the recorded SHA-256, compared as in §2.1), recorded
-  files that could not be inspected (`doctor` continues with the others), SSOT
-  hash drift on `local:` sources (`update` fixes; for a recorded `.bundle.yaml`
+  (content differs from the recorded hash, compared as in §2.1), recorded files
+  that could not be inspected (`doctor` continues with the others), SSOT hash
+  drift on `local:` sources (`update` fixes; for a recorded `.bundle.yaml`
   source, the items are looked up in the registry root that `add` resolves for
   the bundle file, see §2.6; `doctor` finds each item in the source the way
   `add` discovers items, in a child or grandchild directory with the entry's
@@ -1728,14 +1735,15 @@ separator, and not an `update` whose first source is a directory that resolves
 to no item and no bundle file while the lockfile records items from it) adopt a
 `schema: 1` lockfile: they keep the old bytes as `.upskill-lock.json.v1` (an
 existing `.upskill-lock.json.v1` is kept and not replaced), record the content
-hash of each existing regular file that the item and client plan would write to
-the schema-1 layout, save `schema: 3`, and print the adopted paths to stderr.
-When a source is missing, unreadable, or has not been fetched by the command,
-adoption records only the legacy entrypoints identified by the lockfile. Files
-beside those outputs stay unrecorded unless the plan includes them. For
-`add --exclude`, the adoption is computed in memory and saved with the pending
-journal if needed, or with the final lockfile save. Before that first save,
-`add` backs up the old lockfile.
+hash of each existing regular file in the item's current project-layout plan for
+each client, save `schema: 3`, and print the adopted paths to stderr. Adoption
+uses the recorded source folder when available. It records only the legacy
+entrypoints when the source is missing, unreadable, or has not been fetched, the
+item is missing from the source, the name does not identify a unique item, or
+planning that item fails. Files beside those outputs stay unrecorded unless the
+plan includes them. For `add --exclude`, the adoption is computed in memory and
+saved with the pending journal if needed, or with the final lockfile save.
+Before that first save, `add` backs up the old lockfile.
 
 Two possible locations:
 

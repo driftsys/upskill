@@ -19,7 +19,7 @@ pub(super) fn sha256_hex(bytes: &[u8]) -> String {
         .collect()
 }
 
-/// SHA-256 of UTF-8 content with CRLF normalized to LF, or of raw binary bytes.
+/// SHA-256 of UTF-8 content with CR runs before LF removed, or of raw binary bytes.
 pub(super) fn content_hash(bytes: &[u8]) -> String {
     sha256_hex(&normalized_content(bytes))
 }
@@ -27,7 +27,16 @@ pub(super) fn content_hash(bytes: &[u8]) -> String {
 fn normalized_content(bytes: &[u8]) -> Cow<'_, [u8]> {
     if let Ok(text) = std::str::from_utf8(bytes) {
         if text.contains("\r\n") {
-            return Cow::Owned(text.replace("\r\n", "\n").into_bytes());
+            let mut normalized = String::with_capacity(text.len());
+            for line in text.split_inclusive('\n') {
+                if let Some(line) = line.strip_suffix('\n') {
+                    normalized.push_str(line.trim_end_matches('\r'));
+                    normalized.push('\n');
+                } else {
+                    normalized.push_str(line);
+                }
+            }
+            return Cow::Owned(normalized.into_bytes());
         }
     }
     Cow::Borrowed(bytes)
@@ -64,6 +73,13 @@ pub(crate) fn hash_item_dir(dir: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn normalizing_text_twice_keeps_the_same_bytes() {
+        let once = normalized_content(b"a\r\r\nb\r\n\rc\r\r");
+        assert_eq!(normalized_content(&once), once);
+        assert_eq!(once.as_ref(), b"a\nb\n\rc\r\r");
+    }
 
     #[test]
     fn text_content_hash_preserves_lone_carriage_returns() {
