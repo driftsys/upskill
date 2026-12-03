@@ -333,7 +333,9 @@ pub fn install_with_lockfile_cancellable(
     // no `files` record before it.
     let label = source_key(&source.to_string());
     let mut lock = crate::lockfile::Lockfile::load(target)?;
-    owned::adopt_schema1_in_memory(target, &mut lock)?;
+    owned::adopt_schema1_in_memory(target, &mut lock, |label| {
+        prepared.adoption_source_root(label)
+    })?;
     let recorded: Vec<output::RecordedPath> = lock
         .items
         .iter()

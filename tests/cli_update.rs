@@ -1716,45 +1716,193 @@ fn update_leaves_a_crlf_checkout_as_it_is_until_the_content_changes() {
     assert!(!text.contains('\r'), "{text}");
 }
 
+const TEXT_RESOURCE: &str = ".claude/skills/res/scripts/a.sh";
+
+fn skill_with_text_resource(skill: &Path, bytes: &[u8]) {
+    fs::create_dir_all(skill.join("scripts")).unwrap();
+    fs::write(skill.join("scripts/a.sh"), bytes).unwrap();
+}
+
 #[test]
-fn update_writes_a_source_change_from_crlf_to_lf() {
-    let (tmp, home) = res_project(|skill| {
-        fs::create_dir_all(skill.join("scripts")).unwrap();
-        fs::write(skill.join("scripts").join("a.sh"), b"echo a\r\n").unwrap();
-    });
-    let installed = tmp
-        .path()
-        .join(".claude")
-        .join("skills")
-        .join("res")
-        .join("scripts")
-        .join("a.sh");
-    assert_eq!(fs::read(&installed).unwrap(), b"echo a\r\n");
-    fs::write(
-        tmp.path()
-            .join("source")
-            .join("res")
-            .join("scripts")
-            .join("a.sh"),
-        b"echo a\n",
-    )
-    .unwrap();
+fn lf_record_accepts_crlf_on_disk_when_the_planned_resource_uses_crlf() {
+    let (tmp, home) = res_project(|skill| skill_with_text_resource(skill, b"echo a\n"));
+    let installed = tmp.path().join(TEXT_RESOURCE);
+    let hash_before = recorded_hash(tmp.path(), TEXT_RESOURCE);
+    rewrite_with_crlf(&installed);
+    rewrite_with_crlf(&tmp.path().join("source/res/scripts/a.sh"));
 
     common::upskill_cmd(&home)
         .current_dir(tmp.path())
         .args(["update", "--project"])
         .assert()
-        .code(0);
-    assert_eq!(fs::read(&installed).unwrap(), b"echo a\n");
-    use sha2::Digest;
-    let lf: String = sha2::Sha256::digest(b"echo a\n")
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
+        .success();
+
+    assert_eq!(fs::read(installed).unwrap(), b"echo a\r\n");
+    assert_eq!(recorded_hash(tmp.path(), TEXT_RESOURCE), hash_before);
+}
+
+#[test]
+fn crlf_source_accepts_lf_on_disk() {
+    let (tmp, home) = res_project(|skill| skill_with_text_resource(skill, b"echo a\r\n"));
+    let installed = tmp.path().join(TEXT_RESOURCE);
+    fs::write(&installed, b"echo a\n").unwrap();
+
+    common::upskill_cmd(&home)
+        .current_dir(tmp.path())
+        .args(["doctor", "--project"])
+        .assert()
+        .success();
+    common::upskill_cmd(&home)
+        .current_dir(tmp.path())
+        .args(["update", "--project"])
+        .assert()
+        .success()
+        .stdout(predicates::str::contains("everything is up to date"));
+    assert_eq!(fs::read(installed).unwrap(), b"echo a\n");
+}
+
+#[test]
+fn schema_1_resource_adopted_with_crlf_accepts_lf_on_disk() {
+    let (tmp, home) = res_project(|skill| skill_with_text_resource(skill, b"echo a\n"));
+    let installed = tmp.path().join(TEXT_RESOURCE);
+    fs::write(&installed, b"my pre-adoption edit\r\n").unwrap();
+    downgrade_to_schema_1(tmp.path());
+
+    // Adopt during a different add, so the existing resource is not regenerated.
+    let other = tmp.path().join("source/new-skill");
+    fs::create_dir_all(&other).unwrap();
+    fs::write(
+        other.join("SKILL.md"),
+        "---\nname: new-skill\ndescription: New skill\n---\nBody.\n",
+    )
+    .unwrap();
+    common::upskill_cmd(&home)
+        .current_dir(tmp.path())
+        .args(["add", "./source", "new-skill", "--claude", "--project"])
+        .assert()
+        .success();
+    assert_eq!(fs::read(&installed).unwrap(), b"my pre-adoption edit\r\n");
+
+    fs::write(&installed, b"my pre-adoption edit\n").unwrap();
+    common::upskill_cmd(&home)
+        .current_dir(tmp.path())
+        .args(["doctor", "--project"])
+        .assert()
+        .success();
+}
+
+#[test]
+fn source_hash_is_the_same_for_lf_and_crlf_registries() {
+    let (tmp, home) = res_project(|skill| skill_with_text_resource(skill, b"echo a\n"));
+    let lock = tmp.path().join(".upskill-lock.json");
+    let read_hash = || {
+        let lock: serde_json::Value = serde_json::from_slice(&fs::read(&lock).unwrap()).unwrap();
+        lock["items"][0]["hash"].as_str().unwrap().to_string()
+    };
+    let lf_hash = read_hash();
+    for file in ["SKILL.md", "scripts/a.sh"] {
+        rewrite_with_crlf(&tmp.path().join("source/res").join(file));
+    }
+
+    common::upskill_cmd(&home)
+        .current_dir(tmp.path())
+        .args(["update", "--project"])
+        .assert()
+        .success();
+    assert_eq!(read_hash(), lf_hash);
     assert_eq!(
-        recorded_hash(tmp.path(), ".claude/skills/res/scripts/a.sh"),
-        lf
+        fs::read(tmp.path().join(TEXT_RESOURCE)).unwrap(),
+        b"echo a\n"
     );
+}
+
+#[test]
+fn update_keeps_a_crlf_copy_of_newly_planned_content() {
+    let (tmp, home) = res_project(|skill| skill_with_text_resource(skill, b"echo old\n"));
+    let installed = tmp.path().join(TEXT_RESOURCE);
+    let crlf = b"echo new\r\n";
+    fs::write(&installed, crlf).unwrap();
+    fs::write(tmp.path().join("source/res/scripts/a.sh"), b"echo new\n").unwrap();
+
+    common::upskill_cmd(&home)
+        .current_dir(tmp.path())
+        .args(["update", "--project"])
+        .assert()
+        .success();
+    assert_eq!(fs::read(&installed).unwrap(), crlf);
+
+    common::upskill_cmd(&home)
+        .current_dir(tmp.path())
+        .args(["update", "--project"])
+        .assert()
+        .success()
+        .stdout(predicates::str::contains("everything is up to date"));
+    assert_eq!(fs::read(installed).unwrap(), crlf);
+}
+
+#[test]
+fn update_preserves_crlf_lockfile_line_endings_when_it_saves() {
+    let (tmp, home) = res_project(|_| {});
+    let lock = tmp.path().join(".upskill-lock.json");
+    rewrite_with_crlf(&lock);
+    let before = fs::read(&lock).unwrap();
+    change_res_source(tmp.path());
+
+    common::upskill_cmd(&home)
+        .current_dir(tmp.path())
+        .args(["update", "--project"])
+        .assert()
+        .success();
+
+    let after = fs::read(&lock).unwrap();
+    assert_ne!(after, before);
+    assert!(after.ends_with(b"\r\n"));
+    assert!(
+        after
+            .windows(2)
+            .all(|pair| pair[1] != b'\n' || pair[0] == b'\r')
+    );
+}
+
+#[test]
+fn doctor_detects_changed_line_ending_bytes_in_a_binary_resource() {
+    let (tmp, home) = res_project(|skill| skill_with_text_resource(skill, b"\xff\n"));
+    fs::write(tmp.path().join(TEXT_RESOURCE), b"\xff\r\n").unwrap();
+
+    common::upskill_cmd(&home)
+        .current_dir(tmp.path())
+        .args(["doctor", "--json", "--project"])
+        .assert()
+        .failure()
+        .stdout(predicates::str::contains(TEXT_RESOURCE));
+}
+
+#[test]
+fn update_adopts_only_planned_schema_1_files() {
+    let (tmp, home) = res_project(|skill| skill_with_text_resource(skill, b"echo a\n"));
+    downgrade_to_schema_1(tmp.path());
+    let neighbor = res_skill_md(tmp.path()).with_file_name("notes.txt");
+    fs::write(&neighbor, b"hand-written notes\n").unwrap();
+    // A file can exist in the source and still be excluded from the plan.
+    fs::write(tmp.path().join("source/res/notes.txt"), b"source notes\n").unwrap();
+    let source_entry = tmp.path().join("source/res/SKILL.md");
+    let source = fs::read_to_string(&source_entry).unwrap();
+    fs::write(
+        &source_entry,
+        source.replacen("---\n", "---\nignore: [notes.txt]\n", 1),
+    )
+    .unwrap();
+
+    let out = common::upskill_cmd(&home)
+        .current_dir(tmp.path())
+        .args(["update", "--project"])
+        .assert()
+        .success();
+    assert_eq!(fs::read(&neighbor).unwrap(), b"hand-written notes\n");
+    assert!(!String::from_utf8_lossy(&out.get_output().stderr).contains("notes.txt"));
+    let lock = fs::read_to_string(tmp.path().join(".upskill-lock.json")).unwrap();
+    assert!(!lock.contains("notes.txt"));
+    assert!(lock.contains(TEXT_RESOURCE));
 }
 
 // -- `update` source by source --

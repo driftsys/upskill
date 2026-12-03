@@ -509,10 +509,13 @@ impl Lockfile {
     /// with a trailing newline so editors don't fight us.
     pub fn save(&self, project_root: &Path) -> Result<()> {
         let path = lockfile_path(project_root);
-        let json = serde_json::to_string_pretty(self).context("serialize lockfile")?;
+        let mut json = serde_json::to_string_pretty(self).context("serialize lockfile")?;
+        json.push('\n');
+        if std::fs::read(&path).is_ok_and(|bytes| bytes.windows(2).any(|pair| pair == b"\r\n")) {
+            json = json.replace('\n', "\r\n");
+        }
         let tmp_path = path.with_extension("json.tmp");
-        std::fs::write(&tmp_path, format!("{json}\n"))
-            .with_context(|| format!("write {}", tmp_path.display()))?;
+        std::fs::write(&tmp_path, json).with_context(|| format!("write {}", tmp_path.display()))?;
         std::fs::rename(&tmp_path, &path)
             .with_context(|| format!("rename {} to {}", tmp_path.display(), path.display()))
     }

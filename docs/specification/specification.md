@@ -201,45 +201,45 @@ record; the check saves nothing.
 Before any write, `add` classifies every destination of every item against the
 item's `files` and `pending` records (§4). A destination is a conflict when it
 is **modified** (a recorded regular file with other content) or **unowned** (a
-regular file that is not recorded), unless its content already equals the
-planned bytes. A destination is also a conflict when it is a case variant of a
-path that another entry records, both spellings identify the same file on disk,
-and the source or source folder differs, even when the bytes already match. A
-file is compared with its record, and a recorded file with the planned bytes, as
-it is and again with every CRLF (`\r\n`) replaced by LF (`\n`); it is equal when
-one comparison matches. So a git checkout with `core.autocrlf=true` does not
-make a file modified; where the recorded content has a LF, a carriage return
-added by hand before it is also read as unchanged. An owned file is not
-rewritten when it equals the planned bytes exactly, or when it is a CRLF variant
-of the planned bytes and the hash of the planned bytes is already in its `files`
-record (a `pending` hash does not count). So a CRLF file is left as it is until
-its generated content changes, and a change of the line endings of the generated
-content is written. A destination that exists and is not a regular file (for
-example a directory or a symbolic link) normally fails the command before any
-file is written. An empty directory is replaced when the same item's `files` or
-`pending` record already includes the planned file path. A layout change can
-also replace a directory by deleting only stale recorded files of the same item
-and pruning the empty directories they leave. The directory's own path can be
-absent from the item's records. This requires at least one such file in every
-directory. A regular file where a planned file needs a directory can also be
-deleted as a stale file (§2.2). When a directory at a destination is refused,
-the error says `<path> is a directory; remove it, then run the command again`.
-If creating a parent directory fails during a write, the error names the
-destination file. For `update` over several sources, the sources updated before
-are already applied; with a `schema: 1` lockfile, the adoption is already saved;
-when the deletion of a file of an item that its source no longer contains fails,
-the install of that source is already written and saved. A removal that is
-refused when it is planned (a symbolic link above a recorded path, or a recorded
-path that cannot be inspected) fails before the install of that source is
-written. For `update`, a directory source that resolves to no item and no bundle
-file while the lockfile records items from it, and a hand-shake file that cannot
-be updated (for example an `opencode.json` whose `instructions` is not an
-array), also fail the source before any file of that source is written, in every
-mode. Without `--force`, an item with at least one conflict is skipped as a
-whole: none of its files is written or deleted and its lockfile entry is not
-changed, except its `required_by` (§2.2). The other items are written. `add`
-then prints one line per conflict to stderr,
-`skipped <kind> <name>: <path> was modified` or
+regular file that is not recorded), unless it has the planned content hash. A
+destination is also a conflict when it is a case variant of a path that another
+entry records, both spellings identify the same file on disk, and the source or
+source folder differs, even when the content matches.
+
+The content hash is SHA-256 over valid UTF-8 bytes with every CRLF (`\r\n`)
+replaced by LF (`\n`). Lone carriage returns and invalid UTF-8 bytes are hashed
+as they are. A file matches its `files` or `pending` record when its content
+hash equals the recorded hash or when its raw hash equals a legacy record. A
+regular destination with the planned content hash is up to date and keeps its
+bytes unless the command moves a case-only path. Source directory hashes apply
+the same normalization to file contents. A source previously recorded with CRLF
+bytes can report a hash change once after upgrade.
+
+A destination that exists and is not a regular file (for example a directory or
+a symbolic link) normally fails the command before any file is written. An empty
+directory is replaced when the same item's `files` or `pending` record already
+includes the planned file path. A layout change can also replace a directory by
+deleting only stale recorded files of the same item and pruning the empty
+directories they leave. The directory's own path can be absent from the item's
+records. This requires at least one such file in every directory. A regular file
+where a planned file needs a directory can also be deleted as a stale file
+(§2.2). When a directory at a destination is refused, the error says
+`<path> is a directory; remove it, then run the command again`. If creating a
+parent directory fails during a write, the error names the destination file. For
+`update` over several sources, the sources updated before are already applied;
+with a `schema: 1` lockfile, the adoption is already saved; when the deletion of
+a file of an item that its source no longer contains fails, the install of that
+source is already written and saved. A removal that is refused when it is
+planned (a symbolic link above a recorded path, or a recorded path that cannot
+be inspected) fails before the install of that source is written. For `update`,
+a directory source that resolves to no item and no bundle file while the
+lockfile records items from it, and a hand-shake file that cannot be updated
+(for example an `opencode.json` whose `instructions` is not an array), also fail
+the source before any file of that source is written, in every mode. Without
+`--force`, an item with at least one conflict is skipped as a whole: none of its
+files is written or deleted and its lockfile entry is not changed, except its
+`required_by` (§2.2). The other items are written. `add` then prints one line
+per conflict to stderr, `skipped <kind> <name>: <path> was modified` or
 `skipped <kind> <name>: <path> exists and is not managed by upskill`, followed
 by `Use --force to replace.`, and exits with code 1. `--force` replaces these
 files, deletes modified files that are no longer produced, and also replaces
@@ -923,17 +923,16 @@ scope, removing a rule that is installed for opencode also deletes its
 
 The lockfile can record a file in the item's `files` or `pending` list (§4). A
 recorded file is **owned** when it is a regular file with the recorded SHA-256:
-`remove` deletes it. It is **modified** when its content differs, compared as it
-is and again with every CRLF replaced by LF (§2.1), or it is no longer a regular
-file: `remove` keeps it and prints `kept modified file: <path>` to stderr;
-`--force` deletes a modified regular file, but never a path that is not a
-regular file. A recorded regular file that cannot be read is handled as
-modified. An absent recorded file is ignored. In the item's own output
-directories identified by the lockfile, including resource subdirectories,
-`remove` also deletes unrecorded regular files named
-`.upskill-stage-<16 hex digits>` or `.upskill-excluded-*.tmp`. These names are
-reserved for temporary files. `remove` keeps other unrecorded files and
-temporary files in shared kind directories or in directories that contain
+`remove` deletes it. It is **modified** when neither its content hash nor its
+raw hash matches (§2.1), or when it is no longer a regular file: `remove` keeps
+it and prints `kept modified file: <path>` to stderr; `--force` deletes a
+modified regular file, but never a path that is not a regular file. A recorded
+regular file that cannot be read is handled as modified. An absent recorded file
+is ignored. In the item's own output directories identified by the lockfile,
+including resource subdirectories, `remove` also deletes unrecorded regular
+files named `.upskill-stage-<16 hex digits>` or `.upskill-excluded-*.tmp`. These
+names are reserved for temporary files. `remove` keeps other unrecorded files
+and temporary files in shared kind directories or in directories that contain
 another item's recorded paths, including through symbolic links. Empty item
 directories are deleted. Client roots and kind directories are kept. Before any
 deletion, `remove` checks the `files` and `pending` records of every item in the
@@ -1656,18 +1655,21 @@ same source. Bundle entries are sorted by name. This field does not change the
 bundle source schema.
 
 `.upskill-lock.json` records what was installed, from where, at what resolved
-git ref, with what content hashes. Same schema in both locations. A new lockfile
-is written with `schema: 3`; a `schema: 1` or `schema: 2` lockfile is still
-read. A `schema: 2` lockfile has the same shape as `schema: 3` and is written
-back as `schema: 3` without other change. The number changed with the top-level
-`excludes` list: an upskill version that reads at most `schema: 2` refuses the
-file instead of rewriting it without that list. Each item entry may carry
-`files` and `pending` lists of records with `client`, `path` and `sha256`
-fields. `add` and `update` fill `files` with every file they write for the item
-and delete the recorded files that a reinstall no longer produces and that are
-unchanged, unless another item installed by the same command writes that path; a
-modified recorded file is kept and stays in `files`, unless `--force` deletes it
-(§2.1, §2.2). File ownership and temporary file cleanup are described in §2.3.
+git ref, with what content hashes. Both locations use the same schema. A save
+uses CRLF when the existing lockfile contains CRLF line endings and LF
+otherwise. A new lockfile is written with `schema: 3`; a `schema: 1` or
+`schema: 2` lockfile is still read. A `schema: 2` lockfile has the same shape as
+`schema: 3` and is written back as `schema: 3` without other change. The number
+changed with the top-level `excludes` list: an upskill version that reads at
+most `schema: 2` refuses the file instead of rewriting it without that list.
+Each item entry may carry `files` and `pending` lists of records with `client`,
+`path` and `sha256` fields. New `files` and `pending` records store the content
+hash (§2.1). `add` and `update` fill `files` with the planned files of each
+applied item and delete the recorded files that a reinstall no longer produces
+and that are unchanged, unless another item installed by the same command writes
+that path; a modified recorded file is kept and stays in `files`, unless
+`--force` deletes it (§2.1, §2.2). File ownership and temporary file cleanup are
+described in §2.3.
 
 An `add` or `update` runs in this order. (1) It checks every destination and
 decides which items are written; nothing is changed yet. (2) For each item that
@@ -1685,52 +1687,55 @@ file gets the default mode of a new file. The atomic rename makes the
 destination a separate file. Any hard link to the replaced generated file or
 copied resource keeps its old content. On an error the command deletes the stage
 file and stops. For an existing file, the planned executable bits (§2.2) apply
-only when the file already holds the planned bytes or a CRLF variant of them as
-described in §2.1 and is left in place. The other permission bits are preserved.
-(4) An `add` that removes excluded items moves their files aside and updates the
-global opencode instructions when a removed rule targeted opencode. For each
-written item the command sets `files` to the planned files and the records of
-its kept stale files, clears `pending` (older `pending` hashes of a planned path
-are dropped), and saves the lockfile with the bundle, plugin and MCP records
-from the install. The final save also records the excludes and drops the entries
-of removed excluded items. After the save, `add` deletes the files moved aside
-for exclusions. If the command fails or is stopped between (2) and (4), the
-lockfile keeps the `pending` records: a file that holds the bytes of a `pending`
-or `files` record is owned, so running the same command again, without
-`--force`, completes the operation, also after a second command that failed;
-`doctor` reports the item as interrupted, and `remove` deletes the files of both
-records. `update` completes an interrupted item also when its source did not
-change: the block of its source has a `complete` line for it, and in a terminal
-without `--yes` that source is asked about as for any other change (§2.2). A
-path of a `pending` record that the command that completes the operation does
-not plan is a stale recorded path: deleted when it matches its `pending` or
-`files` hash, kept and still recorded when modified. Before the first write of a
-run, `add` and `update` (also `update --dry-run`) check the `files` and
-`pending` records of every item in the lockfile of the scope, also of items that
-the run does not select. A recorded path outside the layout of its item (§2.3)
-fails the command with exit code 1, and no file and no lockfile is written or
-deleted. `doctor` uses the path checks of §2.4. Step (4) saves promotion with
-the completed install records. During `update`, removing items gone from the
-source and reconciling vanished bundles and dependencies can require later
-saves. If the process stops after (4) and before those saves, the promoted items
-have no pending record for `doctor` to report. Two upskill processes that change
-one scope at the same time are not supported. `add`, `update` and `remove` (not
-`update --dry-run`, not `doctor`, not a `remove` that fails on an unknown name,
-not a `remove` that is refused because a removed file overlaps the source
-directory of another installed item or because the recorded local source of an
-item that stays installed exists and cannot be read, not an `add` or an `update`
-that is refused for a source item that overlaps an output path of the run or
-that contains a recorded file that the check of §2.1 or §2.2 compares, for a
-conflict with another source, for two items with one installed name, or for an
-installed name that is empty, `.` or `..` or that has a path separator, and not
-an `update` whose first source is a directory that resolves to no item and no
-bundle file while the lockfile records items from it) adopt a `schema: 1`
-lockfile: they keep the old bytes as `.upskill-lock.json.v1` (an existing
-`.upskill-lock.json.v1` is kept and not replaced), record each existing file at
-the items' output paths with its current hash, save `schema: 3`, and print the
-adopted paths to stderr. For `add --exclude`, the adoption is computed in memory
-and saved with the pending journal if needed, or with the final lockfile save.
-Before that first save, `add` backs up the old lockfile.
+only when the file has the planned content hash (§2.1) and is left in place. The
+other permission bits are preserved. (4) An `add` that removes excluded items
+moves their files aside and updates the global opencode instructions when a
+removed rule targeted opencode. For each written item the command sets `files`
+to the planned files and the records of its kept stale files, clears `pending`
+(older `pending` hashes of a planned path are dropped), and saves the lockfile
+with the bundle, plugin and MCP records from the install. The final save also
+records the excludes and drops the entries of removed excluded items. After the
+save, `add` deletes the files moved aside for exclusions. If the command fails
+or is stopped between (2) and (4), the lockfile keeps the `pending` records: a
+file that matches a `pending` or `files` hash is owned, so running the same
+command again, without `--force`, completes the operation, also after a second
+command that failed; `doctor` reports the item as interrupted, and `remove`
+deletes the files of both records. `update` completes an interrupted item also
+when its source did not change: the block of its source has a `complete` line
+for it, and in a terminal without `--yes` that source is asked about as for any
+other change (§2.2). A path of a `pending` record that the command that
+completes the operation does not plan is a stale recorded path: deleted when it
+matches its `pending` or `files` hash, kept and still recorded when modified.
+Before the first write of a run, `add` and `update` (also `update --dry-run`)
+check the `files` and `pending` records of every item in the lockfile of the
+scope, also of items that the run does not select. A recorded path outside the
+layout of its item (§2.3) fails the command with exit code 1, and no file and no
+lockfile is written or deleted. `doctor` uses the path checks of §2.4. Step (4)
+saves promotion with the completed install records. During `update`, removing
+items gone from the source and reconciling vanished bundles and dependencies can
+require later saves. If the process stops after (4) and before those saves, the
+promoted items have no pending record for `doctor` to report. Two upskill
+processes that change one scope at the same time are not supported. `add`,
+`update` and `remove` (not `update --dry-run`, not `doctor`, not a `remove` that
+fails on an unknown name, not a `remove` that is refused because a removed file
+overlaps the source directory of another installed item or because the recorded
+local source of an item that stays installed exists and cannot be read, not an
+`add` or an `update` that is refused for a source item that overlaps an output
+path of the run or that contains a recorded file that the check of §2.1 or §2.2
+compares, for a conflict with another source, for two items with one installed
+name, or for an installed name that is empty, `.` or `..` or that has a path
+separator, and not an `update` whose first source is a directory that resolves
+to no item and no bundle file while the lockfile records items from it) adopt a
+`schema: 1` lockfile: they keep the old bytes as `.upskill-lock.json.v1` (an
+existing `.upskill-lock.json.v1` is kept and not replaced), record the content
+hash of each existing regular file that the item and client plan would write to
+the schema-1 layout, save `schema: 3`, and print the adopted paths to stderr.
+When a source is missing, unreadable, or has not been fetched by the command,
+adoption records only the legacy entrypoints identified by the lockfile. Files
+beside those outputs stay unrecorded unless the plan includes them. For
+`add --exclude`, the adoption is computed in memory and saved with the pending
+journal if needed, or with the final lockfile save. Before that first save,
+`add` backs up the old lockfile.
 
 Two possible locations:
 

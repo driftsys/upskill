@@ -7,45 +7,25 @@
 //! module writes nothing to stdout or stderr.
 
 use anyhow::{Context, Result};
-use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
 
 use super::ALL_CLIENTS;
-use super::output::{released_output_path, released_resource_base_path};
+use super::ItemKind;
+use super::hash::{content_hash, sha256_hex};
+use super::output::released_output_path;
+use super::plan::PlanNames;
 use crate::generate::Client;
 use crate::lockfile::{LOCKFILE_NAME, LockedItem, Lockfile, OwnedFile, SCHEMA1_BACKUP_NAME};
+use crate::scope::Scope;
+use crate::select::ClientSelection;
+use crate::source::{InstallSource, parse_install_source_label};
 
-/// Lowercase hex SHA-256 of `bytes`.
-pub(super) fn sha256_hex(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
-}
-
-/// True when `bytes` match one of the `recorded` hashes, either as they
-/// are or with every CRLF (`\r\n`) replaced by LF (`\n`). A checkout with
-/// `core.autocrlf=true` writes a file that upskill wrote with LF line
-/// endings with CRLF line endings; that difference alone is not a
-/// modification. A lone `\r` is not changed.
+/// Match the normalized content hash or the raw hash of a legacy record.
 pub(super) fn matches_recorded(bytes: &[u8], recorded: &[&str]) -> bool {
-    if recorded.contains(&sha256_hex(bytes).as_str()) {
-        return true;
-    }
-    if !bytes.windows(2).any(|w| w == b"\r\n") {
-        return false;
-    }
-    let mut lf = Vec::with_capacity(bytes.len());
-    let mut iter = bytes.iter().peekable();
-    while let Some(&b) = iter.next() {
-        if b == b'\r' && iter.peek() == Some(&&b'\n') {
-            continue;
-        }
-        lf.push(b);
-    }
-    recorded.contains(&sha256_hex(&lf).as_str())
+    recorded.contains(&content_hash(bytes).as_str())
+        || recorded.contains(&sha256_hex(bytes).as_str())
 }
 
 /// State of one path at an item's output location, relative to the
@@ -119,7 +99,7 @@ pub(super) fn rel_to_record(rel: &Path) -> Result<String> {
 }
 
 /// The in-memory part of [`adopt_schema1`]: records for every item each
-/// existing file at the item's layout paths with its current hash, and sets
+/// existing file in its output plan with its current content hash, and sets
 /// `schema` to 3. Writes nothing: no backup file and no lockfile save.
 /// Returns `None` and does nothing when `lock.needs_adoption()` is false.
 /// Otherwise returns the recorded paths, sorted, for the adoption notice.
@@ -129,6 +109,7 @@ pub(super) fn rel_to_record(rel: &Path) -> Result<String> {
 pub(super) fn adopt_schema1_in_memory(
     target: &Path,
     lock: &mut Lockfile,
+    source_root: impl Fn(&str) -> Option<PathBuf>,
 ) -> Result<Option<Vec<String>>> {
     if !lock.needs_adoption() {
         return Ok(None);
@@ -136,7 +117,7 @@ pub(super) fn adopt_schema1_in_memory(
 
     let mut all_files = Vec::with_capacity(lock.items.len());
     for item in &lock.items {
-        all_files.push(existing_item_files(target, item)?);
+        all_files.push(existing_item_files(target, item, &source_root)?);
     }
 
     let mut paths = Vec::new();
@@ -159,9 +140,13 @@ pub(super) fn adopt_schema1_in_memory(
 ///
 /// An existing backup file is kept. `lock` is changed only after every
 /// item's files were computed and the backup was written.
-pub(super) fn adopt_schema1(target: &Path, lock: &mut Lockfile) -> Result<Option<Vec<String>>> {
+pub(super) fn adopt_schema1(
+    target: &Path,
+    lock: &mut Lockfile,
+    source_root: impl Fn(&str) -> Option<PathBuf>,
+) -> Result<Option<Vec<String>>> {
     let mut adopted = lock.clone();
-    let Some(paths) = adopt_schema1_in_memory(target, &mut adopted)? else {
+    let Some(paths) = adopt_schema1_in_memory(target, &mut adopted, source_root)? else {
         return Ok(None);
     };
     save_schema1_adoption(target, &adopted)?;
@@ -211,49 +196,99 @@ fn item_clients(item: &LockedItem) -> Vec<Client> {
         .collect()
 }
 
-/// Every existing regular file at the item's layout paths, hashed and
-/// sorted by `(client, path)`. Empty for an item with an unsafe name.
-fn existing_item_files(target: &Path, item: &LockedItem) -> Result<Vec<OwnedFile>> {
-    let mut files = Vec::new();
-    if !is_safe_name(&item.name) {
-        return Ok(files);
+/// Plan the locked item independently of the current selection. Schema 1 used
+/// the project layout in both scopes. A missing item or unreadable source has
+/// no recoverable resource plan; the lock still identifies its entrypoints.
+fn adoption_plan(root: &Path, item: &LockedItem) -> Result<Option<Vec<(Client, PathBuf)>>> {
+    let root = if super::discovery::is_bundle_file(root) {
+        super::install::bundle_file_root(root)?
+    } else {
+        root.to_path_buf()
+    };
+    let name = item.source_name.as_ref().unwrap_or(&item.name);
+    let mut filter = crate::bundle::ResolvedItems::default();
+    match item.kind {
+        ItemKind::Rule => &mut filter.rules,
+        ItemKind::Skill => &mut filter.skills,
+        ItemKind::Agent => &mut filter.agents,
     }
-    for client in item_clients(item) {
-        let mut rels = vec![released_output_path(item.kind, client, &item.name)];
-        walk_regular_files(
-            target,
-            &released_resource_base_path(item.kind, client, &item.name),
-            &mut rels,
-        )?;
-        rels.sort();
-        rels.dedup();
-        for rel in rels {
-            let abs = target.join(&rel);
-            let is_file = match fs::symlink_metadata(&abs) {
-                Ok(meta) => meta.file_type().is_file(),
-                // "Not a directory": a parent is a regular file, so the
-                // path cannot exist, as in `classify`.
-                Err(err)
-                    if matches!(err.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) =>
-                {
-                    false
-                }
-                Err(err) => {
-                    return Err(err).with_context(|| format!("inspecting {}", abs.display()));
-                }
-            };
-            if !is_file {
-                continue;
-            }
-            let bytes = fs::read(&abs).with_context(|| format!("reading {}", abs.display()))?;
-            files.push(OwnedFile {
-                client: client.name().to_string(),
-                path: rel_to_record(&rel)?,
-                sha256: sha256_hex(&bytes),
-            });
+    .push(name.clone());
+    let mut names = PlanNames {
+        kinds: vec![item.kind],
+        ..PlanNames::default()
+    };
+    if name != &item.name {
+        names.aliases.insert(name.clone(), item.name.clone());
+    }
+    let report = super::install::install_from_local_path_selective(
+        &root,
+        Some(&filter),
+        &ClientSelection::all(),
+        &names,
+        Scope::Project,
+    )?;
+    let clients = item_clients(item);
+    Ok(report
+        .planned
+        .into_iter()
+        .find(|p| p.name == item.name)
+        .map(|p| {
+            p.files
+                .into_iter()
+                .filter(|f| clients.contains(&f.client))
+                .map(|f| (f.client, f.rel))
+                .collect()
+        }))
+}
+
+/// Existing regular files from the plan, sorted by client and path.
+fn existing_item_files(
+    target: &Path,
+    item: &LockedItem,
+    source_root: &impl Fn(&str) -> Option<PathBuf>,
+) -> Result<Vec<OwnedFile>> {
+    if !is_safe_name(&item.name) {
+        return Ok(Vec::new());
+    }
+    let root = source_root(&item.source).or_else(|| {
+        match parse_install_source_label(&item.source).ok()? {
+            InstallSource::LocalPath(path) => Some(path),
+            _ => None,
         }
+    });
+    let planned = root
+        .and_then(|root| adoption_plan(&root, item).ok().flatten())
+        .unwrap_or_else(|| {
+            item_clients(item)
+                .into_iter()
+                .map(|client| (client, released_output_path(item.kind, client, &item.name)))
+                .collect()
+        });
+    let mut files = Vec::new();
+    for (client, rel) in planned {
+        if rel != released_output_path(item.kind, client, &item.name) {
+            super::apply::check_no_item_symlink_above(target, &rel)?;
+        }
+        let abs = target.join(&rel);
+        let is_file = match fs::symlink_metadata(&abs) {
+            Ok(meta) => meta.file_type().is_file(),
+            Err(err) if matches!(err.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+                false
+            }
+            Err(err) => return Err(err).with_context(|| format!("inspecting {}", abs.display())),
+        };
+        if !is_file {
+            continue;
+        }
+        let bytes = fs::read(&abs).with_context(|| format!("reading {}", abs.display()))?;
+        files.push(OwnedFile {
+            client: client.name().to_string(),
+            path: rel_to_record(&rel)?,
+            sha256: content_hash(&bytes),
+        });
     }
     files.sort_by(|a, b| (&a.client, &a.path).cmp(&(&b.client, &b.path)));
+    files.dedup();
     Ok(files)
 }
 
@@ -313,8 +348,27 @@ pub(super) fn walk_regular_files_with_errors(
 
 #[cfg(test)]
 mod tests {
+    use super::super::output::released_resource_base_path;
     use super::*;
-    use crate::pipeline::ItemKind;
+
+    fn adopt_schema1(target: &Path, lock: &mut Lockfile) -> Result<Option<Vec<String>>> {
+        super::adopt_schema1(target, lock, |_| None)
+    }
+
+    fn source_with_resource(root: &Path, item: &mut LockedItem, resource: &str) {
+        item.source = format!("local:{}", root.display());
+        let dir = Path::new(&item.name);
+        let entry = format!(
+            "---\nname: {}\ndescription: An item with a resource\n---\nBody.\n",
+            item.name
+        );
+        write(
+            root,
+            &dir.join(item.kind.entrypoint_filename()),
+            entry.as_bytes(),
+        );
+        write(root, &dir.join(resource), b"resource");
+    }
 
     fn write(target: &Path, rel: &Path, bytes: &[u8]) {
         let path = target.join(rel);
@@ -349,15 +403,15 @@ mod tests {
     }
 
     #[test]
-    fn matches_recorded_accepts_crlf_for_lf_only() {
+    fn matches_recorded_accepts_normalized_or_legacy_raw_hashes() {
         let lf = sha256_hex(b"a\nb\n");
         assert!(matches_recorded(b"a\nb\n", &[&lf]));
         assert!(matches_recorded(b"a\r\nb\r\n", &[&lf]));
         assert!(!matches_recorded(b"a\r\nc\r\n", &[&lf]));
         assert!(!matches_recorded(b"a\nb\n", &[]));
-        // One direction only: LF bytes do not match a record of CRLF bytes.
+        // A legacy raw CRLF record still recognizes its original bytes.
         let crlf = sha256_hex(b"a\r\nb\r\n");
-        assert!(!matches_recorded(b"a\nb\n", &[&crlf]));
+        assert!(matches_recorded(b"a\r\nb\r\n", &[&crlf]));
         // A lone `\r` is kept: only `\r\n` pairs are replaced. The input
         // holds a `\r\n`, so it reaches the comparison.
         let no_cr = sha256_hex(b"ab\n");
@@ -365,6 +419,14 @@ mod tests {
         // Documented limit: a `\r` added before a `\n` of LF content is
         // read as unchanged.
         assert!(matches_recorded(b"a\r\nb\n", &[&lf]));
+    }
+
+    #[test]
+    fn recorded_binary_hashes_use_raw_bytes() {
+        let crlf = sha256_hex(b"\xff\r\n");
+        let lf = sha256_hex(b"\xff\n");
+        assert!(matches_recorded(b"\xff\r\n", &[&crlf]));
+        assert!(!matches_recorded(b"\xff\r\n", &[&lf]));
     }
 
     #[test]
@@ -463,6 +525,11 @@ mod tests {
         );
         let original = fs::read(target.join(LOCKFILE_NAME)).unwrap();
 
+        source_with_resource(
+            &tmp.path().join("source"),
+            &mut lock.items[0],
+            "scripts/run.sh",
+        );
         let paths = adopt_schema1(target, &mut lock).unwrap().unwrap();
 
         let reloaded = Lockfile::load(target).unwrap();
@@ -735,6 +802,7 @@ mod tests {
             tmp.path(),
             vec![item(ItemKind::Skill, "demo", &["copilot", "claude"])],
         );
+        source_with_resource(&tmp.path().join("source"), &mut lock.items[0], "a.txt");
         adopt_schema1(tmp.path(), &mut lock).unwrap();
         let got: Vec<(String, String)> = lock.items[0]
             .files
@@ -774,6 +842,11 @@ mod tests {
         );
         write(tmp.path(), Path::new(".claude/rules/y.md"), b"y");
         let mut lock = schema1_lock(tmp.path(), vec![item(ItemKind::Rule, "x", &["claude"])]);
+        source_with_resource(
+            &tmp.path().join("source"),
+            &mut lock.items[0],
+            "scripts/run.sh",
+        );
         let paths = adopt_schema1(tmp.path(), &mut lock).unwrap().unwrap();
         assert_eq!(
             paths,

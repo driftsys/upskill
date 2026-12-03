@@ -40,8 +40,8 @@ see every failing test binary.
 
 Resume at the first slice in the table below whose state is not a pull request
 number. v0.9.9 was released after slice 5. Release gate: the next release waits
-for #712 item 1 and #714 items 1 and 2 (K1 debt that review pass 2 left open in
-slices 7 and 8). From slice 7 on, the implementer is Codex CLI with
+for #712 item 1, #714 items 1 and 2, and #722 (K1 debt that review pass 2 left
+open in slices 7, 8 and 10). From slice 7 on, the implementer is Codex CLI with
 `gpt-6.2-sol`. The review seats are Copilot CLI with `gpt-6.2-sol` (code) and
 Copilot CLI with `claude-sonnet-5.5` (documentation), both with the maintainer's
 az account (`COPILOT_GITHUB_TOKEN`).
@@ -76,8 +76,8 @@ az account (`COPILOT_GITHUB_TOKEN`).
 | 7     | #693, #694, #628       | `update` item filter and `requires` closure                           | #711    |
 | 8     | #614, #618             | Exclude handling                                                      | #713    |
 | 9     | #498, #519, #520       | doctor scans: pending paths, stage files, earlier output paths        | #716    |
-| 10    | #483, #486, #493       | Write path (mode bits, hard links, empty directory) and summary lines | Current |
-| 11    | #491, #496, #501       | Line endings, schema-1 adoption, CRLF wording                         | Planned |
+| 10    | #483, #486, #493       | Write path (mode bits, hard links, empty directory) and summary lines | #720    |
+| 11    | #491, #496, #501       | Line endings, schema-1 adoption, CRLF wording                         | Current |
 | 12    | #482, #561, #545       | Windows `.\` sources, overlap refusals, opencode plugin removal       | Planned |
 | 13    | #505, #512, #556       | `update` interrupt and message layout                                 | Planned |
 | 14    | #566                   | doctor with a bundle-file source, plugin added to a bundle            | Planned |

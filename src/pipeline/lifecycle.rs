@@ -25,7 +25,7 @@ use super::output::{
     resource_base_path,
 };
 use super::owned::{
-    FileState, adopt_schema1, adopt_schema1_in_memory, classify, walk_regular_files,
+    FileState, adopt_schema1_in_memory, classify, save_schema1_adoption, walk_regular_files,
     walk_regular_files_with_errors,
 };
 use super::prepared::prepare_update_install;
@@ -317,12 +317,14 @@ fn remove_items(
         })
         .collect();
 
-    // Before the adoption and before any deletion, whatever `force` is.
+    // Check the ownership records before saving adoption or deleting anything.
+    let adopted = adopt_schema1_in_memory(target, &mut lock, |_| None)?;
     check_removal_outside_sources(target, &lock, to_remove, &leftovers)?;
 
-    // The adoption is saved before any file is deleted. Every later error
-    // carries the adopted paths, so that `main.rs` can still print the adoption notice.
-    let adopted = adopt_schema1(target, &mut lock)?;
+    // Every later error carries the adopted paths for the adoption notice.
+    if adopted.is_some() {
+        save_schema1_adoption(target, &lock)?;
+    }
     let result = remove_selected(at, &mut lock, &filter, &keys, &leftovers, force);
     match (result, adopted) {
         (Ok(mut report), adopted) => {
@@ -358,11 +360,7 @@ fn check_removal_outside_sources(
             .iter()
             .any(|r| r.kind == e.kind && r.name == e.name)
     };
-    // The records are read after an adoption in memory, which writes
-    // nothing: a `schema: 1` lockfile has no `files` record before it.
-    let mut adopted_lock = lock.clone();
-    adopt_schema1_in_memory(target, &mut adopted_lock)?;
-    let recorded: Vec<super::output::RecordedPath> = adopted_lock
+    let recorded: Vec<super::output::RecordedPath> = lock
         .items
         .iter()
         .filter(|e| removed(e))
@@ -908,8 +906,8 @@ fn closure_source_kinds(
 ///   rejects are skipped here and in the modified and unreadable reports.
 ///   Reinstall (`upskill add <source>`) fixes it.
 /// - **modified files** — recorded files whose content does not match the
-///   recorded hash through `matches_recorded` (as it is, or with every CRLF
-///   replaced by LF), or that are no longer regular files.
+///   recorded content hash or legacy raw hash, or that are no longer regular
+///   files.
 /// - **unreadable files** — recorded files that could not be inspected.
 ///   `doctor` continues with the other files and items.
 /// - **stale hashes** — for `local:` sources still on disk, the SSOT
@@ -1721,9 +1719,8 @@ fn repair_missing_plugins(
 ///    from it is an error (`guard_against_empty_source`), before any write
 ///    of the source. A directory source that holds an item or a bundle file
 ///    is not such a source.
-/// 3. A `schema: 1` lockfile is adopted (`adopt_schema1`) and the adopted
-///    paths are in [`SourcePreview::adopted`] of this source. With
-///    `dry_run`, the adoption is done on a copy of the lockfile in memory,
+/// 3. A `schema: 1` lockfile is adopted. The adopted paths are in
+///    [`SourcePreview::adopted`] of this source. With `dry_run`, the adoption is done on a copy of the lockfile in memory,
 ///    which is never saved, and no backup file is written.
 /// 4. The [`SourcePreview`] is computed from the disk and the lockfile:
 ///    the planned items through `PreparedInstall::preview`, and each
@@ -2489,7 +2486,17 @@ pub fn update(
         // The records are read after an adoption in memory, which writes
         // nothing: a `schema: 1` lockfile has no `files` record before it.
         let mut adopted_lock = lock.clone();
-        adopt_schema1_in_memory(target, &mut adopted_lock)?;
+        let adopted_paths = adopt_schema1_in_memory(target, &mut adopted_lock, |label| {
+            prepared_sources
+                .iter()
+                .find_map(|(source_label, _, prepared)| {
+                    if label == source_label {
+                        Some(prepared.entry_root().to_path_buf())
+                    } else {
+                        prepared.adoption_source_root(label)
+                    }
+                })
+        })?;
         let mut deleted = Vec::new();
         for (_, source_entries, prepared) in &prepared_sources {
             let planned = prepared.planned_hashes();
@@ -2551,11 +2558,16 @@ pub fn update(
             };
 
             let mut current = crate::lockfile::Lockfile::load(target)?;
-            let adopted = if dry_run {
-                adopt_schema1_in_memory(target, &mut current)?;
-                None
+            let adopted = if current.needs_adoption() {
+                current = adopted_lock.clone();
+                if dry_run {
+                    None
+                } else {
+                    save_schema1_adoption(target, &current)?;
+                    adopted_paths.clone()
+                }
             } else {
-                adopt_schema1(target, &mut current)?
+                None
             };
             if let Some(paths) = adopted.as_ref().filter(|paths| !paths.is_empty()) {
                 let all = report.adopted.get_or_insert_with(Vec::new);
