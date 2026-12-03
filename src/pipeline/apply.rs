@@ -83,10 +83,9 @@ pub(super) struct ApplyOutcome {
     /// With `overwrite`: the modified or unowned files that were replaced,
     /// and the modified stale files that were deleted.
     pub forced: Vec<PathBuf>,
-    /// Every file that was written with new content (it was absent or held
-    /// other bytes), whose executable bits were set to the target executable
-    /// bits (see [`changes_file`]), or that was deleted;
-    /// see [`changes_file`].
+    /// Paths created, rewritten with different bytes, deleted, or left in
+    /// place with adjusted executable bits. Rewrites preserve existing
+    /// permissions. See [`changes_file`] for the executable-bit rule.
     pub changed: Vec<PathBuf>,
 }
 
@@ -106,6 +105,8 @@ pub(super) struct ItemChanges {
     pub files: Vec<OwnedFile>,
     /// Stale files to delete.
     pub delete: Vec<PathBuf>,
+    /// Planned destinations and their on-disk spellings to delete first.
+    case_replacements: BTreeMap<PathBuf, PathBuf>,
     /// Records transferred from other entries after this item is written.
     pub takeovers: Vec<(ItemKind, String, String)>,
     /// Stale files that are kept, with their previous records.
@@ -349,6 +350,7 @@ pub(super) fn decide_plan(
         }
 
         let mut delete = Vec::new();
+        let mut case_replacements = BTreeMap::new();
         let mut takeovers = Vec::new();
         let mut kept = Vec::new();
         let mut conflicts = Vec::new();
@@ -415,8 +417,9 @@ pub(super) fn decide_plan(
                 if let Some(rel) = disk_spelling(target, Path::new(&old.path))? {
                     check_no_item_symlink(target, &rel)?;
                     if !delete.contains(&rel) {
-                        delete.push(rel);
+                        delete.push(rel.clone());
                     }
+                    case_replacements.insert(file.rel.clone(), rel);
                 }
                 takeovers.push((owner.kind, owner.name.clone(), old.path.clone()));
             }
@@ -425,9 +428,12 @@ pub(super) fn decide_plan(
             // the incoming layout; recover the spelling from disk.
             if !records.is_empty() {
                 if let Some(actual) = disk_spelling(target, &file.rel)? {
-                    if actual != file.rel && !delete.contains(&actual) {
-                        check_no_item_symlink(target, &actual)?;
-                        delete.push(actual);
+                    if actual != file.rel {
+                        if !delete.contains(&actual) {
+                            check_no_item_symlink(target, &actual)?;
+                            delete.push(actual.clone());
+                        }
+                        case_replacements.insert(file.rel.clone(), actual);
                     }
                 }
             }
@@ -515,6 +521,7 @@ pub(super) fn decide_plan(
             name: item.name.clone(),
             files,
             delete,
+            case_replacements,
             takeovers,
             kept,
             conflicts,
@@ -567,9 +574,10 @@ pub(super) fn decide_plan(
 ///    after that deletion), then each file that is not `unchanged` (see
 ///    [`decide_plan`]) is written to a stage file `.upskill-stage-<16 hex digits>` in
 ///    the destination directory. The stage file takes the permissions of
-///    an existing destination or the planned mode of a new resource, then
-///    is renamed to the destination. An empty directory accepted at a
-///    recorded destination is removed before the write. On an error the
+///    an existing destination (read before deleting a case-only spelling)
+///    or the planned mode of a new resource, then is renamed to the
+///    destination. An empty directory accepted at a recorded destination
+///    is removed before the write. On an error the
 ///    stage file is deleted and the error is returned. Files already renamed
 ///    stay, and the lockfile keeps the `pending` record of step 2.
 /// 4. The `files` record of each written item is set to the planned files
@@ -684,6 +692,7 @@ pub(super) fn execute_plan(
             name,
             files: _,
             delete,
+            case_replacements,
             takeovers,
             kept,
             conflicts,
@@ -705,6 +714,12 @@ pub(super) fn execute_plan(
         outcome
             .forced
             .extend(conflicts.into_iter().map(|conflict| conflict.path));
+        let mut previous_permissions = BTreeMap::new();
+        for (rel, old_spelling) in case_replacements {
+            if let Some(permissions) = file_permissions(&target.join(old_spelling))? {
+                previous_permissions.insert(rel, permissions);
+            }
+        }
         for rel in &delete {
             if deletes_existing(target, rel) {
                 outcome.changed.push(rel.clone());
@@ -740,7 +755,12 @@ pub(super) fn execute_plan(
                 }
                 fs::remove_dir(&full).with_context(|| directory_blocks_write(&full))?;
             }
-            write_staged(&full, &file.bytes, file.mode)?;
+            write_staged(
+                &full,
+                &file.bytes,
+                file.mode,
+                previous_permissions.remove(&file.rel),
+            )?;
             outcome.written_files += 1;
         }
 
@@ -937,21 +957,32 @@ pub(super) fn deletes_existing(target: &Path, rel: &Path) -> bool {
     fs::symlink_metadata(target.join(rel)).is_ok()
 }
 
+/// Reads the permissions of a regular file without following a symbolic link.
+fn file_permissions(path: &Path) -> Result<Option<fs::Permissions>> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_file() => Ok(Some(meta.permissions())),
+        Ok(_) => Ok(None),
+        Err(err) if err.kind() == ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(err).with_context(|| format!("inspect {}", path.display())),
+    }
+}
+
 /// Writes `bytes` to a new stage file `.upskill-stage-<16 hex digits>` in
-/// the directory of `full`, copies the permissions of an existing
-/// destination or sets the planned mode of a new file, then renames it to
-/// `full`. The rename can replace a read-only file. On an error the stage
+/// the directory of `full`. It applies the permissions of an existing
+/// destination, the saved permissions of a case-only spelling, or the
+/// planned mode of a new resource, in that order. It then renames the stage
+/// file to `full`, which can replace a read-only file. On an error the stage
 /// file is deleted. The parent directory of `full` must exist.
-fn write_staged(full: &Path, bytes: &[u8], mode: Option<u32>) -> Result<()> {
+fn write_staged(
+    full: &Path,
+    bytes: &[u8],
+    mode: Option<u32>,
+    previous_permissions: Option<fs::Permissions>,
+) -> Result<()> {
     let dir = full
         .parent()
         .with_context(|| format!("no parent directory for {}", full.display()))?;
-    let permissions = match fs::symlink_metadata(full) {
-        Ok(meta) if meta.is_file() => Some(meta.permissions()),
-        Ok(_) => None,
-        Err(err) if err.kind() == ErrorKind::NotFound => None,
-        Err(err) => return Err(err).with_context(|| format!("inspect {}", full.display())),
-    };
+    let permissions = file_permissions(full)?.or(previous_permissions);
     let (stage, mut file) =
         create_stage_file(dir).with_context(|| format!("write {}", full.display()))?;
     let result = file
@@ -2731,7 +2762,7 @@ mod repeatable_tests {
         // A destination that is a directory with an entry: the rename fails.
         let dest = tmp.path().join("dest");
         fs::create_dir_all(dest.join("inner")).unwrap();
-        let err = write_staged(&dest, b"x", None).unwrap_err();
+        let err = write_staged(&dest, b"x", None, None).unwrap_err();
         assert!(
             format!("{err}").contains(&format!("write {}", dest.display())),
             "{err:#}"
@@ -2760,7 +2791,7 @@ mod repeatable_tests {
         use std::os::unix::fs::PermissionsExt;
         let tmp = tempfile::tempdir().unwrap();
         let dest = tmp.path().join("run.sh");
-        write_staged(&dest, b"new", Some(0o755)).unwrap();
+        write_staged(&dest, b"new", Some(0o755), None).unwrap();
         let mode = fs::metadata(&dest).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o755);
     }
@@ -3187,7 +3218,7 @@ mod repeatable_tests {
         fs::write(&fresh, b"x").unwrap();
         let default = fs::metadata(&fresh).unwrap().permissions().mode() & 0o777;
         let dest = tmp.path().join("run.sh");
-        write_staged(&dest, b"new", None).unwrap();
+        write_staged(&dest, b"new", None, None).unwrap();
         let mode = fs::metadata(&dest).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, default);
     }
@@ -3226,7 +3257,7 @@ mod repeatable_tests {
         let mut permissions = fs::metadata(&dest).unwrap().permissions();
         permissions.set_readonly(true);
         fs::set_permissions(&dest, permissions).unwrap();
-        write_staged(&dest, b"new", None).unwrap();
+        write_staged(&dest, b"new", None, None).unwrap();
         assert_eq!(fs::read(&dest).unwrap(), b"new");
         assert!(fs::metadata(&dest).unwrap().permissions().readonly());
         assert!(stage_files(tmp.path()).is_empty());

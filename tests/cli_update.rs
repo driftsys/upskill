@@ -569,8 +569,8 @@ fn update_completes_an_interrupted_resource_directory_to_file_change() {
     fs::remove_dir_all(&source).unwrap();
     fs::write(&source, "Replacement file.\n").unwrap();
 
-    // Simulate interruption after the journal save, before the stale file
-    // was deleted.
+    // Simulate interruption after the journal save and stale file deletion,
+    // before pruning the empty directory.
     let lock_path = tmp.path().join(".upskill-lock.json");
     let mut lock: serde_json::Value =
         serde_json::from_slice(&fs::read(&lock_path).unwrap()).unwrap();
@@ -585,13 +585,14 @@ fn update_completes_an_interrupted_resource_directory_to_file_change() {
         "sha256": hash,
     }]);
     fs::write(&lock_path, serde_json::to_vec(&lock).unwrap()).unwrap();
+    let dest = tmp.path().join(".claude/skills/res/notes");
+    fs::remove_file(dest.join("a.md")).unwrap();
 
     common::upskill_cmd(&home)
         .current_dir(tmp.path())
         .args(["update", "--project"])
         .assert()
         .success();
-    let dest = tmp.path().join(".claude/skills/res/notes");
     assert_eq!(fs::read_to_string(dest).unwrap(), "Replacement file.\n");
     assert_eq!(
         recorded_paths(tmp.path(), "res"),
@@ -1243,10 +1244,7 @@ fn update_summary_counts_and_lists_the_deleted_file_of_a_deselected_client() {
     let stdout = String::from_utf8_lossy(&out.get_output().stdout).to_string();
     assert!(!stdout.contains("nothing to do"), "{stdout}");
     assert!(
-        stdout.contains(&format!(
-            "Changed 1 file(s) written or deleted\n  {}\n",
-            copilot_res_md(Path::new("")).display()
-        )),
+        stdout.contains("Changed 1 file(s) written or deleted\n  .github/skills/res/SKILL.md\n"),
         "{stdout}"
     );
     assert!(!copilot_res_md(tmp.path()).exists());

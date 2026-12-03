@@ -101,12 +101,11 @@ pub struct InstallReport {
     /// modified files that the new version no longer contains and that were
     /// deleted.
     pub forced: Vec<PathBuf>,
-    /// Every file that was written with new content (it was absent or held
-    /// other bytes), whose executable bits were set to the target executable
-    /// bits (each executable bit of the planned mode for which the file has
-    /// the matching read bit; other permission bits do not count), or that
-    /// was deleted,
-    /// with or without `--force`.
+    /// Paths created, rewritten with different bytes, deleted, or left in
+    /// place with adjusted executable bits, with or without `--force`.
+    /// Rewrites preserve existing permissions. For unchanged files with a
+    /// planned mode, only executable bits can change. Each executable bit
+    /// set from that mode requires the matching read bit.
     pub changed: Vec<PathBuf>,
     /// Modified files that the new version of an item no longer contains.
     /// They are kept on disk and stay in the item's record. With
@@ -840,12 +839,11 @@ pub struct UpdateReport {
     /// With `--force`: modified or unmanaged files that were replaced or
     /// deleted, including those of items that the source no longer contains.
     pub forced: Vec<PathBuf>,
-    /// Every file that was written with new content (it was absent or held
-    /// other bytes), whose executable bits were set to the target executable
-    /// bits (each executable bit of the planned mode for which the file has
-    /// the matching read bit; other permission bits do not count), or that
-    /// was deleted,
-    /// with or without `--force`.
+    /// Paths created, rewritten with different bytes, deleted, or left in
+    /// place with adjusted executable bits, with or without `--force`.
+    /// Rewrites preserve existing permissions. For unchanged files with a
+    /// planned mode, only executable bits can change. Each executable bit
+    /// set from that mode requires the matching read bit.
     pub changed: Vec<PathBuf>,
     /// Sources that were previewed.
     pub sources_considered: usize,

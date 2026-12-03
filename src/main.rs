@@ -1165,8 +1165,13 @@ fn print_changed_files(paths: &[PathBuf]) {
         style::success("Changed"),
         paths.len()
     );
+    // On Windows, each `\` is printed as `/` so that the line is the same on
+    // every platform. On Unix, `\` can be part of a file name.
     for path in paths {
-        println!("  {}", path.display());
+        let text = path.display().to_string();
+        #[cfg(windows)]
+        let text = text.replace('\\', "/");
+        println!("  {text}");
     }
 }
 
@@ -1898,11 +1903,12 @@ fn closing_summary(report: &UpdateReport) -> String {
 /// without an empty line before it; after an empty line,
 /// `everything is up to date — nothing to do` when no source was applied,
 /// no source with changes was declined, no file was kept as a note, no item
-/// was skipped, no source was skipped and no lockfile was adopted;
-/// otherwise the closing summary ([`closing_summary`]), followed by `Changed <n> file(s) written or
-/// deleted` and the paths when files changed but no item was updated, moved,
-/// completed or removed. An adoption without other changes has no closing
-/// summary. Without `--quiet` the blocks named the kept and the skipped
+/// or source was skipped, and no paths were recorded through lockfile
+/// adoption. An adoption that recorded paths without other changes has no
+/// closing summary. Other runs print the closing summary ([`closing_summary`]),
+/// followed by `Changed <n> file(s) written or deleted` and the paths when files
+/// changed but no item was updated, moved, completed or removed. Without
+/// `--quiet` the blocks named the kept and the skipped
 /// files; with `--quiet` it prints each `kept modified file` note and the
 /// `skipped` lines of [`print_skipped`] to stderr. With a skipped item it then prints
 /// `Use --force to replace.` to stderr.
