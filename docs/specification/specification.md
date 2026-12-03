@@ -215,27 +215,30 @@ of the planned bytes and the hash of the planned bytes is already in its `files`
 record (a `pending` hash does not count). So a CRLF file is left as it is until
 its generated content changes, and a change of the line endings of the generated
 content is written. A destination that exists and is not a regular file (for
-example a directory or a symbolic link) is not a conflict: it fails the command
-before any file is written. Two exceptions concern recorded files of the same
-item that the plan no longer contains: a directory at the path of a planned file
-that holds at least one file and whose files, at any depth, are all such files
-(an empty directory, or one that holds an empty subdirectory, fails), and such a
-regular file where a planned file needs a directory. These files are handled as
-stale files (§2.2). For `update` over several sources, the sources updated
-before are already applied; with a `schema: 1` lockfile, the adoption is already
-saved; when the deletion of a file of an item that its source no longer contains
-fails, the install of that source is already written and saved. A removal that
-is refused when it is planned (a symbolic link above a recorded path, or a
-recorded path that cannot be inspected) fails before the install of that source
-is written. For `update`, a directory source that resolves to no item and no
-bundle file while the lockfile records items from it, and a hand-shake file that
-cannot be updated (for example an `opencode.json` whose `instructions` is not an
-array), also fail the source before any file of that source is written, in every
-mode. Without `--force`, an item with at least one conflict is skipped as a
-whole: none of its files is written or deleted and its lockfile entry is not
-changed, except its `required_by` (§2.2). The other items are written. `add`
-then prints one line per conflict to stderr,
-`skipped <kind> <name>: <path> was modified` or
+example a directory or a symbolic link) normally fails the command before any
+file is written. An empty directory is replaced when the same item's `files` or
+`pending` record already includes the planned file path. A layout change can
+also replace a directory by deleting only stale recorded files of the same item
+and pruning the empty directories they leave. This requires at least one such
+file in every directory. A regular file where a planned file needs a directory
+can also be deleted as a stale file (§2.2). When a directory at a destination is
+refused, the error says
+`<path> is a directory; remove it, then run the command again`. If creating a
+parent directory fails during a write, the error names the destination file. For
+`update` over several sources, the sources updated before are already applied;
+with a `schema: 1` lockfile, the adoption is already saved; when the deletion of
+a file of an item that its source no longer contains fails, the install of that
+source is already written and saved. A removal that is refused when it is
+planned (a symbolic link above a recorded path, or a recorded path that cannot
+be inspected) fails before the install of that source is written. For `update`,
+a directory source that resolves to no item and no bundle file while the
+lockfile records items from it, and a hand-shake file that cannot be updated
+(for example an `opencode.json` whose `instructions` is not an array), also fail
+the source before any file of that source is written, in every mode. Without
+`--force`, an item with at least one conflict is skipped as a whole: none of its
+files is written or deleted and its lockfile entry is not changed, except its
+`required_by` (§2.2). The other items are written. `add` then prints one line
+per conflict to stderr, `skipped <kind> <name>: <path> was modified` or
 `skipped <kind> <name>: <path> exists and is not managed by upskill`, followed
 by `Use --force to replace.`, and exits with code 1. `--force` replaces these
 files, deletes modified files that are no longer produced, and also replaces
@@ -244,6 +247,10 @@ items installed from another source; it then lists these files after
 `-q/--quiet` is given. An installed name or an `--as` alias that is empty, `.`
 or `..`, or that contains `/` or `\`, is refused before any change, with an
 error that names the item.
+
+`Installed <n> files from <source>` counts the item files `add` writes,
+including every rendered entrypoint and copied resource for each client. The
+line is omitted when no item files are written.
 
 On a case-insensitive file system, a planned destination that another entry
 records with a different case is compared with the actual spelling on disk. When
@@ -400,12 +407,12 @@ of an item (any field except `pending`, `required_by` and `commit`), completes
 an interrupted item (a non-empty `pending` record, §4), removes an item, drops
 the record of a vanished bundle, or creates or changes a hand-shake file (§3.4;
 `CLAUDE.md` and `.vscode/settings.json` only in the project scope). A write of a
-file that already holds the planned bytes is not a change, unless the executable
-bits (`0o111`) of the file differ from the target executable bits (Unix only):
-each executable bit of the source resource for which the file has the matching
-read bit (owner, group, other). The apply sets the executable bits to the
-target, so the file is a change. A difference in the other permission bits is
-not a change. A `skip` item and a `kept modified file` note are not changes.
+file that already holds the planned bytes is not a change. An owned resource
+whose bytes are kept counts as a change when its executable bits (`0o111`) are
+set to the target executable bits (Unix only). The target has each executable
+bit of the source resource for which the destination has the matching read bit
+(owner, group, other). A `skip` item and a `kept modified file` note are not
+changes.
 
 - **Terminal, no `--yes`.** For each source, `update` prints a block: the source
   label; one line per item that the apply changes or skips, with the action
@@ -446,37 +453,42 @@ not a change. A `skip` item and a `kept modified file` note are not changes.
   skipped, for either cause, and by `Stopped; <r> source(s) not examined.` or
   `Stopped.` after `q` or end of input; then
   `Changed <n> file(s) written or deleted` when no item was updated, moved,
-  completed or removed but files were written or deleted. It prints
+  completed or removed but files were written or deleted, followed by the
+  affected paths, one indented path per line. It prints
   `everything is up to date — nothing to do` instead when no source was applied,
   no source with changes was declined, no file was kept with a note, no item was
-  skipped, no source was skipped and no lockfile was adopted. The exit code is 1
-  when an item is skipped in an applied source or in a source whose preview
-  changes nothing, when a source was skipped, or when a step fails; answers `n`
-  and `q` do not change it, and a `skip` line of a source that was not applied
-  does not cause exit code 1. With `--quiet`, the blocks, the result lines and
-  the closing summary are not printed, and each `kept modified file` note is
-  printed on stderr, as with `--yes`; the question is
-  `Apply changes from <source>? [y/N/q]`, and the `skipped` lines of the skipped
-  items that cause exit code 1, `Use --force to replace.` and the adoption
-  notice are printed on stderr. Without `--quiet`, a terminal run prints no
-  `skipped` line.
+  skipped, no source was skipped and any lockfile adoption recorded no paths. An
+  adoption that records paths as the only change prints the adoption notice and
+  omits the closing summary. The exit code is 1 when an item is skipped in an
+  applied source or in a source whose preview changes nothing, when a source was
+  skipped, or when a step fails; answers `n` and `q` do not change it, and a
+  `skip` line of a source that was not applied does not cause exit code 1. With
+  `--quiet`, the blocks, the result lines and the closing summary are not
+  printed, and each `kept modified file` note is printed on stderr, as with
+  `--yes`; the question is `Apply changes from <source>? [y/N/q]`, and the
+  `skipped` lines of the skipped items that cause exit code 1,
+  `Use --force to replace.` and the adoption notice are printed on stderr.
+  Without `--quiet`, a terminal run prints no `skipped` line.
 - **`--yes`, or stdin is not a terminal.** Every source is applied without a
   question, also a source whose preview changes nothing, so its plugin and MCP
   steps run unless the source has a kind restriction, which skips both steps.
   `update` prints `Updated <n> of <m> item(s)` and one status line per item when
-  an item changed or was skipped, files were written or deleted, or a lockfile
-  was adopted (a run whose only output is `kept modified file` notes prints
-  nothing on stdout), and reports a completed interrupted item as
-  `completed — interrupted before`. `<n>` and `<m>` have the meaning of the
-  terminal summary above; `<m>` can be larger than the number of status lines,
-  because a dependency that the plan of a source installs unchanged has no
-  status line. When no item was updated, moved, completed or removed but files
-  were written or deleted, it prints `Changed <n> file(s) written or deleted`.
-  It prints `everything is up to date — nothing to do` when nothing changed, no
-  item was skipped, no source was skipped, no file was kept with a note and no
-  lockfile was adopted. An item of a skipped source has the status line
-  `skipped — source not reachable` when its source could not be fetched, and
-  `skipped — requires a source that was skipped` when its source requires an
+  an item changed or was skipped, files were written or deleted, a vanished
+  bundle record was dropped, or a source was skipped (a run whose only output is
+  `kept modified file` notes prints nothing on stdout), and reports a completed
+  interrupted item as `completed — interrupted before`. `<n>` and `<m>` have the
+  meaning of the terminal summary above; `<m>` can be larger than the number of
+  status lines, because a dependency that the plan of a source installs
+  unchanged has no status line. When no item was updated, moved, completed or
+  removed but files were written or deleted, it prints
+  `Changed <n> file(s) written or deleted` and the affected paths, one indented
+  path per line. If the run only adopts a lockfile and records paths, it prints
+  the adoption notice without an item summary. It prints
+  `everything is up to date — nothing to do` when nothing changed, no item was
+  skipped, no source was skipped, no file was kept with a note and no paths were
+  recorded by a lockfile adoption. An item of a skipped source has the status
+  line `skipped — source not reachable` when its source could not be fetched,
+  and `skipped — requires a source that was skipped` when its source requires an
   item of a skipped source.
 - **Recorded commit.** For a git source, `update` sets the fetched commit on the
   lockfile entries of the source that the run selected (the named items, or
@@ -1662,15 +1674,19 @@ is written and that writes at least one file or deletes at least one stale file,
 it adds the planned files to `pending` (an item new to the lockfile is added
 with an empty `files` list); the records already in `pending` stay. It saves the
 lockfile when at least one item got a `pending` record. (3) For each item, it
-first deletes the stale recorded files, then writes each file to a new file
-`.upskill-stage-<16 hex digits>` in the destination directory, sets the mode of
-the source resource on it (a generated file gets the default mode of a new
-file), and renames it to the destination; on an error it deletes that stage file
-and stops. An owned file that already holds the planned bytes, or a CRLF variant
-of them as described in §2.1, is not written; when its executable bits differ
-from the target executable bits (§2.2), they are set to the target, and the
-other permission bits of the file are left as they are. (4) An `add` that
-removes excluded items moves their files aside and updates the global opencode
+deletes stale recorded files, removes accepted empty directories at file
+destinations and writes each file to a new file `.upskill-stage-<16 hex digits>`
+in its destination directory. After writing the stage file, it copies the
+existing destination file's permissions, including read-only modes. A new
+resource gets the source resource's mode and a new generated file gets the
+default mode of a new file. The command renames the stage file to the
+destination. Hard links to an existing generated file keep the old file because
+the rename keeps the write atomic. On an error it deletes the stage file and
+stops. An owned file that already holds the planned bytes, or a CRLF variant of
+them as described in §2.1, is not written; when its executable bits differ from
+the target executable bits (§2.2), they are set to the target, and the other
+permission bits of the file are left as they are. (4) An `add` that removes
+excluded items moves their files aside and updates the global opencode
 instructions when a removed rule targeted opencode. For each written item the
 command sets `files` to the planned files and the records of its kept stale
 files, clears `pending` (older `pending` hashes of a planned path are dropped),

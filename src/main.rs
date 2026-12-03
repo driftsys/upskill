@@ -667,12 +667,14 @@ fn print_install_report(report: &InstallReport, source: &str) {
                 .any(|c| c.kind == item.kind && c.name == item.name)
         })
         .collect();
-    println!(
-        "{} {} files from {}",
-        style::success("Installed"),
-        written.len(),
-        style::dim(source)
-    );
+    if report.written_files > 0 {
+        println!(
+            "{} {} files from {}",
+            style::success("Installed"),
+            report.written_files,
+            style::dim(source)
+        );
+    }
 
     let mut grouped: BTreeMap<(ItemKind, String), Vec<&'static str>> = BTreeMap::new();
     for item in written {
@@ -1156,13 +1158,16 @@ fn print_skipped_sources(report: &UpdateReport) -> bool {
     !report.skipped_sources.is_empty()
 }
 
-/// Print `Changed <n> file(s) written or deleted`.
-fn print_changed_files(count: usize) {
+/// Print the count and paths of files written or deleted.
+fn print_changed_files(paths: &[PathBuf]) {
     println!(
         "{} {} file(s) written or deleted",
         style::success("Changed"),
-        count
+        paths.len()
     );
+    for path in paths {
+        println!("  {}", path.display());
+    }
 }
 
 fn run_update(args: UpdateArgs) -> i32 {
@@ -1895,8 +1900,9 @@ fn closing_summary(report: &UpdateReport) -> String {
 /// no source with changes was declined, no file was kept as a note, no item
 /// was skipped, no source was skipped and no lockfile was adopted;
 /// otherwise the closing summary ([`closing_summary`]), followed by `Changed <n> file(s) written or
-/// deleted` when files changed but no item was updated, moved, completed or
-/// removed. Without `--quiet` the blocks named the kept and the skipped
+/// deleted` and the paths when files changed but no item was updated, moved,
+/// completed or removed. An adoption without other changes has no closing
+/// summary. Without `--quiet` the blocks named the kept and the skipped
 /// files; with `--quiet` it prints each `kept modified file` note and the
 /// `skipped` lines of [`print_skipped`] to stderr. With a skipped item it then prints
 /// `Use --force to replace.` to stderr.
@@ -1916,17 +1922,18 @@ fn finish_terminal_update(report: &UpdateReport) -> i32 {
         && report.sources_not_applied == 0
         && report.kept_modified.is_empty()
         && !skipped
-        && report.adopted.is_none()
         && report.skipped_sources.is_empty()
         && report.details.selection_skipped.is_empty()
     {
-        println!();
-        println!("everything is up to date — nothing to do");
+        if report.adopted.is_none() {
+            println!();
+            println!("everything is up to date — nothing to do");
+        }
     } else {
         println!();
         println!("{}", closing_summary(report));
         if report.changed_items() == 0 && !report.changed.is_empty() {
-            print_changed_files(report.changed.len());
+            print_changed_files(&report.changed);
         }
     }
     if skipped {
@@ -1976,7 +1983,6 @@ fn print_update_report(report: &UpdateReport, dry_run: bool) {
     if changes == 0
         && !skipped
         && report.changed.is_empty()
-        && report.adopted.is_none()
         && report.sources_not_applied == 0
         && report.skipped_sources.is_empty()
         && report.vanished_bundles.is_empty()
@@ -1984,7 +1990,7 @@ fn print_update_report(report: &UpdateReport, dry_run: bool) {
     {
         // The `kept modified file` notes are printed by `finish_update`; a
         // run that prints them does not say that there was nothing to do.
-        if report.kept_modified.is_empty() {
+        if report.adopted.is_none() && report.kept_modified.is_empty() {
             println!("everything is up to date — nothing to do");
         }
         return;
@@ -2060,7 +2066,7 @@ fn print_update_report(report: &UpdateReport, dry_run: bool) {
         );
     }
     if !report.changed.is_empty() && changes == 0 {
-        print_changed_files(report.changed.len());
+        print_changed_files(&report.changed);
     }
     print_forced(&report.forced);
 }

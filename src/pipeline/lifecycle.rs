@@ -2557,7 +2557,7 @@ pub fn update(
             } else {
                 adopt_schema1(target, &mut current)?
             };
-            if let Some(paths) = &adopted {
+            if let Some(paths) = adopted.as_ref().filter(|paths| !paths.is_empty()) {
                 let all = report.adopted.get_or_insert_with(Vec::new);
                 all.extend(paths.iter().cloned());
                 all.sort();

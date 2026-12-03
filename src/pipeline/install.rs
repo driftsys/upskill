@@ -52,14 +52,14 @@ pub fn install_from_local_path(
     target: &Path,
     filter: Option<&crate::bundle::ResolvedItems>,
 ) -> Result<InstallReport> {
-    let report = install_from_local_path_selective(
+    let mut report = install_from_local_path_selective(
         source,
         filter,
         &ClientSelection::all(),
         &PlanNames::default(),
         Scope::Project,
     )?;
-    super::apply::apply_plan(
+    let outcome = super::apply::apply_plan(
         target,
         &mut crate::lockfile::Lockfile::new(),
         &report.planned,
@@ -67,6 +67,7 @@ pub fn install_from_local_path(
         None,
         false,
     )?;
+    report.written_files = outcome.written_files;
     Ok(report)
 }
 

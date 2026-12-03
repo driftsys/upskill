@@ -12,6 +12,8 @@ mod common;
 use std::fs;
 use std::path::Path;
 
+use predicates::prelude::PredicateBooleanExt;
+
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
 
 fn stage_source(source: &Path) {
@@ -53,7 +55,7 @@ fn add_installs_local_ssot_to_cwd() {
         .success();
 
     let out = String::from_utf8(assert.get_output().stdout.clone()).unwrap();
-    // Report header includes the item count (12 outputs from
+    // Report header includes the file count (12 outputs from
     // 1 skill + 2 rules + 1 agent × 3 clients).
     assert!(out.contains("Installed 12"), "stdout missing report: {out}");
 
@@ -1291,12 +1293,77 @@ fn add_of_an_existing_local_path_without_an_item_installs_nothing_and_succeeds()
         .args(["add", empty.to_str().unwrap(), "--claude"])
         .assert()
         .code(0)
-        .stdout(predicates::str::contains("Installed 0 files"));
+        .stdout(predicates::str::is_match("(?m)^Installed ").unwrap().not());
     let lock: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(proj.join(".upskill-lock.json")).unwrap())
             .unwrap();
     assert_eq!(lock["items"].as_array().unwrap().len(), 0, "{lock}");
     assert!(proj.join("CLAUDE.md").exists());
+}
+
+#[test]
+fn add_omits_the_install_count_when_all_files_are_skipped() {
+    let (_tmp, home, source, target) = stage_single_item(
+        "one",
+        "SKILL.md",
+        "---\nname: one\ndescription: Skill one.\n---\n\nBody.\n",
+    );
+    let dest = target.join(".claude/skills/one/SKILL.md");
+    fs::create_dir_all(dest.parent().unwrap()).unwrap();
+    fs::write(&dest, "Unmanaged content.\n").unwrap();
+
+    let out = add_one(&home, &source, &target, "one").code(1);
+    let stdout = String::from_utf8_lossy(&out.get_output().stdout);
+    let stderr = String::from_utf8_lossy(&out.get_output().stderr);
+    assert!(!stdout.contains("Installed "), "{stdout}");
+    assert!(stderr.contains("skipped skill one"), "{stderr}");
+    assert_eq!(fs::read_to_string(dest).unwrap(), "Unmanaged content.\n");
+}
+
+#[test]
+fn repeat_add_omits_the_install_count_when_all_outputs_are_unchanged() {
+    let (_tmp, home, source, target) = stage_single_item(
+        "one",
+        "SKILL.md",
+        "---\nname: one\ndescription: Skill one.\n---\n\nBody.\n",
+    );
+    add_one(&home, &source, &target, "one").success();
+    let out = add_one(&home, &source, &target, "one").success();
+    let stdout = String::from_utf8_lossy(&out.get_output().stdout);
+    assert!(!stdout.contains("Installed "), "{stdout}");
+}
+
+#[cfg(unix)]
+#[test]
+fn add_names_the_destination_when_its_parent_cannot_be_created() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (_tmp, home, source, target) = stage_single_item(
+        "one",
+        "SKILL.md",
+        "---\nname: one\ndescription: Skill one.\n---\n\nBody.\n",
+    );
+    add_one(&home, &source, &target, "one").success();
+    fs::create_dir(source.join("one/scripts")).unwrap();
+    fs::write(source.join("one/scripts/task.sh"), "echo task\n").unwrap();
+    let installed = target.join(".claude/skills/one");
+    let permissions = fs::metadata(&installed).unwrap().permissions();
+    fs::set_permissions(&installed, fs::Permissions::from_mode(0o555)).unwrap();
+    let probe = installed.join("write-probe");
+    if fs::create_dir(&probe).is_ok() {
+        fs::remove_dir(probe).unwrap();
+        fs::set_permissions(&installed, permissions).unwrap();
+        return;
+    }
+
+    let out = add_one(&home, &source, &target, "one");
+    fs::set_permissions(&installed, permissions).unwrap();
+    let out = out.code(1);
+    let stderr = String::from_utf8_lossy(&out.get_output().stderr);
+    assert!(
+        stderr.contains(&installed.join("scripts/task.sh").display().to_string()),
+        "{stderr}"
+    );
 }
 
 #[test]

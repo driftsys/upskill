@@ -58,6 +58,8 @@ pub struct InstalledItem {
 
 #[derive(Debug, Default, Clone)]
 pub struct InstallReport {
+    /// Number of staged item files renamed into place.
+    pub written_files: usize,
     /// One entry per item and client in the plan. It also includes the
     /// items listed in `conflicts` and the items whose modified files were
     /// kept because nothing is withheld from them, none of which were
@@ -146,10 +148,10 @@ pub struct PreviewItem {
     pub kind: ItemKind,
     pub name: String,
     pub action: PreviewAction,
-    /// Files that would be written with new content, or whose executable
-    /// bits differ from the target executable bits (each executable bit of
-    /// the planned mode for which the file has the matching read bit; a
-    /// difference in the other permission bits does not count).
+    /// Files that would be written with new content, or owned files whose
+    /// bytes are kept and whose executable bits would be set to the target
+    /// executable bits (each executable bit of the planned mode for which
+    /// the file has the matching read bit).
     pub write: Vec<PathBuf>,
     /// Files that would be deleted.
     pub delete: Vec<PathBuf>,
@@ -824,7 +826,8 @@ pub struct UpdateReport {
     /// Empty for a kind-restricted run; also set by an update dry run.
     pub pack_only_skipped: Vec<(PackOnlyKind, String)>,
     /// Paths recorded when `update` adopted a `schema: 1` lockfile, sorted
-    /// and without duplicates; `None` when no adoption happened.
+    /// and without duplicates; `None` when adoption recorded no paths or
+    /// no adoption happened.
     pub adopted: Option<Vec<String>>,
     /// Modified files that `update` kept: files that the new version of an
     /// item no longer contains, files of an item that its source no longer

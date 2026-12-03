@@ -313,10 +313,12 @@ fn a_narrowed_selection_lists_the_deletion_and_asks() {
         "{result}"
     );
     assert!(
-        out.contains(
+        out.contains(&format!(
             "\nUpdated 0 of 2 item(s) from 2 of 2 source(s).\n\
-             Changed 2 file(s) written or deleted\n"
-        ),
+             Changed 2 file(s) written or deleted\n  {}\n  {}\n",
+            copilot_skill(Path::new(""), "one").display(),
+            copilot_skill(Path::new(""), "two").display()
+        )),
         "{result}"
     );
 }
@@ -597,13 +599,14 @@ fn every_source_up_to_date_prints_nothing_to_do() {
 }
 
 #[test]
-fn a_run_that_only_adopts_does_not_print_nothing_to_do() {
+fn a_run_that_only_adopts_has_no_closing_summary() {
     let (tmp, home) = two_sources(&["--claude"]);
     downgrade_to_schema_1(tmp.path());
     let result = common::update_in_terminal(tmp.path(), &home, &["--project"], "");
     assert_eq!(result["returncode"], 0, "{result}");
     assert!(stderr(&result).contains("note: adopted"), "{result}");
     assert!(!stdout(&result).contains("nothing to do"), "{result}");
+    assert!(!stdout(&result).contains("Updated 0"), "{result}");
     assert!(!stderr(&result).contains("Apply"), "{result}");
     assert_eq!(lockfile(tmp.path())["schema"], 3);
 }
