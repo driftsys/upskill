@@ -556,7 +556,16 @@ fn temporary_files(
             }));
         }
     }
-    files.retain(|path| is_temporary_file(path) && !recorded.contains(path));
+    // A recorded file is never a temporary file, also when its name differs
+    // only in case: on a case-insensitive file system both spellings open
+    // the recorded file. Keeping a temporary file is the safe error.
+    let recorded_folded: BTreeSet<String> = recorded
+        .iter()
+        .map(|path| path.to_string_lossy().to_lowercase())
+        .collect();
+    files.retain(|path| {
+        is_temporary_file(path) && !recorded_folded.contains(&path.to_string_lossy().to_lowercase())
+    });
     files.sort();
     files.dedup();
     files

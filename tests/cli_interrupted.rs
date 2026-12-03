@@ -271,6 +271,53 @@ fn remove_cleans_temporary_files_in_the_items_directories() {
     assert!(user_file.is_file());
 }
 
+/// A recorded resource whose name looks like a stage file, and whose
+/// on-disk name differs only in case, is a recorded file and not a
+/// temporary file: `remove` without `--force` keeps it when it was edited.
+#[test]
+fn remove_keeps_an_edited_recorded_file_whose_name_looks_like_a_stage_file() {
+    let (tmp, home) = installed();
+    let claude = skill(tmp.path(), ".claude");
+    let dir = claude.parent().unwrap();
+    let probe = dir.join("case-probe");
+    fs::write(&probe, "").unwrap();
+    let case_insensitive = dir.join("CASE-PROBE").exists();
+    fs::remove_file(&probe).unwrap();
+    if !case_insensitive {
+        return;
+    }
+    let recorded = format!(
+        "{}/.upskill-stage-0123456789abcdef",
+        dir.strip_prefix(tmp.path())
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/")
+    );
+    edit_entry(tmp.path(), |entry| {
+        entry["files"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({
+                "client": "claude",
+                "path": recorded,
+                "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+            }));
+    });
+    let on_disk = dir.join(".upskill-stage-0123456789ABCDEF");
+    fs::write(&on_disk, "edited by the user").unwrap();
+
+    common::upskill_cmd(&home)
+        .current_dir(tmp.path())
+        .args(["remove", NAME, "--project"])
+        .assert()
+        .success();
+    assert_eq!(
+        fs::read_to_string(&on_disk).unwrap(),
+        "edited by the user",
+        "remove deleted an edited recorded file"
+    );
+}
+
 #[cfg(unix)]
 #[test]
 fn remove_keeps_temporary_files_in_a_directory_shared_through_a_symlink() {
