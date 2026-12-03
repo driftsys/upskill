@@ -1,0 +1,47 @@
+# Ecosystem studies
+
+These notes study other tools that manage content for AI coding agents. The
+purpose is to find design ideas that upskill can take, and to check the
+direction of upskill against the alternatives.
+
+The notes are informative. They record what the other tools document. They do
+not record decisions. A decision belongs in an [ADR](../../adr/README.md).
+
+## Evidence snapshot
+
+- **Dates of reading:** 2026-12-02 and 2026-12-03.
+- **Method:** reading of each tool's public documentation, and for APM, sx and
+  the rule tools, parts of the source code. Research subagents did most of the
+  reading and reported with a label on each fact: documented, confirmed in
+  source, or inferred.
+- **Limit:** no tool was installed or run. A statement in these notes about
+  another tool is a statement about its documentation on the reading date.
+- **Limit:** these tools release often. APM, sx, Rulesync and Tessl each
+  published a release in the week of the reading.
+
+## Notes per tool
+
+- [APM](apm.md): Microsoft Agent Package Manager, a dependency manager with a
+  lockfile and an organization policy.
+- [sx](sx.md): Sleuth's package manager with vaults and scopes by repository,
+  path, team and user.
+- [Tessl](tessl.md): a commercial registry with evaluations of skills.
+- [Rule sync tools](rule-sync-tools.md): Rulesync, Ruler and agent-rules-sync.
+- [Skill installers and registries](skill-installers.md): `npx skills`,
+  `gh skill`, the plugin marketplaces of the clients, and the security
+  registries.
+
+## Notes per theme
+
+- [Rule delivery](rule-delivery.md): how each tool delivers rules, and what no
+  tool solves.
+- [Plugin import and export](plugin-import-export.md): how APM reads a Claude
+  Code plugin, and which release formats upskill could write.
+- [Governance](governance.md): policy, approval of executables, scanning and
+  audit.
+- [Evaluations](evals.md): how Tessl and sx measure the effect of a skill.
+
+## Synthesis
+
+- [Ideas to take](synthesis.md): the ideas from all notes, the tool each one
+  comes from, and the change each one would make in upskill.

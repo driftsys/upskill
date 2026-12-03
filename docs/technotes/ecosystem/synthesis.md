@@ -1,0 +1,142 @@
+# Ideas to take
+
+This note joins the findings of the [ecosystem studies](README.md). It states
+the vision that the studies were compared against, places each tool, and lists
+the ideas that upskill could take.
+
+The note records proposals. It records no decision. See the
+[evidence snapshot](README.md#evidence-snapshot) for the limits of the evidence.
+
+## The vision used for the comparison
+
+The project owner stated the vision in the discussion of 2026-12-03 as three
+goals:
+
+1. **The mix.** An agent needs rules, skills, subagents, commands, hooks and MCP
+   servers together. One kind alone is not enough. The unit is the bundle, and
+   upskill gives it one standard format.
+2. **Clean versioned deployment.** A version of a bundle arrives on each client,
+   updates and is removed, and does not overwrite or collide with content that
+   it does not own.
+3. **Compatibility with the ecosystem.** Standard formats as input and as
+   output, and operation beside the existing tools.
+
+Two further statements from the same discussion:
+
+- upskill builds and releases skillsets, and it also deploys them. The
+  deployment tool is part of the product.
+- upskill keeps its own schema, so that it does not depend on the plans of
+  another project. It takes ideas from the tools that are best in each area.
+
+## Where each tool stands
+
+| Tool                                    | Mix                                     | Clean deployment                                                  | Compatibility                                                   | Authoring help                               | Governance                                   |
+| --------------------------------------- | --------------------------------------- | ----------------------------------------------------------------- | --------------------------------------------------------------- | -------------------------------------------- | -------------------------------------------- |
+| [APM](apm.md)                           | all kinds, transitive dependencies      | hashes per file, no overwrite, frozen install                     | reads plugins and marketplaces, MCP registry, own specification | none                                         | policy, approval, scan, CI gate              |
+| [sx](sx.md)                             | all kinds, collections                  | lock per user; behaviour for files in a repository not documented | generates marketplaces for skills                               | type detection, benchmarks in an application | audit log; approvals hosted                  |
+| [Tessl](tessl.md)                       | skills, rules, commands, hooks, MCP     | vendored or managed mode; edits `AGENTS.md` with a marker         | Agent Skills format, imports plugins                            | lint, scaffold, review, evaluations          | policy on install and publish, on paid plans |
+| [Rulesync](rule-sync-tools.md)          | rules, commands, subagents, skills, MCP | overwrites by default; check mode                                 | import and convert for many clients                             | none                                         | none                                         |
+| [Ruler](rule-sync-tools.md)             | rules; some skills and subagents        | overwrites after a backup                                         | none                                                            | none                                         | none                                         |
+| [Skill installers](skill-installers.md) | skills only                             | copy                                                              | Agent Skills format                                             | `gh skill publish` validates                 | none                                         |
+| upskill                                 | all kinds, bundles with `requires`      | ownership hashes, conflict detection, clean removal               | native plugins, skills.sh search, MCP; no import                | `new`, `lint`, `fmt`, `pack`                 | none                                         |
+
+Findings:
+
+- The mix is not unique to upskill. APM, sx and Tessl also package several
+  kinds.
+- Clean deployment is where upskill can be the best. Only APM is comparable.
+- Authoring help is rare. Only Tessl has more, and it is a paid cloud service.
+- Compatibility on input is the weakest point of upskill: there is no import.
+- Governance is absent in upskill and is a funded market elsewhere.
+- Installing one skill on one machine is a solved problem with three large
+  vendors.
+
+## Ideas, by goal
+
+The column "Source" names the tool that the idea comes from. The column "Note"
+links the study with the detail.
+
+### Goal 1: the mix and its format
+
+| Idea                                                                  | Source            | Change in upskill                                                             | Note                              |
+| --------------------------------------------------------------------- | ----------------- | ----------------------------------------------------------------------------- | --------------------------------- |
+| One canonical activation field for rules, with an override per client | Rulesync          | Compare the rule format of upskill with this model before the format is fixed | [rule delivery](rule-delivery.md) |
+| A local evaluation with the item and without it                       | Tessl, sx         | A new command that uses the client of the user; no cloud                      | [evaluations](evals.md)           |
+| An activation test for a skill                                        | Tessl             | Part of the evaluation command                                                | [evaluations](evals.md)           |
+| A check against the Agent Skills specification                        | `gh skill`, Tessl | An addition to `lint`                                                         | [evaluations](evals.md)           |
+| Refusal to write an agent when a permission field cannot be expressed | APM               | Review how `tools` and `model` are handled per client                         | [APM](apm.md)                     |
+| Link rewriting between items                                          | APM               | Check the present behaviour, then decide                                      | [APM](apm.md)                     |
+
+### Goal 2: clean versioned deployment
+
+| Idea                                                   | Source                     | Change in upskill                                      | Note                                  |
+| ------------------------------------------------------ | -------------------------- | ------------------------------------------------------ | ------------------------------------- |
+| Rule delivery by a session-start hook in a plugin      | none; deferred in ADR-0044 | A trial per client                                     | [rule delivery](rule-delivery.md)     |
+| A report of lost activation, per rule and per client   | none; unsolved by all      | An addition to `lint`, `add` and `pack`                | [rule delivery](rule-delivery.md)     |
+| A marked section in shared files, by default           | Rulesync, Tessl            | A change to how shared files are written               | [rule delivery](rule-delivery.md)     |
+| A check mode for CI                                    | Rulesync, APM              | `doctor --ci` or an equivalent                         | [governance](governance.md)           |
+| A warning for the 32 KiB limit of the Codex file       | Rulesync                   | Part of the Codex adapter                              | [rule sync tools](rule-sync-tools.md) |
+| A nested `AGENTS.md` or client folder for a path scope | Rulesync, sx, APM          | An input to the Codex adapter and to rule scope        | [rule delivery](rule-delivery.md)     |
+| Approval of executables                                | APM                        | A new step before a hook or an MCP command is deployed | [governance](governance.md)           |
+| Hidden-Unicode scan                                    | APM                        | An addition to `lint`, `add` and `pack`                | [governance](governance.md)           |
+| `find` and `export-patch` commands                     | APM                        | New commands that read the lockfile                    | [APM](apm.md)                         |
+| One shared `.agents/skills/` folder                    | APM, Tessl                 | Compare with the present output paths                  | [APM](apm.md)                         |
+| A call to an external scanner                          | APM, Tessl                 | An option in `lint` or CI                              | [governance](governance.md)           |
+| A policy file for sources and kinds                    | APM                        | Needs an ADR; a later step                             | [governance](governance.md)           |
+
+### Goal 3: compatibility
+
+| Idea                                              | Source         | Change in upskill                                                                   | Note                                                |
+| ------------------------------------------------- | -------------- | ----------------------------------------------------------------------------------- | --------------------------------------------------- |
+| One-time import of a Claude Code plugin           | APM, Tessl     | A new command; an allowlist of manifest keys; a namespace or a refusal on collision | [plugin import and export](plugin-import-export.md) |
+| Import of existing client files                   | Rulesync, APM  | A new command that converts rule files and a hand-written `AGENTS.md`               | [rule sync tools](rule-sync-tools.md)               |
+| Release in the standard skills layout             | Vercel, GitHub | An output adapter of `pack`                                                         | [plugin import and export](plugin-import-export.md) |
+| Release as an APM package                         | APM            | A trial first, then an output adapter of `pack`                                     | [plugin import and export](plugin-import-export.md) |
+| A report of what each release format cannot carry | none           | A rule for every output adapter                                                     | [plugin import and export](plugin-import-export.md) |
+
+## What is not proposed
+
+- A consumer manifest with a frozen install. Project output is committed, and
+  plugins are the main route for shared content, so a check mode covers the
+  need.
+- A hosted registry.
+- Scopes by team or user identity, as in sx.
+- Derivation of commands from prompts, and a separate compile step for rules, as
+  in APM.
+- More clients before a user asks for them.
+- A security scanner of our own.
+
+## Proposed order
+
+1. Finish the plugin distribution stage of the present roadmap.
+2. The rules work: the hook trial, the loss report, the marked section, the
+   check mode. Import of existing client files belongs here, because both
+   concern content that is already in a repository.
+3. Small governance: approval of executables, the hidden-Unicode scan, the CI
+   check.
+4. The Codex adapter. The hook trial of step 2 informs how rules and plugins fit
+   together for Codex.
+5. The evaluation command.
+6. Release formats: the standard skills layout, then the APM trial.
+
+The order is a proposal for discussion.
+
+## Open questions and trials
+
+| Question                                                                                                              | How to answer it                                                                        |
+| --------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| Does a session-start hook deliver an always-active rule as well as a rule file does, on each client?                  | A trial per client, with a rule that has an observable effect.                          |
+| Does a bundle repository in the recommended `skills/` layout install with `npx skills` and `gh skill` without change? | Install `driftsys/metapowers` with each tool.                                           |
+| How much of a plugin that `upskill pack` writes survives an install by APM?                                           | Install the metapowers marketplace with APM for a client that upskill does not support. |
+| Which controls on plugin marketplaces do Claude Code and Copilot offer to an organization?                            | Read the documentation of each client and run a trial.                                  |
+| Does `upskill` rewrite or break relative links between items at deployment?                                           | Read the generation code and add a test.                                                |
+| What does upskill do with `tools` and `model` on an agent when a client cannot express them?                          | Read the generation code per client.                                                    |
+| How does the rule format of upskill differ from the `globs` model?                                                    | A comparison table against Rulesync, sx and APM.                                        |
+
+## Positioning statement
+
+A proposed sentence that covers the three goals:
+
+> upskill packages the mix of rules, skills, agents, commands, hooks and MCP
+> servers that an agent needs into one versioned skillset, and deploys it to
+> every client without damage to existing content, in standard formats.

@@ -8,6 +8,11 @@ snapshot; a stable name does not imply that external research remains current.
 
 ## Research
 
+- [Ecosystem studies](ecosystem/README.md): documentation study of 2026-12-02
+  and 2026-12-03 of APM, sx, Tessl, the rule sync tools and the skill
+  installers; themes for rule delivery, plugin import and export, governance and
+  evaluations; a synthesis of ideas for upskill. No tool was run.
+
 - [Bounded customization architecture decision](customization-baseline-adoption-decision.md):
   accepted A organizing baseline, explicit sharing and selection/lifecycle
   policies; native routes and production activation remain gated.
