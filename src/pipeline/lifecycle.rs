@@ -133,52 +133,125 @@ pub fn remove(at: &ScopeRoot, filter: RemoveFilter, force: bool) -> Result<Remov
     remove_items(at, lock, filter, &to_remove, force)
 }
 
-/// Remove exactly the items `keys`, without the co-location expansion of
-/// [`remove`]. `add --exclude` uses it so that a member of the same group
-/// that the command does not exclude stays installed. Bundle records stay
-/// (issue #570).
-///
-/// An item with a modified recorded file is not removed: its files and its
-/// lockfile entry stay, and it is returned in the second value with its
-/// modified files, so that no file stays on disk without an owner.
-pub(crate) fn remove_exact(
-    at: &ScopeRoot,
-    keys: &[(ItemKind, String)],
-) -> Result<(RemoveReport, Vec<KeptItem>)> {
-    let target = at.root.as_path();
-    let lock = crate::lockfile::Lockfile::load(target)?;
-    check_lockfile_records(target, &lock)?;
+/// Move aside the files of exactly the excluded items, keeping the whole
+/// item when any recorded file was modified. Co-located items and bundles
+/// stay. The caller restores the staged files on any pre-save error.
+pub(super) fn stage_excluded_files(
+    target: &Path,
+    lock: &crate::lockfile::Lockfile,
+    is_excluded: impl Fn(&crate::lockfile::LockedItem) -> bool,
+    report: &mut super::InstallReport,
+    staged: &mut ExcludedFiles,
+) -> Result<()> {
     let mut to_remove = Vec::new();
-    let mut kept = Vec::new();
-    for item in lock
-        .items
-        .iter()
-        .filter(|i| keys.iter().any(|(k, n)| *k == i.kind && n == &i.name))
-    {
+    let mut plans = Vec::new();
+    for item in lock.items.iter().filter(|item| is_excluded(item)) {
         let plan = plan_removal(target, item, false)?;
         if plan.kept.is_empty() {
             to_remove.push(item.clone());
+            plans.push(plan);
         } else {
-            kept.push(KeptItem {
+            report.kept_excluded.push(KeptItem {
                 kind: item.kind,
                 name: item.name.clone(),
                 modified: plan.kept,
             });
         }
     }
-    if to_remove.is_empty() {
-        return Ok((RemoveReport::default(), kept));
+    if !to_remove.is_empty() {
+        check_removal_outside_sources(target, lock, &to_remove)?;
+        for plan in plans {
+            for rel in plan.delete {
+                staged.move_aside(target, rel)?;
+            }
+            staged.absent.extend(plan.absent);
+            report.removed_excluded.push((plan.kind, plan.name));
+        }
     }
-    // An empty name list selects no bundle, so the bundle records, their
-    // plugin entries and the opencode plugin URIs stay.
-    let report = remove_items(
-        at,
-        lock,
-        RemoveFilter::ByNames(Vec::new()),
-        &to_remove,
-        false,
-    )?;
-    Ok((report, kept))
+    Ok(())
+}
+
+#[derive(Default)]
+pub(super) struct ExcludedFiles {
+    moved: std::collections::BTreeMap<PathBuf, PathBuf>,
+    absent: Vec<PathBuf>,
+}
+
+impl ExcludedFiles {
+    fn move_aside(&mut self, target: &Path, rel: PathBuf) -> Result<()> {
+        if self.moved.contains_key(&rel) {
+            return Ok(());
+        }
+        let full = target.join(&rel);
+        let result: Result<()> = (|| {
+            let (file, temporary) = tempfile::Builder::new()
+                .prefix(".upskill-excluded-")
+                .suffix(".tmp")
+                .tempfile_in(full.parent().context("missing parent directory")?)?
+                .keep()?;
+            drop(file);
+            if let Err(err) = fs::rename(&full, &temporary) {
+                let _ = fs::remove_file(temporary);
+                return Err(err.into());
+            }
+            self.moved.insert(rel, temporary);
+            Ok(())
+        })();
+        result.with_context(|| format!("move excluded file {}", full.display()))
+    }
+
+    /// Attempt every restore. If a destination was recreated or a rename
+    /// fails, leave that backup in place and report where to find it.
+    pub(super) fn restore(self, target: &Path, error: anyhow::Error) -> anyhow::Error {
+        let failures: Vec<_> = self
+            .moved
+            .into_iter()
+            .filter_map(|(rel, backup)| {
+                let full = target.join(rel);
+                let result = match fs::symlink_metadata(&full) {
+                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                        fs::rename(&backup, &full)
+                    }
+                    Err(err) => Err(err),
+                    Ok(_) => Err(std::io::Error::other("destination already exists")),
+                };
+                result.err().map(|err| {
+                    format!(
+                        "cannot restore {} from {}: {err}",
+                        full.display(),
+                        backup.display()
+                    )
+                })
+            })
+            .collect();
+        if failures.is_empty() {
+            error
+        } else {
+            error.context(failures.join("\n"))
+        }
+    }
+
+    /// After the save, remaining temporary files are unowned and have no
+    /// entrypoint name. Warn about them and leave them for manual cleanup.
+    pub(super) fn finish(self, target: &Path) -> Vec<String> {
+        let mut warnings = Vec::new();
+        for (rel, backup) in self.moved {
+            match fs::remove_file(&backup) {
+                Ok(()) => prune_empty_parents(target, &rel),
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                    prune_empty_parents(target, &rel);
+                }
+                Err(err) => warnings.push(format!(
+                    "could not delete temporary excluded file {}: {err}",
+                    backup.display()
+                )),
+            }
+        }
+        for rel in self.absent {
+            prune_empty_parents(target, &rel);
+        }
+        warnings
+    }
 }
 
 /// The part of `remove` that runs once the items are selected: check, adopt
@@ -509,7 +582,7 @@ fn drop_bundle_plugins(at: &ScopeRoot, lock: &mut crate::lockfile::Lockfile, bun
 /// already saved, so the removal succeeds. When the file cannot be read as
 /// JSON, or `instructions` is not an array, the entry of the removed rule stays
 /// in the file, and the user deletes it by hand.
-fn drop_global_opencode_rules(
+pub(super) fn drop_global_opencode_rules(
     scope: Scope,
     root: &Path,
     names: &std::collections::BTreeSet<String>,
@@ -1868,35 +1941,40 @@ pub fn update(
             // that are direct, have no recorded requirers, or meet doctor's
             // orphan condition (#613). A member of a recorded bundle follows
             // its bundle.
-            let item_filter: Vec<_> = if source_label.ends_with(crate::parse::bundle::BUNDLE_SUFFIX)
-            {
+            // The recorded excludes apply to what the source pulls in, not to
+            // an installed item. Use every installed name, also a bundle
+            // member that the item filter leaves out (issue #570).
+            let installed: Vec<_> = source_entries
+                .iter()
+                .map(|entry| {
+                    let name = entry.source_name.as_ref().unwrap_or(&entry.name);
+                    (entry.kind, name.clone())
+                })
+                .collect();
+            options.excludes = super::effective_excludes(
+                &lock.excludes,
+                &[],
+                installed.iter().map(|(_, name)| name.as_str()),
+            );
+            let item_filter = if source_label.ends_with(crate::parse::bundle::BUNDLE_SUFFIX) {
                 Vec::new()
+            } else if recorded_bundles.is_empty() {
+                installed
             } else {
                 source_entries
                     .iter()
-                    .filter_map(|entry| {
-                        let name = entry.source_name.as_ref().unwrap_or(&entry.name);
-                        let requests_item = recorded_bundles.is_empty()
-                            || ((entry.direct
-                                || entry.required_by.is_empty()
-                                || lock.is_orphaned_dependency(entry))
-                                && !recorded_bundles
-                                    .iter()
-                                    .any(|bundle| bundle.may_list(entry.kind, name)));
-                        requests_item.then(|| (entry.kind, name.clone()))
+                    .zip(installed)
+                    .filter_map(|(entry, (kind, name))| {
+                        let requests_item = (entry.direct
+                            || entry.required_by.is_empty()
+                            || lock.is_orphaned_dependency(entry))
+                            && !recorded_bundles
+                                .iter()
+                                .any(|bundle| bundle.may_list(kind, &name));
+                        requests_item.then_some((kind, name))
                     })
                     .collect()
             };
-
-            // The recorded excludes apply to what the source pulls in, not to
-            // an installed item: every installed item of the source is kept,
-            // also a bundle member, which the item filter leaves out
-            // (issue #570).
-            let installed_names: Vec<String> = source_entries
-                .iter()
-                .map(|e| e.source_name.clone().unwrap_or_else(|| e.name.clone()))
-                .collect();
-            options.excludes = super::effective_excludes(&lock.excludes, &[], &installed_names);
 
             // A source that cannot be fetched (a [`FetchFailed`] in the
             // error chain, also for a dependency source) is skipped: it is
@@ -2499,7 +2577,7 @@ pub fn update(
             let changed_before = report.changed.len();
             let mut requirers = prepared.resolved_requirers();
             let vanished: Vec<String> = prepared.vanished_bundles().to_vec();
-            let install_report = prepared.commit(target, plugin_scope)?;
+            let install_report = prepared.commit(target, plugin_scope, &[])?;
             // Only the actual commit can confirm a replacement: neither a
             // conflict-free preview nor a planned item proves it was recorded.
             let blocked_renames: std::collections::BTreeSet<_> = renames
@@ -3347,7 +3425,7 @@ mod tests {
             &AddOptions::default(),
         )
         .unwrap()
-        .commit(target, PluginScope::Project)
+        .commit(target, PluginScope::Project, &[])
         .unwrap();
     }
 

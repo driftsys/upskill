@@ -17,8 +17,8 @@ use upskill::pipeline::{
     DoctorReport, DoctorScopes, GitRemote, InstallReport, ItemKind, ListedBundle, ListedItem,
     OrphanReason, PluginResult, PreviewAction, RemoveFilter, RemoveReport, ScopedCheck, ScopedList,
     SourceDecision, SourcePreview, SourceResult, SourceStatus, UpdateObserver, UpdateReport,
-    UpdateStatus, check_scopes, doctor_scopes, install_with_lockfile, installed_names, list_scopes,
-    remove, update,
+    UpdateStatus, check_scopes, doctor_scopes, install_with_lockfile_cancellable, installed_names,
+    list_scopes, remove, update,
 };
 use upskill::plugin::PluginScope;
 use upskill::scaffold::{NewKind, ScaffoldReport, scaffold};
@@ -374,7 +374,14 @@ fn run_add(args: AddArgs) -> i32 {
     print_scope_line(&at);
 
     print_install_progress(&parsed);
-    match install_with_lockfile(&parsed, &at.root, items, plugin_scope, &options) {
+    match install_with_lockfile_cancellable(
+        &parsed,
+        &at.root,
+        items,
+        plugin_scope,
+        &options,
+        was_interrupted,
+    ) {
         Ok(report) => {
             print_install_report(&report, source);
             print_excluded(&report);
@@ -385,6 +392,9 @@ fn run_add(args: AddArgs) -> i32 {
             print_mcp_results(&report);
             print_kept_modified(&report.kept_modified);
             print_kept_excluded(&report.kept_excluded);
+            for warning in &report.exclusion_cleanup_warnings {
+                eprintln!("{} {warning}", style::warn("warning:"));
+            }
             print_forced(&report.forced);
             if report.conflicts.is_empty() {
                 EXIT_SUCCESS

@@ -120,7 +120,7 @@ pub(super) fn rel_to_record(rel: &Path) -> Result<String> {
 
 /// The in-memory part of [`adopt_schema1`]: records for every item each
 /// existing file at the item's layout paths with its current hash, and sets
-/// `schema` to 2. Writes nothing: no backup file and no lockfile save.
+/// `schema` to 3. Writes nothing: no backup file and no lockfile save.
 /// Returns `None` and does nothing when `lock.needs_adoption()` is false.
 /// Otherwise returns the recorded paths, sorted, for the adoption notice.
 ///
@@ -164,9 +164,13 @@ pub(super) fn adopt_schema1(target: &Path, lock: &mut Lockfile) -> Result<Option
     let Some(paths) = adopt_schema1_in_memory(target, &mut adopted)? else {
         return Ok(None);
     };
+    save_schema1_adoption(target, &adopted)?;
+    *lock = adopted;
+    Ok(Some(paths))
+}
 
-    // The backup is written only after every item was scanned, so a failed
-    // scan leaves the disk unchanged.
+/// Back up the schema-1 file and save its in-memory adoption.
+pub(super) fn save_schema1_adoption(target: &Path, adopted: &Lockfile) -> Result<()> {
     let lock_path = target.join(LOCKFILE_NAME);
     let backup_path = target.join(SCHEMA1_BACKUP_NAME);
     if lock_path.exists() && !backup_path.exists() {
@@ -183,9 +187,7 @@ pub(super) fn adopt_schema1(target: &Path, lock: &mut Lockfile) -> Result<Option
         })?;
     }
 
-    *lock = adopted;
-    lock.save(target)?;
-    Ok(Some(paths))
+    adopted.save(target)
 }
 
 /// True when `name` is not empty and every component is a plain name.

@@ -338,6 +338,34 @@ fn update_removes_the_plugin_uri_of_a_vanished_bundle_that_no_other_record_uses(
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn excluding_a_bundle_member_keeps_its_bundles_plugin_entry() {
+    let env = Env::new(&format!("plugin_uri: \"{URI}\""), "v2.1.4");
+    env.add().success();
+    let before = env.lock();
+    assert_eq!(before["plugins"][0]["bundle"], "oc");
+    assert!(has_uri(&env.opencode_json()));
+
+    let registry = env.bundle.parent().unwrap();
+    let out = env
+        .run(&[
+            "add",
+            registry.to_str().unwrap(),
+            "--exclude",
+            "alpha",
+            "--project",
+        ])
+        .success();
+
+    assert!(stdout(&out).contains("removed — excluded skill alpha"));
+    let after = env.lock();
+    assert!(after["items"].as_array().unwrap().is_empty());
+    assert_eq!(after["plugins"], before["plugins"]);
+    assert_eq!(after["bundles"], before["bundles"]);
+    assert!(has_uri(&env.opencode_json()));
+}
+
 /// Write the skill `name` into `registry`.
 fn write_registry_skill(registry: &std::path::Path, name: &str) {
     let skill = registry.join(name).join("SKILL.md");

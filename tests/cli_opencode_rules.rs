@@ -142,6 +142,86 @@ fn global_add_twice_writes_each_entry_once() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn global_add_retries_both_instruction_changes_after_a_failed_exclusion() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let env = Env::new();
+    let source = env.source.to_str().unwrap();
+    env.run(&["add", source, "rule-b", "--opencode", "--global"], None)
+        .success();
+    let config = env.config();
+    let before = fs::read(&config).unwrap();
+    let original = fs::metadata(&config).unwrap().permissions();
+    fs::set_permissions(&config, fs::Permissions::from_mode(0o444)).unwrap();
+    if fs::OpenOptions::new().write(true).open(&config).is_ok() {
+        fs::set_permissions(&config, original).unwrap();
+        return;
+    }
+    let args = [
+        "add",
+        source,
+        "rule-a",
+        "--exclude",
+        "rule-b",
+        "--opencode",
+        "--global",
+    ];
+    let failed = env.run(&args, None);
+    fs::set_permissions(&config, original).unwrap();
+    failed
+        .failure()
+        .stderr(predicates::str::contains("opencode.json"));
+
+    let failed_config = fs::read(&config).unwrap();
+    let was_installed = Path::new(&env.entry("rule-b")).is_file();
+    let journal = read_json(&env.home.join(".upskill-lock.json"));
+    env.run(&args, None).success();
+    assert_eq!(
+        instructions_of(&env),
+        serde_json::json!([env.entry("rule-a")])
+    );
+    assert_eq!(failed_config, before);
+    assert!(was_installed, "restore the excluded rule on config failure");
+    assert!(journal["excludes"].as_array().is_none_or(Vec::is_empty));
+    let items = journal["items"].as_array().unwrap();
+    assert!(items.iter().any(|item| item["name"] == "rule-b"));
+    assert!(items.iter().any(|item| item["name"] == "rule-a"
+        && !item["pending"].as_array().unwrap().is_empty()));
+    assert!(!Path::new(&env.entry("rule-b")).exists());
+    assert!(Path::new(&env.entry("rule-a")).is_file());
+}
+
+#[test]
+fn global_add_restores_the_config_if_the_final_exclusion_save_fails() {
+    let env = Env::new();
+    env.add_global(None);
+    let source = env.source.to_str().unwrap();
+    let lock_path = env.home.join(".upskill-lock.json");
+    let lock_before = fs::read(&lock_path).unwrap();
+    let config_before = fs::read(env.config()).unwrap();
+    fs::create_dir(lock_path.with_extension("json.tmp")).unwrap();
+
+    env.run(
+        &[
+            "add",
+            source,
+            "--exclude",
+            "rule-b",
+            "--opencode",
+            "--global",
+        ],
+        None,
+    )
+    .failure()
+    .stderr(predicates::str::contains(".upskill-lock.json.tmp"));
+
+    assert_eq!(fs::read(&lock_path).unwrap(), lock_before);
+    assert_eq!(fs::read(env.config()).unwrap(), config_before);
+    assert!(Path::new(&env.entry("rule-b")).is_file());
+}
+
 #[test]
 fn global_add_follows_an_absolute_xdg_config_home() {
     let env = Env::new();

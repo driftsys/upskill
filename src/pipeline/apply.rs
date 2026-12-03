@@ -148,6 +148,7 @@ pub(super) enum Disposition {
 }
 
 /// Writes an install plan: [`decide_plan`] followed by [`execute_plan`].
+/// With `new_entries`, saves the completed file records as well.
 /// See the rustdoc of both functions for the rules.
 pub(super) fn apply_plan(
     target: &Path,
@@ -165,7 +166,13 @@ pub(super) fn apply_plan(
         new_entries,
         keep_unwithheld_edits,
     )?;
-    execute_plan(target, lock, planned, decision, new_entries)
+    let outcome = execute_plan(target, lock, planned, decision, new_entries, |lock| {
+        lock.save(target)
+    })?;
+    if new_entries.is_some() {
+        lock.save(target)?;
+    }
+    Ok(outcome)
 }
 
 /// Computes what [`execute_plan`] does for each planned item, without any
@@ -530,7 +537,7 @@ pub(super) fn decide_plan(
 /// With `new_entries` (the lockfile entry of each planned item, given by
 /// `PreparedInstall::commit`), the operation can be completed by a second
 /// run after a failure. The lockfile is saved in step 2 when at least one
-/// item gets a `pending` record, and always in step 4:
+/// item gets a `pending` record:
 ///
 /// 1. [`decide_plan`] ran its checks; nothing is changed on disk yet.
 /// 2. For each item that is written (`Write`) and that
@@ -554,7 +561,7 @@ pub(super) fn decide_plan(
 ///    keeps the `pending` record of step 2.
 /// 4. The `files` record of each written item is set to the planned files
 ///    and the records of its kept stale files, and its `pending` record is
-///    cleared. The lockfile is saved.
+///    cleared in memory. The caller saves the completed lockfile.
 ///
 /// A second run finds the files written by a failed run `Owned` through
 /// their `pending` hash, and the files not yet written `Owned` through
@@ -568,6 +575,7 @@ pub(super) fn execute_plan(
     planned: &[PlannedItem],
     decision: PlanDecision,
     new_entries: Option<&[LockedItem]>,
+    save_journal: impl FnOnce(&Lockfile) -> Result<()>,
 ) -> Result<ApplyOutcome> {
     let changes = decision.items;
     // Record the planned files of every item that this run changes on disk
@@ -651,7 +659,7 @@ pub(super) fn execute_plan(
             }
         }
         if any_pending {
-            lock.save(target)?;
+            save_journal(lock)?;
         }
     }
 
@@ -730,15 +738,15 @@ pub(super) fn execute_plan(
         }
         outcome.recorded.insert((kind, name), files);
     }
-    if new_entries.is_some() {
-        lock.save(target)?;
-    }
     Ok(outcome)
 }
 
 /// Removes transferred records, retaining other files of the old owner.
 /// The caller journals the returned records under the incoming item.
-fn give_up_files(lock: &mut Lockfile, takeovers: &[(ItemKind, String, String)]) -> Vec<OwnedFile> {
+pub(super) fn give_up_files(
+    lock: &mut Lockfile,
+    takeovers: &[(ItemKind, String, String)],
+) -> Vec<OwnedFile> {
     let mut transferred = Vec::new();
     for (kind, name, path) in takeovers {
         if let Some(owner) = lock

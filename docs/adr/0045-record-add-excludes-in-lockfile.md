@@ -143,9 +143,9 @@ records (`orphan_excludes`). The per-scope set needs neither.
   lockfile.
 
 Satisfies: #570, #613. Code: `src/lockfile.rs`, `src/pipeline/prepared.rs`,
-`src/pipeline/install.rs`, `src/pipeline/bundle_plan.rs`,
-`src/pipeline/lifecycle.rs`, `src/pipeline/mod.rs`, `src/pipeline/report.rs`,
-`src/main.rs`. Tests: `tests/cli_update_excludes.rs`.
+`src/pipeline/install.rs`, `src/pipeline/lifecycle.rs`, `src/pipeline/mod.rs`,
+`src/pipeline/output.rs`, `src/pipeline/plan.rs`, `src/pipeline/rename.rs`,
+`src/pipeline/report.rs`, `src/main.rs`. Tests: `tests/cli_update_excludes.rs`.
 
 ## Amendment: keep required_by links on exclude removal (2026-11-23)
 

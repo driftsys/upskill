@@ -93,6 +93,8 @@ pub struct InstallReport {
     /// Items that were already installed from the source and that the
     /// command's `--exclude` names. `add` removed them (issue #570).
     pub removed_excluded: Vec<(ItemKind, String)>,
+    /// Temporary files that could not be deleted after committing an exclusion.
+    pub exclusion_cleanup_warnings: Vec<String>,
     /// Installed items of the source that the command's `--exclude` names
     /// and that `add` did not remove because a recorded file was modified.
     /// Their files and lockfile entries stay (issue #570).

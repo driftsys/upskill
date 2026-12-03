@@ -381,6 +381,103 @@ pub fn sync_opencode_global_rules(
     )?)
 }
 
+/// Apply both instruction changes together and restore the old config if
+/// the caller cannot commit the accompanying lockfile.
+pub(crate) fn commit_with_opencode_global_rules(
+    root: &Path,
+    add: &BTreeSet<String>,
+    remove: &BTreeSet<String>,
+    commit: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    let path = opencode_json_path(PluginScope::User, root);
+    let Some(write) = opencode_global_rules_pending(&path, root, add, remove)? else {
+        return commit();
+    };
+    let (path, backup, permissions) = match write.action {
+        AncillaryAction::Updated => {
+            // Respect a read-only config, even on systems that allow its
+            // replacement, and update the referent of a symlink.
+            let path = path
+                .canonicalize()
+                .with_context(|| format!("resolve {}", path.display()))?;
+            let file = std::fs::OpenOptions::new()
+                .write(true)
+                .open(&path)
+                .with_context(|| format!("write {}", path.display()))?;
+            let mode = file.metadata()?.permissions();
+            let contents =
+                std::fs::read(&path).with_context(|| format!("read {}", path.display()))?;
+            let backup = stage_opencode_config(&path, &contents, Some(mode.clone()))?;
+            (path, Some(backup), Some(mode))
+        }
+        AncillaryAction::Created => {
+            let parent = path.parent().context("missing opencode config parent")?;
+            std::fs::create_dir_all(parent)
+                .with_context(|| format!("create dir {}", parent.display()))?;
+            (path, None, None)
+        }
+        AncillaryAction::Preserved => unreachable!("a pending write always changes the config"),
+    };
+    let staged = stage_opencode_config(&path, write.content.as_bytes(), permissions)?;
+    if backup.is_some() {
+        staged
+            .persist(&path)
+            .with_context(|| format!("write {}", path.display()))?;
+    } else {
+        staged
+            .persist_noclobber(&path)
+            .with_context(|| format!("create {}", path.display()))?;
+    }
+
+    if let Err(err) = commit() {
+        return match backup {
+            Some(backup) => match backup.persist(&path) {
+                Ok(_) => Err(err),
+                Err(failed) => {
+                    let cause = failed.error;
+                    let saved = failed.file.into_temp_path().keep().with_context(|| {
+                        format!(
+                            "preserve the backup of {} after a failed restore ({cause})",
+                            path.display()
+                        )
+                    })?;
+                    Err(err.context(format!(
+                        "cannot restore {} from {}: {cause}",
+                        path.display(),
+                        saved.display()
+                    )))
+                }
+            },
+            None => match std::fs::remove_file(&path) {
+                Ok(()) => Err(err),
+                Err(cause) => {
+                    Err(err.context(format!("cannot remove {}: {cause}", path.display())))
+                }
+            },
+        };
+    }
+    Ok(())
+}
+
+fn stage_opencode_config(
+    path: &Path,
+    contents: &[u8],
+    permissions: Option<std::fs::Permissions>,
+) -> Result<tempfile::NamedTempFile> {
+    use std::io::Write;
+
+    let parent = path.parent().context("missing opencode config parent")?;
+    let result: Result<_> = (|| {
+        let mut file = tempfile::NamedTempFile::new_in(parent)?;
+        file.write_all(contents)?;
+        if let Some(permissions) = permissions {
+            file.as_file().set_permissions(permissions)?;
+        }
+        Ok(file)
+    })();
+    result.with_context(|| format!("stage {}", path.display()))
+}
+
 /// The names of the rules whose entry the global opencode config under
 /// `root` lists: each string in its `instructions` array that is exactly
 /// `<root>/.agents/rules/<name>/RULE.md`, as [`sync_opencode_global_rules`]
