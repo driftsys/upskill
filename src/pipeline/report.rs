@@ -315,6 +315,9 @@ pub struct RemoveReport {
     /// Paths recorded when this command adopted a `schema: 1` lockfile;
     /// `None` when no adoption happened.
     pub adopted: Option<Vec<String>>,
+    /// Unrecorded regular files left after removal of items for which this
+    /// command adopted only the entrypoints, relative to the install root.
+    pub kept_unrecorded: Vec<PathBuf>,
 }
 
 /// An installed item that a removal kept because of its modified files.
@@ -350,8 +353,7 @@ pub struct MissingOutput {
 }
 
 /// Recorded files of one item whose content does not match the recorded
-/// hash, as it is or with every CRLF replaced by LF, or that are no longer
-/// regular files.
+/// content hash or legacy raw hash, or that are no longer regular files.
 #[derive(Debug, Clone, Serialize)]
 pub struct ModifiedFile {
     pub kind: ItemKind,
@@ -670,8 +672,8 @@ pub struct DoctorReport {
 
 impl DoctorReport {
     /// True when nothing is wrong — every per-client output is on disk,
-    /// every recorded file still has its recorded content (as it is, or with
-    /// every CRLF replaced by LF) and can be read,
+    /// every recorded file can be read and matches its content hash or legacy
+    /// raw hash,
     /// every locally-sourced item still hashes the same, every lockfile
     /// entry has a recoverable source, no installed plugin is missing
     /// from its client, no item has an interrupted operation, and no file of

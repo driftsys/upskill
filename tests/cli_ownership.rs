@@ -1852,3 +1852,52 @@ fn add_again_still_skips_an_edited_item() {
     );
     assert_eq!(fs::read(&dest).unwrap(), b"my edit\n");
 }
+
+fn schema_1_skill_with_a_neighbor() -> (tempfile::TempDir, std::path::PathBuf) {
+    let (tmp, home) = project();
+    let source = tmp.path().join("source/create-api-endpoint");
+    fs::write(source.join("resource.txt"), b"planned resource\n").unwrap();
+    add_claude(tmp.path(), &home, "create-api-endpoint");
+    downgrade_to_schema_1(tmp.path());
+    fs::write(
+        tmp.path()
+            .join(".claude/skills/create-api-endpoint/notes.txt"),
+        b"hand-written notes\n",
+    )
+    .unwrap();
+    (tmp, home)
+}
+
+#[test]
+fn add_adopts_only_planned_schema_1_files_of_other_items() {
+    let (tmp, home) = schema_1_skill_with_a_neighbor();
+
+    add_claude(tmp.path(), &home, "api-conventions");
+
+    let lock = lockfile(tmp.path());
+    let paths = file_paths(item(&lock, "create-api-endpoint"));
+    assert_eq!(
+        paths,
+        [
+            ".claude/skills/create-api-endpoint/SKILL.md",
+            ".claude/skills/create-api-endpoint/resource.txt",
+        ]
+    );
+}
+
+#[test]
+fn remove_preserves_a_schema_1_neighbor_and_deletes_planned_resources() {
+    let (tmp, home) = schema_1_skill_with_a_neighbor();
+    let dest = tmp.path().join(".claude/skills/create-api-endpoint");
+
+    remove_cmd(tmp.path(), &home, &["create-api-endpoint", "--force"])
+        .assert()
+        .success();
+
+    assert_eq!(
+        fs::read(dest.join("notes.txt")).unwrap(),
+        b"hand-written notes\n"
+    );
+    assert!(!dest.join("resource.txt").exists());
+    assert!(!dest.join("SKILL.md").exists());
+}

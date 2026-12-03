@@ -1008,6 +1008,9 @@ fn run_remove(
             for item in &report.items {
                 print_kept_modified(&item.kept_modified);
             }
+            for path in &report.kept_unrecorded {
+                eprintln!("kept unrecorded file: {}", path.display());
+            }
             EXIT_SUCCESS
         }
         Err(err) => {

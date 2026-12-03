@@ -131,9 +131,8 @@ so pre-existing lockfiles (written before this feature, for all clients) remain
 correct with no migration. This also fixes the latent case of an
 `audience:`-restricted item showing false `doctor` drift.
 
-`remove` already deletes outputs with `fs::remove_file`, which is a no-op on a
-never-written path — so removing an item installed under a narrow selection
-needs no change.
+`remove` uses the item's ownership records to identify the files to delete, so
+removing an item installed under a narrow selection uses its recorded paths.
 
 ## Alternatives considered
 

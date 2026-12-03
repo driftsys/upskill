@@ -25,6 +25,7 @@ use super::output::{SourceItem, is_dir_backed, output_path, resource_base_path};
 use super::plan::{PlanNames, PlannedFile, PlannedItem};
 use super::{ALL_CLIENTS, InstallReport, InstalledItem, ItemKind, McpResult, PluginResult};
 use crate::generate::{self, Client};
+use crate::lockfile::LockedItem;
 use crate::model::{Agent, Audience, RequireRef, Rule, Skill};
 use crate::parse::frontmatter;
 use crate::scope::Scope;
@@ -69,6 +70,45 @@ pub fn install_from_local_path(
     )?;
     report.written_files = outcome.written_files;
     Ok(report)
+}
+
+/// Plan one schema-1 item in the project layout. Resolve its source directory
+/// first, since another item with the same name can have different resources.
+pub(super) fn plan_item_for_adoption(
+    source: &Path,
+    item: &LockedItem,
+) -> Result<Option<PlannedItem>> {
+    let name = item.source_name.as_ref().unwrap_or(&item.name);
+    let entrypoint = item.kind.entrypoint_filename();
+    let mut candidates = iter_item_dirs(source)?.into_iter().filter(|(folder, dir)| {
+        if item.group.as_ref().is_some_and(|group| group != folder) {
+            return false;
+        }
+        let entry = dir.join(entrypoint);
+        entry.is_file() && probe_effective_name(&entry, item.kind, folder) == *name
+    });
+    let Some(candidate) = candidates.next() else {
+        return Ok(None);
+    };
+    if candidates.next().is_some() {
+        return Ok(None);
+    }
+
+    let mut names = PlanNames::default();
+    if name != &item.name {
+        names.aliases.insert(name.clone(), item.name.clone());
+    }
+    let mut report = InstallReport::default();
+    plan_item_dirs(
+        item.kind,
+        [candidate],
+        &mut report,
+        None,
+        &ClientSelection::all(),
+        &names,
+        Scope::Project,
+    )?;
+    Ok(report.planned.pop().filter(|plan| plan.name == item.name))
 }
 
 /// Plans [`install_from_local_path`] with an explicit consumer-side client
@@ -1507,8 +1547,28 @@ fn install_items_of_kind(
     if !names.takes(kind) {
         return Ok(());
     }
+    plan_item_dirs(
+        kind,
+        iter_item_dirs(source)?,
+        report,
+        filter,
+        selection,
+        names,
+        scope,
+    )
+}
+
+fn plan_item_dirs(
+    kind: ItemKind,
+    dirs: impl IntoIterator<Item = (String, PathBuf)>,
+    report: &mut InstallReport,
+    filter: Option<&crate::bundle::ResolvedItems>,
+    selection: &ClientSelection,
+    names: &PlanNames,
+    scope: Scope,
+) -> Result<()> {
     let entrypoint = kind.entrypoint_filename();
-    for (folder, dir) in iter_item_dirs(source)? {
+    for (folder, dir) in dirs {
         let entry_path = dir.join(entrypoint);
         if !entry_path.exists() {
             continue;

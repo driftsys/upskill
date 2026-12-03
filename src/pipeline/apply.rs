@@ -16,8 +16,11 @@ use std::io::{ErrorKind, Write};
 use std::path::{Component, Path, PathBuf};
 
 use super::ItemKind;
+use super::hash::content_hash;
+#[cfg(test)]
+use super::hash::sha256_hex;
 use super::output::in_item_layout;
-use super::owned::{FileState, classify, matches_recorded, rel_to_record, sha256_hex};
+use super::owned::{FileState, classify, rel_to_record};
 use super::plan::{PlannedFile, PlannedItem};
 use crate::lockfile::{LockedItem, Lockfile, OwnedFile};
 
@@ -185,15 +188,14 @@ pub(super) fn apply_plan(
 ///
 /// Conflicts: every destination of every item is classified with
 /// [`classify`] before anything is written. A destination whose content
-/// already equals the planned bytes is not a conflict, except for a case-only
-/// path owned by another source or source folder (see below); at a
-/// `Modified` destination, a CRLF variant of the planned bytes (see
-/// [`matches_recorded`]) also counts as equal. A destination that is
-/// `Modified` or `Unowned` is a conflict. An item without a conflict, or
-/// any item when `overwrite` is true, is written ([`Disposition::Write`]):
-/// a conflicting regular file is replaced. When `overwrite` is false, an
-/// item with at least one conflict is not written: none of its files is
-/// written or deleted, and its lockfile record is unchanged here (a
+/// matches the planned content hash is not a conflict, except for a case-only
+/// path owned by another source or source folder (see below). Other
+/// `Modified` and `Unowned` destinations are conflicts. An item without a
+/// conflict, or any item when `overwrite` is true, is written
+/// ([`Disposition::Write`]): a conflicting regular file is replaced. When
+/// `overwrite` is false, an item with at least one conflict is not written:
+/// none of its files is written or deleted, and its lockfile record is
+/// unchanged here (a
 /// `KeepEdits` item below receives the commit of the fetched source, and
 /// `prepared::refresh_required_by` can change `required_by` of any
 /// entry). It is [`Disposition::KeepEdits`] (nothing is withheld from it)
@@ -220,18 +222,12 @@ pub(super) fn apply_plan(
 /// deletion, dropping the previous entry only when both its `files` and
 /// `pending` are empty.
 ///
-/// An `Owned` destination is `unchanged`: it is not rewritten when its
-/// bytes equal the planned bytes, or when
-/// they are a CRLF variant of the planned bytes (see [`matches_recorded`]) and the hash of the planned
-/// bytes was already recorded for the file in its `files` record (a
-/// `pending` hash does not count here). Its record is the hash of the
-/// planned bytes. In that case a file with a planned mode is counted in
-/// `changed`, and gets its executable bits set to the target executable
-/// bits, only when its executable bits differ from that target (Unix only):
-/// each executable bit of the planned mode for which the file has the
-/// matching read bit, see [`target_executable_bits`]. Its other permission
-/// bits are kept. A file without a planned mode keeps its current mode and
-/// is not counted.
+/// A regular destination with the planned content hash keeps its bytes unless
+/// a case-only replacement needs to move it. Its record uses the content hash
+/// of the planned bytes. On Unix, a file with a planned mode counts as changed
+/// when its executable bits differ from the target (each planned executable bit
+/// for which the file has the matching read bit, see [`target_executable_bits`]).
+/// Its other permission bits are kept.
 ///
 /// Stale files: the files of an item's previous `files` or `pending` record
 /// that no planned item of this run writes. So a file that a failed run
@@ -285,7 +281,7 @@ pub(super) fn decide_plan(
             files.push(OwnedFile {
                 client: file.client.name().to_string(),
                 path: rel_to_record(&file.rel)?,
-                sha256: sha256_hex(&file.bytes),
+                sha256: content_hash(&file.bytes),
             });
         }
         files.sort_by(|a, b| (&a.client, &a.path).cmp(&(&b.client, &b.path)));
@@ -438,31 +434,28 @@ pub(super) fn decide_plan(
                 }
             }
             let hashes: Vec<&str> = records.iter().map(|f| f.sha256.as_str()).collect();
-            // Skip the write when the bytes are equal, or are a CRLF variant
-            // of planned bytes whose hash is in the `files` record (the
-            // generated content did not change since it was recorded). A
-            // `pending` hash does not count: the run that set it may have
-            // failed before it wrote this file.
-            let planned_hash = sha256_hex(&file.bytes);
-            let planned_recorded = entry.is_some_and(|e| {
-                e.files
-                    .iter()
-                    .any(|f| f.path == path && f.sha256 == planned_hash)
-            });
+            let full = target.join(&file.rel);
+            let metadata = fs::symlink_metadata(&full);
+            let same_content = metadata.as_ref().is_ok_and(|m| m.is_file())
+                && fs::read(&full).is_ok_and(|current| {
+                    current == file.bytes || content_hash(&current) == content_hash(&file.bytes)
+                });
             let deletes_alias = delete.iter().any(|rel| {
                 rel_to_record(rel).is_ok_and(|old| old != path && same_case(&old, &path))
             });
-            if owners.is_empty()
-                && !deletes_alias
-                && state_of(target, &file.rel, &path, &hashes)? == FileState::Owned
-                && fs::read(target.join(&file.rel)).is_ok_and(|current| {
-                    current == file.bytes
-                        || (planned_recorded && matches_recorded(&current, &[&planned_hash]))
-                })
-            {
+            if owners.is_empty() && !deletes_alias && same_content {
                 unchanged.insert(file.rel.clone());
             }
-            let conflict = destination_conflict(target, &file.rel, &path, &hashes, &file.bytes)?;
+            // Directories were checked by check_writable.
+            let conflict = if same_content || metadata.is_ok_and(|m| m.is_dir()) {
+                None
+            } else {
+                match state_of(target, &file.rel, &path, &hashes)? {
+                    FileState::Absent | FileState::Owned => None,
+                    FileState::Modified => Some(ConflictState::Modified),
+                    FileState::Unowned => Some(ConflictState::Unowned),
+                }
+            };
             if let Some(state) = conflict.filter(|_| {
                 !conflicts
                     .iter()
@@ -736,8 +729,7 @@ pub(super) fn execute_plan(
             if changes_file(target, file, &unchanged) {
                 outcome.changed.push(file.rel.clone());
             }
-            // An `Owned` destination that already holds the planned bytes, or
-            // a CRLF variant of them, is not rewritten. Only its executable
+            // A destination with the planned content keeps its bytes. Its executable
             // bits are set to the target executable bits (the planned
             // executable bits for which the file has the matching read bit),
             // and only when they differ from that target.
@@ -1083,37 +1075,6 @@ fn state_of(target: &Path, rel: &Path, path: &str, recorded: &[&str]) -> Result<
         }
         Err(err) => Err(err).with_context(|| format!("cannot inspect {path}")),
     }
-}
-
-/// The conflict at the planned destination `rel`, if any. An absent path,
-/// an `Owned` file, and a regular file whose content equals `bytes` are not
-/// conflicts. For a `Modified` file, "equals" uses [`matches_recorded`], so
-/// a CRLF variant of `bytes` is equal. A directory is not classified here:
-/// `check_writable` already checked whether it can be replaced.
-fn destination_conflict(
-    target: &Path,
-    rel: &Path,
-    path: &str,
-    recorded: &[&str],
-    bytes: &[u8],
-) -> Result<Option<ConflictState>> {
-    let full = target.join(rel);
-    if fs::symlink_metadata(&full).is_ok_and(|m| m.file_type().is_dir()) {
-        return Ok(None);
-    }
-    let state = match state_of(target, rel, path, recorded)? {
-        FileState::Absent | FileState::Owned => return Ok(None),
-        FileState::Modified => ConflictState::Modified,
-        FileState::Unowned => ConflictState::Unowned,
-    };
-    let planned = sha256_hex(bytes);
-    let same = fs::symlink_metadata(&full).is_ok_and(|m| m.file_type().is_file())
-        && fs::read(&full).is_ok_and(|current| match state {
-            ConflictState::Modified => matches_recorded(&current, &[&planned]),
-            ConflictState::Unowned => current == bytes,
-            ConflictState::OwnedBy { .. } => false,
-        });
-    Ok((!same).then_some(state))
 }
 
 /// Fails when two planned items have the same `(kind, installed name)`,
@@ -2419,7 +2380,7 @@ mod conflict_tests {
     }
 
     #[test]
-    fn an_owned_file_is_skipped_only_when_equal_or_a_crlf_variant_of_recorded_bytes() {
+    fn matching_text_is_left_in_place_with_a_normalized_or_legacy_record() {
         // Exact equal: not written.
         let tmp = tempfile::tempdir().unwrap();
         put(tmp.path(), ENTRY, b"a\nb\n");
@@ -2436,19 +2397,18 @@ mod conflict_tests {
         assert!(outcome.changed.is_empty(), "{:?}", outcome.changed);
         assert_eq!(fs::read(tmp.path().join(ENTRY)).unwrap(), b"a\r\nb\r\n");
 
-        // CRLF variant, planned hash not recorded (the record is the CRLF
-        // bytes, so the generated content changed): written.
+        // A legacy raw CRLF record is promoted without rewriting the output.
         let tmp = tempfile::tempdir().unwrap();
         put(tmp.path(), ENTRY, b"a\r\nb\r\n");
         let mut lock = lock_with("s", vec![owned(ENTRY, b"a\r\nb\r\n")]);
         let outcome = apply_plan(tmp.path(), &mut lock, &plan, false, None, false).unwrap();
-        assert_eq!(outcome.changed, vec![PathBuf::from(ENTRY)]);
-        assert_eq!(fs::read(tmp.path().join(ENTRY)).unwrap(), b"a\nb\n");
+        assert!(outcome.changed.is_empty(), "{:?}", outcome.changed);
+        assert_eq!(fs::read(tmp.path().join(ENTRY)).unwrap(), b"a\r\nb\r\n");
         assert_eq!(lock.items[0].files, vec![owned(ENTRY, b"a\nb\n")]);
     }
 
     #[test]
-    fn an_unmanaged_crlf_variant_of_the_planned_bytes_is_a_conflict() {
+    fn an_unmanaged_crlf_copy_of_the_planned_text_is_left_in_place() {
         let tmp = tempfile::tempdir().unwrap();
         put(tmp.path(), ENTRY, b"a\r\nb\r\n");
         let outcome = apply_plan(
@@ -2460,8 +2420,8 @@ mod conflict_tests {
             false,
         )
         .unwrap();
-        assert_eq!(outcome.skipped.len(), 1, "{:?}", outcome.skipped);
-        assert_eq!(outcome.skipped[0].state, ConflictState::Unowned);
+        assert!(outcome.skipped.is_empty(), "{:?}", outcome.skipped);
+        assert!(outcome.changed.is_empty(), "{:?}", outcome.changed);
         assert_eq!(fs::read(tmp.path().join(ENTRY)).unwrap(), b"a\r\nb\r\n");
     }
 
@@ -2479,8 +2439,9 @@ mod conflict_tests {
             false,
         )
         .unwrap();
+        assert!(outcome.changed.is_empty(), "{:?}", outcome.changed);
         assert!(outcome.skipped.is_empty(), "{:?}", outcome.skipped);
-        assert_eq!(fs::read(tmp.path().join(ENTRY)).unwrap(), b"a\nb\n");
+        assert_eq!(fs::read(tmp.path().join(ENTRY)).unwrap(), b"a\r\nb\r\n");
     }
 
     #[test]
@@ -2741,10 +2702,8 @@ mod repeatable_tests {
     }
 
     #[test]
-    fn a_pending_hash_does_not_skip_the_write_of_a_crlf_variant() {
+    fn completing_pending_ownership_preserves_the_existing_line_endings() {
         let tmp = tempfile::tempdir().unwrap();
-        // `files` holds the CRLF bytes X, `pending` the LF bytes X', and the
-        // disk holds X: the failed run did not write this file.
         put(tmp.path(), A, b"a\r\nb\r\n");
         let mut lock = Lockfile::new();
         lock.items.push(entry(
@@ -2753,8 +2712,36 @@ mod repeatable_tests {
         ));
         let plan = [planned(&[(A, b"a\nb\n")])];
         let outcome = apply_plan(tmp.path(), &mut lock, &plan, false, None, false).unwrap();
-        assert_eq!(outcome.changed, vec![PathBuf::from(A)]);
-        assert_eq!(fs::read(tmp.path().join(A)).unwrap(), b"a\nb\n");
+        assert!(outcome.changed.is_empty());
+        assert_eq!(fs::read(tmp.path().join(A)).unwrap(), b"a\r\nb\r\n");
+        assert!(lock.items[0].pending.is_empty());
+        assert_eq!(lock.items[0].files, vec![owned(A, b"a\nb\n")]);
+    }
+
+    #[test]
+    fn pending_record_uses_the_normalized_text_hash() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut lock = Lockfile::new();
+        let plan = [planned(&[(A, b"a\r\nb\r\n")])];
+        let new = [entry(vec![], vec![])];
+        let decision = decide_plan(tmp.path(), &lock, &plan, false, Some(&new), false).unwrap();
+        let outcome = execute_plan(
+            tmp.path(),
+            &mut lock,
+            &plan,
+            decision,
+            Some(&new),
+            |journal| {
+                assert_eq!(journal.items[0].pending, vec![owned(A, b"a\nb\n")]);
+                assert!(!tmp.path().join(A).exists());
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(outcome.written_files, 1);
+        assert!(lock.items[0].pending.is_empty());
+        assert_eq!(lock.items[0].files, vec![owned(A, b"a\nb\n")]);
+        assert_eq!(fs::read(tmp.path().join(A)).unwrap(), b"a\r\nb\r\n");
     }
 
     #[test]

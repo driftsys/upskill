@@ -41,20 +41,23 @@ and installed through a command.
 
 1. **Ownership record in the lockfile.** Each installed item records the files
    written for it, with the client, the path relative to the scope root and the
-   SHA-256 of the bytes written, in the `files` list of the item. The lockfile
-   `schema` is `2`; `schema: 1` is still read. `update` and `remove` replace or
-   delete only files whose current hash equals the recorded hash (or whose hash
-   with every CRLF replaced by LF equals it), unless the user passes `--force`.
-   A modified recorded file is kept. A file at a destination path that no record
-   covers is never overwritten without `--force`. When an item cannot be written
-   because a destination file is modified or unowned, `update` skips the item
-   and reports the files. When the source of an item did not change and the user
-   edited one of its files, `update` keeps that file and reports it. `remove`
-   deletes the recorded files one by one and then the item directories that are
-   empty; it never calls `remove_dir_all`. The first `add`, `update` or `remove`
-   that changes a `schema: 1` lockfile adopts it: it records each existing file
-   at the output paths of the items with its current hash, keeps the old bytes
-   as `.upskill-lock.json.v1`, and saves `schema: 2`. Delivered differently from
+   content hash, in the `files` list of the item. The lockfile `schema` is `2`;
+   `schema: 1` is still read. `update` and `remove` accept a matching content
+   hash or a matching raw hash for an older record. For valid UTF-8, the content
+   hash ignores runs of carriage returns immediately before a line feed, so an
+   LF file and a CRLF file can match in either direction. Files with invalid
+   UTF-8 are hashed byte for byte. `--force` allows replacing or deleting a
+   modified regular file. A modified recorded file is kept. A file at a
+   destination path that no record covers is never overwritten without
+   `--force`. When an item cannot be written because a destination file is
+   modified or unowned, `update` skips the item and reports the files. When the
+   source of an item did not change and the user edited one of its files,
+   `update` keeps that file and reports it. `remove` deletes the recorded files
+   one by one and then the item directories that are empty; it never calls
+   `remove_dir_all`. The first `add`, `update` or `remove` that changes a
+   `schema: 1` lockfile adopts it: it records each existing file at the output
+   paths of the items with its current hash, keeps the old bytes as
+   `.upskill-lock.json.v1`, and saves `schema: 2`. Delivered differently from
    the design: the only earlier layout that upskill knows is the global Copilot
    layout (`.github/skills`, `.github/instructions` and `.github/agents` under
    `$HOME`). `doctor` reports files at those paths, and `update --global` moves

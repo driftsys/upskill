@@ -874,6 +874,14 @@ impl PreparedInstall {
         &self.source_items
     }
 
+    /// Reuse a source fetched by this run when planning schema-1 ownership.
+    pub fn adoption_source_root(&self, label: &str) -> Option<PathBuf> {
+        if label == self.label {
+            return Some(self.local_source.clone());
+        }
+        self.closure.as_ref()?.source_roots.get(label).cloned()
+    }
+
     /// `(kind, installed name) -> source hash` of every planned item.
     pub fn planned_hashes(&self) -> BTreeMap<(ItemKind, String), Option<String>> {
         self.report
@@ -1211,9 +1219,12 @@ impl PreparedInstall {
         let mut lock = Lockfile::load(target)?;
         let mut adoption_saved = own_excludes.is_empty();
         let adopted = if adoption_saved {
-            owned::adopt_schema1(target, &mut lock)?
+            owned::adopt_schema1(target, &mut lock, |label| self.adoption_source_root(label))?
         } else {
-            owned::adopt_schema1_in_memory(target, &mut lock)?
+            owned::adopt_schema1_in_memory(target, &mut lock, |label| {
+                self.adoption_source_root(label)
+            })?
+            .map(|adoption| adoption.paths)
         };
         let result = (|| {
             let new_items = self.new_items(&lock);
@@ -1826,7 +1837,7 @@ mod tests {
     use super::*;
     use crate::generate::Client;
     use crate::lockfile::OwnedFile;
-    use crate::pipeline::owned::sha256_hex;
+    use crate::pipeline::hash::sha256_hex;
     use crate::pipeline::plan::PlannedFile;
     use std::fs;
 

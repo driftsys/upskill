@@ -872,13 +872,23 @@ fn downgrade_to_schema_1(root: &Path) {
 }
 
 #[test]
-fn update_with_a_schema_1_lockfile_refuses_to_delete_a_removed_item_file_inside_a_source() {
+fn update_with_schema_1_keeps_a_vanished_items_resource_inside_another_source() {
     let (_tmp, home, proj, src_a) = stage_removed_item_layout(true);
     downgrade_to_schema_1(&proj);
     fs::remove_dir_all(src_a.join("a")).unwrap();
-    // `assert_update_refused` also compares the lockfile bytes, so the
-    // lockfile stays `schema: 1` and no backup file is written.
-    assert_update_refused_with(&home, &proj, &[], &update_deletes_parts("y"));
+    let resource = proj.join(".agents/skills/a/y/SKILL.md");
+    let before = fs::read(&resource).unwrap();
+
+    common::upskill_cmd(&home)
+        .current_dir(&proj)
+        .args(["update", "--project", "--yes", "--force"])
+        .assert()
+        .success()
+        .stdout(predicates::str::contains("removed — no longer in source"));
+
+    assert_eq!(fs::read(resource).unwrap(), before);
+    assert!(!proj.join(".agents/skills/a/SKILL.md").exists());
+    assert!(proj.join(".upskill-lock.json.v1").is_file());
 }
 
 #[test]
