@@ -261,7 +261,7 @@ fn existing_item_files(target: &Path, item: &LockedItem) -> Result<Vec<OwnedFile
 /// relative to `target`. Symbolic links are skipped and not followed. A
 /// file or directory whose name is not UTF-8 is skipped, because the
 /// lockfile cannot record its path exactly.
-fn walk_regular_files(target: &Path, rel: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
+pub(super) fn walk_regular_files(target: &Path, rel: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
     let dir = target.join(rel);
     let is_dir = fs::symlink_metadata(&dir)
         .map(|m| m.file_type().is_dir())

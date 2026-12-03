@@ -114,6 +114,154 @@ fn doctor_exits_1_for_an_interrupted_item_when_nothing_else_is_wrong() {
     assert!(stdout.contains("interrupted"), "{stdout}");
 }
 
+#[test]
+fn doctor_classifies_pending_only_paths() {
+    let (tmp, home) = installed();
+    let dir = ".claude/skills/tool";
+    let paths = ["missing.md", "modified.md", "present.md"].map(|name| format!("{dir}/{name}"));
+    let original = fs::read(skill(tmp.path(), ".claude")).unwrap();
+    fs::write(tmp.path().join(&paths[1]), "user edit").unwrap();
+    fs::write(tmp.path().join(&paths[2]), original).unwrap();
+    edit_entry(tmp.path(), |entry| {
+        let template = entry["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|file| file["client"] == "claude")
+            .unwrap();
+        entry["pending"] = serde_json::json!(
+            paths
+                .iter()
+                .map(|path| {
+                    let mut file = template.clone();
+                    file["path"] = serde_json::json!(path);
+                    file
+                })
+                .collect::<Vec<_>>()
+        );
+    });
+
+    let report = doctor_json(tmp.path(), &home, 1);
+    assert_eq!(
+        report["interrupted"][0]["pending_files"],
+        serde_json::json!([
+            {"path": paths[0], "state": "missing"},
+            {"path": paths[1], "state": "modified"},
+            {"path": paths[2], "state": "present"}
+        ]),
+        "{report}"
+    );
+    assert_eq!(
+        report["missing_outputs"][0]["missing_files"],
+        serde_json::json!([paths[0]])
+    );
+    assert_eq!(
+        report["modified_files"][0]["files"],
+        serde_json::json!([paths[1]])
+    );
+}
+
+#[test]
+fn doctor_lists_an_interrupted_new_item_once_even_when_a_file_is_missing() {
+    let (tmp, home) = installed();
+    edit_entry(tmp.path(), |entry| {
+        entry["pending"] = entry["files"].take();
+        entry["files"] = serde_json::json!([]);
+    });
+    fs::remove_file(skill(tmp.path(), ".github")).unwrap();
+    let report = doctor_json(tmp.path(), &home, 1);
+    assert_eq!(report["interrupted"].as_array().unwrap().len(), 1);
+    assert_eq!(report["missing_outputs"], serde_json::json!([]), "{report}");
+    assert_eq!(
+        report["interrupted"][0]["pending_files"][1],
+        serde_json::json!({"path": ".github/skills/tool/SKILL.md", "state": "missing"}),
+        "{report}"
+    );
+}
+
+#[test]
+fn doctor_reports_stage_and_exclusion_leftovers_as_advisory() {
+    let (tmp, home) = installed();
+    let dir = ".claude/skills/tool";
+    let leftovers = [
+        format!("{dir}/.upskill-excluded-example.tmp"),
+        format!("{dir}/scripts/old/.upskill-stage-0123456789abcdef"),
+    ];
+    for path in &leftovers {
+        let path = tmp.path().join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, "temporary").unwrap();
+    }
+    fs::write(
+        tmp.path().join(dir).join(".upskill-stage-not-hex"),
+        "user file",
+    )
+    .unwrap();
+
+    let report = doctor_json(tmp.path(), &home, 0);
+    assert_eq!(
+        report["leftover_files"],
+        serde_json::json!(leftovers),
+        "{report}"
+    );
+    let out = common::upskill_cmd(&home)
+        .current_dir(tmp.path())
+        .args(["doctor", "--project"])
+        .assert()
+        .success();
+    let stdout = String::from_utf8_lossy(&out.get_output().stdout);
+    for path in &leftovers {
+        assert!(stdout.contains(path), "{stdout}");
+        assert!(tmp.path().join(path).is_file());
+    }
+}
+
+#[test]
+fn remove_cleans_temporary_files_in_the_items_directories() {
+    let (tmp, home) = installed();
+    let claude = skill(tmp.path(), ".claude");
+    let copilot = skill(tmp.path(), ".github");
+    let backups = [
+        claude
+            .parent()
+            .unwrap()
+            .join("scripts/old/.upskill-stage-0123456789abcdef"),
+        copilot.with_file_name(".upskill-excluded-example.tmp"),
+    ];
+    for path in &backups {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, "temporary").unwrap();
+    }
+    let sibling = claude.parent().unwrap().with_file_name("other");
+    fs::create_dir(&sibling).unwrap();
+    let unrelated = sibling.join(".upskill-stage-0123456789abcdef");
+    fs::write(&unrelated, "unrelated").unwrap();
+    let user_file = copilot.with_file_name(".upskill-stage-not-hex");
+    fs::write(&user_file, "user file").unwrap();
+
+    common::upskill_cmd(&home)
+        .current_dir(tmp.path())
+        .args(["remove", NAME, "--project"])
+        .assert()
+        .success();
+    for path in &backups {
+        assert!(!path.exists(), "{}", path.display());
+    }
+    assert!(!claude.parent().unwrap().exists());
+    assert!(unrelated.is_file());
+    assert!(user_file.is_file());
+}
+
+fn doctor_json(root: &Path, home: &Path, code: i32) -> serde_json::Value {
+    let out = common::upskill_cmd(home)
+        .current_dir(root)
+        .args(["doctor", "--json", "--project"])
+        .assert()
+        .code(code);
+    let document: serde_json::Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
+    document["scopes"][0].clone()
+}
+
 /// The files of an item recorded only in `pending` are deleted by `remove`.
 #[test]
 fn remove_deletes_the_pending_files_of_an_interrupted_item() {

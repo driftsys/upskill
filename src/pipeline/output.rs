@@ -80,6 +80,30 @@ pub(super) fn released_resource_base_path(kind: ItemKind, client: Client, name: 
     crate::legacy::layout::resource_base_path(kind, client.into(), name)
 }
 
+/// The current location corresponding to an earlier global Copilot path.
+pub(super) fn migrated_global_path(kind: ItemKind, name: &str, earlier: &Path) -> Option<PathBuf> {
+    let client = Client::Copilot;
+    if earlier == released_output_path(kind, client, name) {
+        return Some(output_path(Scope::Global, kind, client, name));
+    }
+    let base = released_resource_base_path(kind, client, name);
+    let resource = earlier.strip_prefix(base).ok()?;
+    (!resource.as_os_str().is_empty())
+        .then(|| resource_base_path(Scope::Global, kind, client, name).join(resource))
+}
+
+/// Kind directories of the earlier global Copilot layout.
+pub(super) fn earlier_global_roots() -> impl Iterator<Item = PathBuf> {
+    [ItemKind::Rule, ItemKind::Skill, ItemKind::Agent]
+        .into_iter()
+        .map(|kind| {
+            released_output_path(kind, Client::Copilot, "item")
+                .components()
+                .take(2)
+                .collect()
+        })
+}
+
 /// Resource namespace in `scope`, relative to the scope root: the directory
 /// of the entry file for a directory-backed kind, the sibling `<name>/`
 /// directory otherwise.

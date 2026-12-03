@@ -478,9 +478,19 @@ fn doctor_json_lists_an_interrupted_item() {
     let v = &document["scopes"][0];
     assert_eq!(
         v["interrupted"],
-        serde_json::json!([{ "kind": "skill", "name": NAME }]),
+        serde_json::json!([{
+            "kind": "skill",
+            "name": NAME,
+            "pending_files": [
+                {"path": ".claude/skills/tool/SKILL.md", "state": "present"},
+                {"path": ".claude/skills/tool/scripts/run.sh", "state": "present"},
+                {"path": ".github/skills/tool/SKILL.md", "state": "missing"},
+                {"path": ".github/skills/tool/scripts/run.sh", "state": "missing"}
+            ]
+        }]),
         "{v}"
     );
+    assert_eq!(v["missing_outputs"], serde_json::json!([]), "{v}");
 }
 
 /// Runs `add`, changes the source to v2, and runs an `update` that fails

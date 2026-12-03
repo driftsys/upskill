@@ -416,14 +416,14 @@ content to `.github/skills`, `.github/instructions` and `.github/agents` under
 `$HOME`. `upskill update --global` moves such an install to the
 [global paths](#per-client-output-paths): it writes the new file and deletes the
 file at the earlier path when that file is unchanged. An edited file at the
-earlier path is kept and named in the output. The items of such a run are
-reported as up to date when their source did not change, and the last line
-counts the moved files. For one skill, the output is:
+earlier path is kept by default and named in the output. If the earlier file is
+missing, update drops its earlier path from the record. When at least one file
+moves and the source hash stays the same, update reports the item as
+`moved to the current layout` and counts it as changed:
 
 ```text
-Updated 0 of 1 item(s)
-  skill foo                              up to date
-Changed 2 file(s) written or deleted
+Updated 1 of 1 item(s)
+  skill foo                              moved to the current layout
 ```
 
 The empty client root and kind directories that remain, for example
@@ -590,25 +590,26 @@ The answers to `Apply? [y/N/q]`:
 
 The apply checks the files on disk again; it does not rely on the preview. After
 an applied source, `update` prints one result line with the non-zero counts of
-`<n> updated`, `<n> completed`, `<n> removed`, `<n> skipped`,
-`<n> modified file(s) kept` and `<n> file(s) changed`, or `applied` when every
-count is 0; a dependency from another source that the apply writes is counted in
-that line. After the last source, it prints one closing summary:
+`<n> updated`, `<n> moved to the current layout`, `<n> completed`,
+`<n> removed`, `<n> skipped`, `<n> modified file(s) kept` and
+`<n> file(s) changed`, or `applied` when every count is 0; a dependency from
+another source that the apply writes is counted in that line. After the last
+source, it prints one closing summary:
 `Updated <n> of <m> item(s) from <a> of <s> source(s).` `<n>` counts the items
-that the run updated, completed or removed, also a dependency from another
-source that the apply of a source updated. `<m>` counts the items that the run
-covers: the lockfile entries that the run selects (all entries, or with names
-only the named entries), also of the sources that were skipped or not examined
-after `q`, and the items that the plans of the sources that were fetched and not
-skipped install. An item (by kind and installed name) is counted once in each
-number, and `<m>` is the same whether or not the run stops. The summary is
-followed by `<k> source(s) not applied.` when a source with changes was not
-applied, by `<u> source(s) skipped.` when sources were skipped, for either cause
-(the item count `<m>` includes the items of these sources), and by
+that the run updated, moved, completed or removed, also a dependency from
+another source that the apply of a source updated. `<m>` counts the items that
+the run covers: the lockfile entries that the run selects (all entries, or with
+names only the named entries), also of the sources that were skipped or not
+examined after `q`, and the items that the plans of the sources that were
+fetched and not skipped install. An item (by kind and installed name) is counted
+once in each number, and `<m>` is the same whether or not the run stops. The
+summary is followed by `<k> source(s) not applied.` when a source with changes
+was not applied, by `<u> source(s) skipped.` when sources were skipped, for
+either cause (the item count `<m>` includes the items of these sources), and by
 `Stopped; <r> source(s) not examined.` (or `Stopped.` when no source remained)
-after `q` or end of input. When no item was updated, completed or removed but
-files were written or deleted (for example the files of a client that the flags
-no longer select), the summary is followed by
+after `q` or end of input. When no item was updated, moved, completed or removed
+but files were written or deleted (for example the files of a client that the
+flags no longer select), the summary is followed by
 `Changed <n> file(s) written or deleted`. The line
 `everything is up to date — nothing to do` replaces the summary when no source
 was applied, no source with changes was declined, no file was kept with a note,
@@ -641,8 +642,8 @@ prints nothing on stdout. It reports a completed interrupted item as
 `completed — interrupted before` and counts it. `<n>` and `<m>` have the meaning
 of the terminal closing summary; `<m>` can be larger than the number of status
 lines, because a dependency that the plan of a source installs unchanged has no
-status line. When no item was updated, completed or removed, but files were
-written or deleted, it prints `Changed <n> file(s) written or deleted`. It
+status line. When no item was updated, moved, completed or removed, but files
+were written or deleted, it prints `Changed <n> file(s) written or deleted`. It
 prints `everything is up to date — nothing to do` when nothing changed, no item
 was skipped, no source was skipped, no file was kept with a note and no lockfile
 was adopted. `update` prints the plugin results of the plugin step of each
@@ -1178,9 +1179,8 @@ A name that the current scope also holds gets no such line. When no name
 qualifies, `remove` prints the `upskill doctor` hint instead. `update <name>`
 does the same.
 
-`remove` deletes only files listed in the item's `files` or `pending` record in
-the lockfile (see [State files](#state-files)). Each recorded file is in one of
-three states:
+The lockfile can record a file in the item's `files` or `pending` list (see
+[State files](#state-files)). Each recorded file is in one of three states:
 
 - **Owned** — a regular file whose content matches the recorded SHA-256.
   `remove` deletes it.
@@ -1194,13 +1194,15 @@ three states:
   example because of its permissions) is handled as modified.
 - **Absent** — the path does not exist. `remove` ignores it.
 
-A file that the record does not list (unowned), for example a file you added
-inside an item directory, is never deleted. After the files of an item are
-handled, `remove` deletes each item directory left empty; it never deletes a
-client root (such as `.claude`) or a kind directory (such as `.claude/skills`).
-Before it deletes anything, `remove` checks the `files` and `pending` records of
-every item in the lockfile of the scope, also the items that it does not remove.
-A recorded path that is outside the layout that upskill writes for its item
+In the item's own output directories identified by the lockfile, including
+resource subdirectories, `remove` also deletes unrecorded regular files named
+`.upskill-stage-<16 hex digits>` or `.upskill-excluded-*.tmp`. These names are
+reserved for temporary files. `remove` keeps other unrecorded files and
+temporary files in shared kind directories such as `.claude/rules`. It deletes
+item directories left empty and keeps client roots and kind directories. Before
+it deletes anything, `remove` checks the `files` and `pending` records of every
+item in the lockfile of the scope, also the items that it does not remove. A
+recorded path that is outside the layout that upskill writes for its item
 (another item's directory, a path outside the client roots, an absolute path or
 a path with a `..` component) makes `remove` fail with exit code 1. The error
 names the lockfile, the list, the item and the path; no file is deleted. If a
@@ -1211,24 +1213,25 @@ entry of every removed item is dropped, including when files were kept.
 
 Before it deletes anything, and also with `--force`, `remove` fails with exit
 code 1 when the source directory of another installed item, recorded from a
-local-path source, contains a recorded file of an item that it removes. Every
-file of the `files` and `pending` records is compared, also a modified file that
-`remove` would keep. The error names both items and asks you to remove the other
-item first. No file is deleted and the lockfile is not changed. A git source is
-not fetched for this check. `remove` reads only the recorded local sources of
-the items that stay installed. Such a source that does not exist is skipped; one
-that exists and cannot be read makes `remove` fail with exit code 1 and an error
-that names the source. With a `schema: 1` lockfile, this check and the checks of
-`add` and `update` above use the files that the adoption would record, without
-saving the adoption.
+local-path source, contains a file covered by the removal check. The check
+covers the temporary files selected for deletion and every file in the `files`
+and `pending` records, including modified files that `remove` would keep. The
+error names both items and asks you to remove the other item first. No file is
+deleted and the lockfile is not changed. A git source is not fetched for this
+check. `remove` reads only the recorded local sources of the items that stay
+installed. Such a source that does not exist is skipped; one that exists and
+cannot be read makes `remove` fail with exit code 1 and an error that names the
+source. With a `schema: 1` lockfile, this check and the checks of `add` and
+`update` above use the files that the adoption would record, without saving the
+adoption.
 
 `remove` adopts a `schema: 1` lockfile and prints the adoption notice, as
 described in [State files](#state-files). A name that is not in the lockfile is
 an error, and in that case `remove` does not adopt.
 
-`--source` triggers a y/N confirmation prompt on a TTY (it removes every item
-from that label at once). Pass `-y` / `--yes` to skip. Non-interactive contexts
-(CI, pipes) skip the prompt automatically.
+On a terminal, `remove --source` checks the scope before asking for
+confirmation. Pass `-y` or `--yes` to skip the prompt. Non-interactive runs skip
+the prompt automatically.
 
 ### `upskill remove-mcp <name>`
 
@@ -1317,17 +1320,15 @@ installed set. `update` resolves the bundle again and retries skipped items.
 Verify on-disk state matches `.upskill-lock.json`. Without a scope flag,
 `doctor` checks both scopes, in the order and with the same rules as
 [`list`](#upskill-list); `--global` or `--project` limits the check to that
-scope. For each scope it reports fourteen independent buckets:
+scope. Each scope has the following findings.
 
-- **Missing per-client output files** — reinstall fixes
-  (`upskill add
-  <source>`). For an item with a non-empty `files` record, every
-  recorded path that does not exist; for an item with an empty or missing record
-  (a `schema: 1` lockfile, or a later item with an empty `files` list), each
-  per-client entry file that does not exist. A recorded path that `remove` would
-  never delete (outside the client roots, fewer than three components, or with a
-  `..` component) is skipped without a report, in this bucket and in the
-  modified and unreadable buckets.
+- **Missing per-client output files** — reinstall with `upskill add <source>`.
+  This includes missing paths in `files` and `pending` for items with a
+  completed file record. When neither record has files, `doctor` checks for the
+  per-client entry files. A recorded path that `remove` would never delete
+  (outside the client roots, fewer than three components, or with a `..`
+  component) is skipped without a report, in this bucket and in the modified and
+  unreadable buckets.
 - **Modified files** — recorded files whose content, compared as it is and again
   with every CRLF replaced by LF, differs from the recorded SHA-256, or that are
   no longer regular files. Causes exit 1.
@@ -1407,7 +1408,14 @@ scope. For each scope it reports fourteen independent buckets:
   advisory and does **not** cause exit 1.
 - **Interrupted** — items with a non-empty `pending` record: an `add` or
   `update` failed or was stopped before it completed. Run the same command again
-  to complete it. Causes exit 1.
+  to complete it. Paths recorded only in `pending` are listed as present
+  (matching a recorded hash), missing, modified, or unreadable. A new item
+  without completed file records gets its pending path findings here. Causes
+  exit 1.
+- **Leftover temporary files** — unrecorded regular files in recorded output
+  directories named `.upskill-stage-<16 hex digits>` or
+  `.upskill-excluded-*.tmp`. `remove` cleans them up in the removed item's own
+  output directories. This finding is advisory.
 - **Missing rule entries** (global scope only) — a rule that the lockfile
   records for opencode, and whose absolute path is not in the `instructions`
   array of the global opencode config. opencode does not load such a rule.
@@ -1426,10 +1434,15 @@ scope. For each scope it reports fourteen independent buckets:
   (`recorded: false`), the entry is reported but not deleted, because upskill
   cannot tell it from an entry written by hand; delete it by hand. Entries in
   another form are not reported. Causes exit 1.
-- **Earlier layout** (global scope only) — files of a global install at the
-  earlier global Copilot paths (`.github/skills`, `.github/instructions` and
-  `.github/agents` under `$HOME`). `upskill update --global` moves them. Causes
-  exit 1. The files are not also reported as missing outputs.
+- **Earlier layout** (global scope only) — recorded entry files and resources at
+  earlier global Copilot paths. Run `upskill update --global` to move unchanged
+  files and drop records for missing earlier files. This bucket includes those
+  missing paths and causes exit 1.
+- **Unrecorded earlier layout** (global scope only) — regular files outside the
+  lockfile's coverage under `$HOME/.github/skills`, `$HOME/.github/instructions`
+  and `$HOME/.github/agents`. The scan skips symbolic links. upskill does not
+  own these files. Delete them by hand if you no longer need them. This finding
+  is advisory.
 
 `doctor` also prints a note for each item that the lockfiles of both scopes
 record, `note: <kind> <name> is installed in both scopes`. The note does not
@@ -1446,8 +1459,8 @@ Exits 0 when clean, 1 when any drift bucket is non-empty (missing outputs,
 modified files, unreadable files, stale hashes, orphan entries, missing plugins,
 unregistered MCP servers, interrupted items, files at earlier global paths,
 missing rule entries, or stale rule entries). Skipped plugins, unverifiable MCP
-entries and orphaned MCP servers are informational warnings and do not affect
-the exit code. `doctor` never fetches; remote-source drift detection is
+entries, orphaned MCP servers, temporary leftovers and unrecorded earlier paths
+are advisory. `doctor` never fetches; remote-source drift detection is
 `update --check` (a lookup of the remote commit, without a fetch) and
 `update --dry-run` (a fetch and a preview).
 
@@ -1457,8 +1470,9 @@ The document has one element in `scopes` for each checked scope (also when
 list `support`, which holds one object for each client and kind with the keys
 `client`, `kind`, `level`, `client_version` and `checked` (the last two are
 `null` unless the level is `supported`). The example shows one element of
-`scopes`; the keys `scope` and `root` come first and `earlier_layout` is always
-present, empty for the project scope.
+`scopes`; the keys `scope` and `root` come first. `earlier_layout`,
+`unrecorded_earlier_layout` and `leftover_files` are always present. The two
+earlier layout arrays are empty for the project scope.
 
 ```json
 {
@@ -1517,11 +1531,16 @@ Each element of `scopes` has these keys besides `scope` and `root`:
       "remove_command": "upskill remove-mcp kroki --bundle diagrams --project" }
   ],
   "interrupted": [
-    { "kind": "skill", "name": "..." }
+    { "kind": "skill", "name": "...",
+      "pending_files": [{ "path": "...", "state": "present" }] }
   ],
   "earlier_layout": [
-    { "kind": "skill", "name": "...", "files": [".github/skills/<name>/SKILL.md"] }
+    { "kind": "skill", "name": "...",
+      "files": [".github/skills/<name>/SKILL.md"],
+      "missing_files": [".github/skills/<name>/SKILL.md"] }
   ],
+  "unrecorded_earlier_layout": [".github/agents/local.agent.md"],
+  "leftover_files": [".claude/skills/<name>/.upskill-stage-0123456789abcdef"],
   "missing_rule_entries": [
     { "name": "...", "client": "opencode",
       "config": "/home/user/.config/opencode/opencode.json" }
@@ -1549,6 +1568,12 @@ empty. An entry of `missing_plugins` or `skipped_plugins` has the key
 item comes from the recorded source of its bundle, or that source is under a
 kind restriction); the value is the `upskill add` command that installs it
 again.
+
+An interrupted item has `pending_files` when at least one path is recorded only
+in `pending`. Each entry has a scope-relative `path` and a `state` of `present`,
+`missing`, `modified` or `unreadable`. Only unreadable entries have an `error`
+string. Earlier layout items list all earlier paths in `files`. They include
+`missing_files` when some of those paths are absent.
 
 ### `upskill search <query>`
 
@@ -2069,7 +2094,7 @@ only when it is unchanged, absent or already equal to the new bytes; otherwise
 the item is not written (see [`upskill add`](#upskill-add-source-items) and
 [`upskill update`](#upskill-update-name)) unless `--force` is given. An item
 that its source no longer contains is removed by `update` with the rules of
-`remove`. `remove` deletes only recorded files, as described in
+`remove`. File ownership and temporary file cleanup are described in
 [`upskill remove`](#upskill-remove-name---source-label---force).
 
 `add` and `update` run in this order:
@@ -2116,9 +2141,16 @@ for that source, and an applied update reports it as `completed`. When the
 command that completes the operation no longer plans a file that a failed
 command wrote (for example a narrower client selection, or a source that dropped
 a resource), that file is handled as a stale recorded file: deleted when
-unchanged, kept and still recorded when modified. A stage file left by a process
-that was killed is not deleted by upskill. Two upskill processes that change one
-scope at the same time are not supported.
+unchanged, kept and still recorded when modified. `doctor` reports temporary
+files left in recorded output directories. `remove` cleans them up in an item's
+own output directories.
+
+Step 4 saves the promotion with the completed install records. During `update`,
+removing items gone from the source and reconciling vanished bundles and
+dependencies can require later saves. If the process stops after step 4 and
+before those saves, the promoted items have no pending record for `doctor` to
+report. Two upskill processes that change one scope at the same time are not
+supported.
 
 A `schema: 1` lockfile is still read. The first `add`, `update` or `remove`
 adopts it before writing planned outputs or removing items with `remove`. An

@@ -231,8 +231,19 @@ findings:
   when nothing else of the item would change (see below), otherwise it skips the
   item and exits 1)
 - Lockfile references an item whose source is no longer reachable
-- Orphan per-client files not recorded in the lockfile (a previous install or
-  hand-creation that needs reconciling)
+- Interrupted installs. Rerun the same command to complete them. Paths recorded
+  only in `pending` are listed with their states. For a new item with no
+  completed file record, read those states under `interrupted`.
+- Recorded global Copilot entry files and resources at the earlier paths under
+  `.github/` (`earlier_layout`). Run `upskill update --global` to move unchanged
+  outputs and drop records for missing files.
+- Unrecorded files at earlier global Copilot paths
+  (`unrecorded_earlier_layout`). Delete them by hand if you no longer need them.
+  upskill leaves them in place.
+- Stage and exclusion temporary files in recorded output directories
+  (`leftover_files`). Removing an item also deletes these files from its own
+  directories. Shared kind directories can contain temporary files from more
+  than one item, so `remove` leaves those files in place.
 - Plugin recorded as installed but missing from the client (uninstalled
   out-of-band → `update` reinstalls it for a source without a kind restriction,
   also in a terminal run for a source whose preview changes nothing; a source
@@ -246,11 +257,9 @@ findings:
 Exits 0 when clean. Exits 1 when drift is found in either scope (missing
 outputs, modified files, unreadable files, stale hashes, orphan entries, missing
 plugins, MCP servers of an installed bundle that are not registered, interrupted
-items: an `add` or `update` that did not complete, which running the same
-command again completes, or `earlier_layout` files: global-scope files at the
-earlier Copilot paths under `.github/`, which `update --global` moves). Skipped
-plugins are warnings only and do not affect the exit code. An item that both
-lockfiles record gets a note, which does not affect the exit code.
+items, recorded earlier global paths, or missing or stale global opencode rule
+entries). Skipped plugins, temporary leftovers, unrecorded earlier global paths
+and items present in both scopes are advisory.
 
 Each client and kind has a support level, which `doctor` prints in the section
 `Support levels:` and `doctor --json` holds under `support`:
@@ -301,10 +310,9 @@ than from this skill.
   did not complete) is shown as a `complete` line, and `update` asks and
   completes it on `y`. `upskill add` skips an item in the same way when a
   destination was edited or was not written by upskill (`add --force` replaces
-  it). For an item with a `files` record in a `schema: 2` lockfile,
-  `upskill doctor` reports each edited file as modified and exits 1. For a
-  `schema: 1` lockfile or an item with an empty `files` record, `doctor` only
-  checks that the entry files exist.
+  it). `upskill doctor` checks the hashes of recorded files and exits 1 for
+  modified files. When an item has neither completed nor pending file records,
+  `doctor` checks whether its entry files exist.
 
 ### Scope
 

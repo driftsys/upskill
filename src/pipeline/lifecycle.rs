@@ -8,27 +8,35 @@
 //! themselves.
 
 use anyhow::{Context, Result};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::generate::Client;
+use crate::lockfile::{LockedItem, Lockfile};
 use crate::scope::{Scope, ScopeRoot};
 
 use super::apply::{
-    check_item_records, check_lockfile_records, check_no_item_symlink_above, deletable,
-    delete_recorded, prune_empty_parents,
+    check_item_records, check_lockfile_records, check_no_item_symlink, check_no_item_symlink_above,
+    deletable, delete_recorded, prune_empty_parents,
 };
-use super::output::{output_path, released_output_path};
-use super::owned::{FileState, adopt_schema1, adopt_schema1_in_memory, classify};
+use super::output::{
+    RecordedPath, earlier_global_roots, migrated_global_path, output_path, released_output_path,
+    resource_base_path,
+};
+use super::owned::{
+    FileState, adopt_schema1, adopt_schema1_in_memory, classify, walk_regular_files,
+};
 use super::prepared::prepare_update_install;
 use super::{
     ALL_CLIENTS, AddOptions, AdoptedBeforeFailure, BothScopesItem, DoctorReport, DoctorScopes,
     EarlierLayoutFile, FetchFailed, InterruptedItem, ItemKind, KeptItem, ListReport, ListedBundle,
     ListedItem, MissingOutput, MissingPlugin, MissingRuleEntry, ModifiedFile, OrphanEntry,
-    OrphanReason, OrphanedDependency, OrphanedMcp, PreviewAction, PreviewItem, RemoveFilter,
-    RemoveReport, RemovedItem, ScopedDoctor, ScopedList, SkipCause, SkippedBeforeFailure,
-    SkippedPlugin, SkippedSource, SourceDecision, SourcePreview, SourceResult, StaleHash,
-    StaleRuleEntry, UnreadableFile, UpdateObserver, UpdateReport, UpdateStatus, UpdatedItem,
-    hash_item_dir,
+    OrphanReason, OrphanedDependency, OrphanedMcp, PendingFile, PendingFileState, PreviewAction,
+    PreviewItem, RemoveFilter, RemoveReport, RemovedItem, ScopedDoctor, ScopedList, SkipCause,
+    SkippedBeforeFailure, SkippedPlugin, SkippedSource, SourceDecision, SourcePreview,
+    SourceResult, StaleHash, StaleRuleEntry, UnreadableFile, UpdateObserver, UpdateReport,
+    UpdateStatus, UpdatedItem, hash_item_dir,
 };
 
 /// Remove installed content recorded in `<target>/.upskill-lock.json`,
@@ -50,15 +58,16 @@ use super::{
 /// and it is a regular file; an absent file is ignored. A regular file that
 /// exists but cannot be read is handled as a modified file; any other error
 /// while inspecting a recorded path fails the command before any deletion.
-/// A file that the records do not list is never deleted. Directories left
-/// empty are removed, up to and excluding the kind directory (for example
-/// `.claude/skills`).
+/// Unrecorded stage and exclusion temporary files in the removed items'
+/// own output directories are also deleted. Other unrecorded files are kept.
+/// Empty directories are removed up to the kind directory (for example
+/// `.claude/skills`), which stays.
 ///
 /// Before the adoption and before any deletion, also when `force` is true,
 /// `remove` fails when the source directory of another installed item,
-/// recorded from a local-path source, contains a recorded file (any file of
-/// the `files` and `pending` records, also a modified file that the removal
-/// would keep) of an item that it removes (`check_removal_outside_sources`).
+/// recorded from a local-path source, contains a recorded file or temporary
+/// leftover of an item that it removes (`check_removal_outside_sources`).
+/// This includes a modified recorded file that the removal would keep.
 /// Only the recorded local sources of the items that stay installed are
 /// read: such a source that does not exist is skipped; one that exists and
 /// cannot be read fails `remove` with an error that names it.
@@ -159,7 +168,7 @@ pub(super) fn stage_excluded_files(
         }
     }
     if !to_remove.is_empty() {
-        check_removal_outside_sources(target, lock, &to_remove)?;
+        check_removal_outside_sources(target, lock, &to_remove, &[])?;
         for plan in plans {
             for rel in plan.delete {
                 staged.move_aside(target, rel)?;
@@ -266,14 +275,31 @@ fn remove_items(
     let target = at.root.as_path();
     let keys: Vec<(ItemKind, String)> =
         to_remove.iter().map(|i| (i.kind, i.name.clone())).collect();
+    let recorded = recorded_file_paths(&lock);
+    let leftovers: Vec<_> = to_remove
+        .iter()
+        .flat_map(|item| {
+            // A flat entrypoint's kind directory is shared by other items.
+            let dirs = recorded_output_dirs(item)
+                .into_iter()
+                .filter(|dir| dir.components().count() > 2);
+            temporary_files(target, dirs, &recorded)
+                .into_iter()
+                .map(|path| RecordedPath {
+                    kind: item.kind,
+                    name: item.name.clone(),
+                    path,
+                })
+        })
+        .collect();
 
     // Before the adoption and before any deletion, whatever `force` is.
-    check_removal_outside_sources(target, &lock, to_remove)?;
+    check_removal_outside_sources(target, &lock, to_remove, &leftovers)?;
 
     // The adoption is saved before any file is deleted. Every later error
     // carries the adopted paths, so that `main.rs` can still print the adoption notice.
     let adopted = adopt_schema1(target, &mut lock)?;
-    let result = remove_selected(at, &mut lock, &filter, &keys, force);
+    let result = remove_selected(at, &mut lock, &filter, &keys, &leftovers, force);
     match (result, adopted) {
         (Ok(mut report), adopted) => {
             report.adopted = adopted;
@@ -301,6 +327,7 @@ fn check_removal_outside_sources(
     target: &Path,
     lock: &crate::lockfile::Lockfile,
     to_remove: &[crate::lockfile::LockedItem],
+    leftovers: &[RecordedPath],
 ) -> Result<()> {
     let removed = |e: &crate::lockfile::LockedItem| {
         to_remove
@@ -316,6 +343,7 @@ fn check_removal_outside_sources(
         .iter()
         .filter(|e| removed(e))
         .flat_map(super::output::recorded_paths)
+        .chain(leftovers.iter().cloned())
         .collect();
     let others: Vec<&crate::lockfile::LockedItem> =
         lock.items.iter().filter(|e| !removed(e)).collect();
@@ -450,6 +478,78 @@ fn plan_removal(
     Ok(plan)
 }
 
+fn recorded_file_paths(lock: &Lockfile) -> BTreeSet<PathBuf> {
+    lock.items
+        .iter()
+        .flat_map(|item| item.files.iter().chain(&item.pending))
+        .filter_map(|file| deletable(&file.path))
+        .collect()
+}
+
+/// Item directories and flat entrypoint directories covered by the item's
+/// records. A recorded entrypoint also covers its resource namespace.
+fn recorded_output_dirs(item: &LockedItem) -> BTreeSet<PathBuf> {
+    let paths: Vec<_> = item
+        .files
+        .iter()
+        .chain(&item.pending)
+        .filter_map(|file| deletable(&file.path))
+        .collect();
+    let mut dirs = BTreeSet::new();
+    for client in ALL_CLIENTS {
+        for scope in [Scope::Project, Scope::Global] {
+            let entry = output_path(scope, item.kind, client, &item.name);
+            let base = resource_base_path(scope, item.kind, client, &item.name);
+            if paths.contains(&entry) {
+                dirs.extend(entry.parent().map(Path::to_path_buf));
+            }
+            if paths.contains(&entry) || paths.iter().any(|path| path.starts_with(&base)) {
+                dirs.insert(base);
+            }
+        }
+    }
+    dirs
+}
+
+fn temporary_files(
+    target: &Path,
+    dirs: impl IntoIterator<Item = PathBuf>,
+    recorded: &BTreeSet<PathBuf>,
+) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    for dir in dirs {
+        if dir.components().count() > 2 {
+            if check_no_item_symlink(target, &dir).is_ok() {
+                let _ = walk_regular_files(target, &dir, &mut files);
+            }
+        } else if let Ok(entries) = fs::read_dir(target.join(&dir)) {
+            // A shared kind directory covers only its flat entrypoints.
+            files.extend(entries.flatten().filter_map(|entry| {
+                entry
+                    .file_type()
+                    .is_ok_and(|kind| kind.is_file())
+                    .then(|| dir.join(entry.file_name()))
+            }));
+        }
+    }
+    files.retain(|path| is_temporary_file(path) && !recorded.contains(path));
+    files.sort();
+    files.dedup();
+    files
+}
+
+fn is_temporary_file(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    name.strip_prefix(".upskill-stage-").is_some_and(|suffix| {
+        suffix.len() == 16 && suffix.bytes().all(|byte| byte.is_ascii_hexdigit())
+    }) || name
+        .strip_prefix(".upskill-excluded-")
+        .and_then(|suffix| suffix.strip_suffix(".tmp"))
+        .is_some_and(|suffix| !suffix.is_empty())
+}
+
 /// Deletes the files that `plan` marks for deletion and removes the
 /// directories left empty, also above the absent recorded files. Returns
 /// the deleted paths that are not already in `reported`, and adds them.
@@ -478,6 +578,7 @@ fn remove_selected(
     lock: &mut crate::lockfile::Lockfile,
     filter: &RemoveFilter,
     keys: &[(ItemKind, String)],
+    leftovers: &[RecordedPath],
     force: bool,
 ) -> Result<RemoveReport> {
     let target = at.root.as_path();
@@ -490,7 +591,14 @@ fn remove_selected(
         else {
             continue;
         };
-        plans.push(plan_removal(target, entry, force)?);
+        let mut plan = plan_removal(target, entry, force)?;
+        plan.delete.extend(
+            leftovers
+                .iter()
+                .filter(|file| file.kind == *kind && file.name == *name)
+                .map(|file| file.path.clone()),
+        );
+        plans.push(plan);
     }
 
     // The rules whose opencode entry this removal deletes.
@@ -760,13 +868,10 @@ fn closure_source_kinds(
 
 /// Verify installed-state consistency against `.upskill-lock.json`.
 /// The report has these buckets:
-/// - **missing outputs** — file paths the lockfile says should exist
-///   but don't: every recorded path that is absent, except an absent
-///   recorded path at an earlier global path (it is listed under earlier
-///   layout instead), or, for an item with an empty `files` record, each
-///   per-client entrypoint that is absent. A recorded path that `deletable`
-///   rejects is skipped without a report, here and in the modified and
-///   unreadable files.
+/// - **missing outputs** — absent paths of installed items in either file
+///   record, except paths in the earlier global layout. For an item without
+///   either record, check its per-client entrypoints. Paths that `deletable`
+///   rejects are skipped here and in the modified and unreadable reports.
 ///   Reinstall (`upskill add <source>`) fixes it.
 /// - **modified files** — recorded files whose content does not match the
 ///   recorded hash through `matches_recorded` (as it is, or with every CRLF
@@ -794,15 +899,17 @@ fn closure_source_kinds(
 ///   `upskill remove-mcp --bundle` command that removes the records of that
 ///   bundle only. Such a record is not in the MCP entries. Does not affect
 ///   `is_clean`.
-/// - **interrupted** — items with a non-empty `pending` record: an `add` or
-///   `update` failed or was stopped between its first and its last write.
-///   Running the same command again completes it.
-/// - **earlier layout** — for the global scope only: files at the Copilot
-///   paths that a released version wrote, where the current version writes
-///   to the personal Copilot directories. A path is reported when the
-///   item's record names it, or, for an item without a record, when a file
-///   exists at it. `upskill update --global` moves them. A path in this
-///   bucket is not also reported as a missing output.
+/// - **interrupted** — items with a non-empty `pending` record and the
+///   states of paths recorded only in `pending`. An interrupted new item
+///   gets its pending file findings here. Rerun the same command to complete it.
+/// - **leftover files** (advisory) — unrecorded stage and exclusion temporary
+///   files in recorded output directories.
+/// - **earlier layout** — for the global scope only: recorded entry files
+///   and resources at the earlier Copilot paths, or existing earlier outputs
+///   inferred for an item with no file records. `upskill update --global`
+///   moves unchanged outputs and drops absent paths from the record.
+/// - **unrecorded earlier layout** (advisory) — unowned files under the
+///   earlier global Copilot kind directories.
 /// - **missing rule entries** — for the global scope only: a rule recorded for
 ///   opencode whose absolute path is not in the `instructions` array of the
 ///   global opencode config. A config that is not strict JSON (for example
@@ -826,6 +933,20 @@ pub fn doctor(at: &ScopeRoot) -> Result<DoctorReport> {
     let target = at.root.as_path();
     let lock = crate::lockfile::Lockfile::load(target)?;
     let mut report = DoctorReport::default();
+    let recorded = recorded_file_paths(&lock);
+    let dirs: BTreeSet<_> = lock.items.iter().flat_map(recorded_output_dirs).collect();
+    report.leftover_files = temporary_files(target, dirs, &recorded);
+    let earlier_files = if at.scope == Scope::Global {
+        scan_earlier_global_files(target)
+    } else {
+        Vec::new()
+    };
+
+    let legacy_files = if lock.needs_adoption() {
+        &earlier_files[..]
+    } else {
+        &[]
+    };
 
     // Items found by discovery, per source root (see the `local:` check).
     // A scan that fails keeps its error message.
@@ -835,104 +956,7 @@ pub fn doctor(at: &ScopeRoot) -> Result<DoctorReport> {
     > = std::collections::HashMap::new();
     for entry in &lock.items {
         let kind = entry.kind;
-        if !entry.pending.is_empty() {
-            report.interrupted.push(InterruptedItem {
-                kind,
-                name: entry.name.clone(),
-            });
-        }
-
-        let mut missing = Vec::new();
-        let mut modified = Vec::new();
-        let mut unreadable = Vec::new();
-        let mut earlier = Vec::new();
-        if entry.files.is_empty() {
-            // No record (a `schema: 1` lockfile, which `doctor` does not
-            // adopt, or an empty record): check the entrypoint of each
-            // layout path.
-            for client in ALL_CLIENTS {
-                // Only check clients this item was actually written for. An
-                // empty `clients` list means "all" — pre-ADR-0012 lockfiles
-                // and unrestricted installs both check every client. A
-                // narrowed install's unselected outputs are a deliberate
-                // choice, not drift.
-                if !entry.clients.is_empty() && !entry.clients.iter().any(|c| c == client.name()) {
-                    continue;
-                }
-                let released = released_output_path(kind, client, &entry.name);
-                let current = output_path(at.scope, kind, client, &entry.name);
-                // A released version wrote the released path. A file there
-                // is at an earlier path when the current path differs.
-                if released != current && target.join(&released).exists() {
-                    earlier.push(released);
-                } else if !target.join(&current).exists() {
-                    missing.push(current);
-                }
-            }
-        } else {
-            let earlier_paths = earlier_layout_paths(at.scope, kind, &entry.name);
-            for file in &entry.files {
-                let Some(rel) = deletable(&file.path) else {
-                    continue;
-                };
-                if earlier_paths.contains(&rel) {
-                    earlier.push(rel.clone());
-                }
-                let recorded: Vec<&str> = entry
-                    .files
-                    .iter()
-                    .chain(&entry.pending)
-                    .filter(|f| f.path == file.path)
-                    .map(|f| f.sha256.as_str())
-                    .collect();
-                match classify(target, &file.path, &recorded) {
-                    Ok(FileState::Absent) if earlier_paths.contains(&rel) => {}
-                    Ok(FileState::Absent) => missing.push(rel),
-                    Ok(FileState::Modified) => modified.push(rel),
-                    Ok(FileState::Owned | FileState::Unowned) => {}
-                    Err(err) => {
-                        unreadable.push((rel, format!("{err:#}")));
-                    }
-                }
-            }
-            missing.sort();
-            missing.dedup();
-            modified.sort();
-            modified.dedup();
-        }
-        earlier.sort();
-        earlier.dedup();
-        if !earlier.is_empty() {
-            report.earlier_layout.push(EarlierLayoutFile {
-                kind,
-                name: entry.name.clone(),
-                files: earlier,
-            });
-        }
-        if !missing.is_empty() {
-            report.missing_outputs.push(MissingOutput {
-                kind,
-                name: entry.name.clone(),
-                missing_files: missing,
-            });
-        }
-        if !modified.is_empty() {
-            report.modified_files.push(ModifiedFile {
-                kind,
-                name: entry.name.clone(),
-                files: modified,
-            });
-        }
-        unreadable.sort();
-        unreadable.dedup_by(|a, b| a.0 == b.0);
-        if let Some((_, error)) = unreadable.first() {
-            report.unreadable_files.push(UnreadableFile {
-                kind,
-                name: entry.name.clone(),
-                error: error.clone(),
-                files: unreadable.into_iter().map(|(rel, _)| rel).collect(),
-            });
-        }
+        doctor_item_files(at, entry, legacy_files, &mut report);
 
         if let Some(local_path) = entry.source.strip_prefix("local:") {
             // A bundle-file source (issue #602): the items are in the
@@ -1040,6 +1064,17 @@ pub fn doctor(at: &ScopeRoot) -> Result<DoctorReport> {
         // Hash comparison would require a network fetch — out of scope
         // here, see `update --check` and `update --dry-run`.
     }
+
+    let covered: BTreeSet<_> = report
+        .earlier_layout
+        .iter()
+        .flat_map(|item| &item.files)
+        .chain(&report.leftover_files)
+        .collect();
+    report.unrecorded_earlier_layout = earlier_files
+        .into_iter()
+        .filter(|path| !recorded.contains(path) && !covered.contains(path))
+        .collect();
 
     // -- Global opencode rule entries (ADR-0008, issue #581) --
     // A rule installed for opencode in the global scope is listed in the
@@ -1231,21 +1266,145 @@ fn remove_mcp_command(scope: Scope, name: &str, bundle: &str) -> String {
     }
 }
 
-/// The entrypoint paths of `(kind, name)` that a released version wrote and
-/// that the current version writes elsewhere in `scope`. Empty for the project
-/// scope.
-fn earlier_layout_paths(scope: Scope, kind: ItemKind, name: &str) -> Vec<PathBuf> {
-    ALL_CLIENTS
-        .into_iter()
-        .map(|client| {
-            (
-                released_output_path(kind, client, name),
-                output_path(scope, kind, client, name),
-            )
-        })
-        .filter(|(released, current)| released != current)
-        .map(|(released, _)| released)
-        .collect()
+/// Scan the known earlier Copilot directories without following symlinks.
+fn scan_earlier_global_files(target: &Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    for dir in earlier_global_roots() {
+        let parent = dir.parent().expect("earlier layout has a client root");
+        if fs::symlink_metadata(target.join(parent)).is_ok_and(|meta| meta.is_dir()) {
+            let _ = walk_regular_files(target, &dir, &mut files);
+        }
+    }
+    files.sort();
+    files.dedup();
+    files
+}
+
+fn doctor_item_files(
+    at: &ScopeRoot,
+    entry: &LockedItem,
+    earlier_files: &[PathBuf],
+    report: &mut DoctorReport,
+) {
+    let target = &at.root;
+    let kind = entry.kind;
+    let name = &entry.name;
+    let mut missing = Vec::new();
+    let mut modified = Vec::new();
+    let mut unreadable = Vec::new();
+    let mut earlier = Vec::new();
+    let mut missing_earlier = Vec::new();
+    let mut pending_files = Vec::new();
+
+    if entry.files.is_empty() && entry.pending.is_empty() {
+        // With no file records, check layout entrypoints for the installed clients.
+        for client in ALL_CLIENTS {
+            if !entry.clients.is_empty() && !entry.clients.iter().any(|c| c == client.name()) {
+                continue;
+            }
+            let released = released_output_path(kind, client, name);
+            let current = output_path(at.scope, kind, client, name);
+            if released != current && target.join(&released).exists() {
+                earlier.push(released);
+            } else if !target.join(&current).exists() {
+                missing.push(current);
+            }
+            if at.scope == Scope::Global && client == Client::Copilot {
+                earlier.extend(
+                    earlier_files
+                        .iter()
+                        .filter(|path| migrated_global_path(kind, name, path).is_some())
+                        .cloned(),
+                );
+            }
+        }
+        missing.sort();
+        earlier.sort();
+        earlier.dedup();
+    } else {
+        // A path can appear in both records, or have several pending hashes.
+        // Compare it once against every recorded hash.
+        let completed: BTreeSet<_> = entry.files.iter().map(|file| file.path.as_str()).collect();
+        let mut paths: BTreeMap<_, Vec<_>> = BTreeMap::new();
+        for file in entry.files.iter().chain(&entry.pending) {
+            paths
+                .entry(file.path.as_str())
+                .or_default()
+                .push(file.sha256.as_str());
+        }
+        for (path, hashes) in paths {
+            let Some(rel) = deletable(path) else {
+                continue;
+            };
+            let earlier_path = !completed.is_empty()
+                && at.scope == Scope::Global
+                && migrated_global_path(kind, name, &rel).is_some();
+            if earlier_path {
+                earlier.push(rel.clone());
+            }
+            let (state, error) = match classify(target, path, &hashes) {
+                Ok(FileState::Absent) => (PendingFileState::Missing, None),
+                Ok(FileState::Modified | FileState::Unowned) => (PendingFileState::Modified, None),
+                Ok(FileState::Owned) => (PendingFileState::Present, None),
+                Err(err) => (PendingFileState::Unreadable, Some(format!("{err:#}"))),
+            };
+            if !completed.contains(path) {
+                pending_files.push(PendingFile {
+                    path: rel.clone(),
+                    state,
+                    error: error.clone(),
+                });
+            }
+            // An interrupted new item has no completed output to check for drift.
+            match state {
+                PendingFileState::Missing if earlier_path => missing_earlier.push(rel),
+                PendingFileState::Missing if !completed.is_empty() => missing.push(rel),
+                PendingFileState::Modified if !completed.is_empty() => modified.push(rel),
+                PendingFileState::Unreadable if !completed.is_empty() => {
+                    unreadable.push((rel, error.expect("unreadable paths carry an error")));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    if !entry.pending.is_empty() {
+        report.interrupted.push(InterruptedItem {
+            kind,
+            name: name.clone(),
+            pending_files,
+        });
+    }
+    if !earlier.is_empty() {
+        report.earlier_layout.push(EarlierLayoutFile {
+            kind,
+            name: name.clone(),
+            files: earlier,
+            missing_files: missing_earlier,
+        });
+    }
+    if !missing.is_empty() {
+        report.missing_outputs.push(MissingOutput {
+            kind,
+            name: name.clone(),
+            missing_files: missing,
+        });
+    }
+    if !modified.is_empty() {
+        report.modified_files.push(ModifiedFile {
+            kind,
+            name: name.clone(),
+            files: modified,
+        });
+    }
+    if let Some((_, error)) = unreadable.first() {
+        report.unreadable_files.push(UnreadableFile {
+            kind,
+            name: name.clone(),
+            error: error.clone(),
+            files: unreadable.into_iter().map(|(rel, _)| rel).collect(),
+        });
+    }
 }
 
 /// [`doctor`] for each given scope root, in the given order, and the items
@@ -2578,6 +2737,11 @@ pub fn update(
             let mut requirers = prepared.resolved_requirers();
             let vanished: Vec<String> = prepared.vanished_bundles().to_vec();
             let install_report = prepared.commit(target, plugin_scope, &[])?;
+            let moved = if at.scope == Scope::Global {
+                moved_global_items(&install_report, &current)
+            } else {
+                BTreeSet::new()
+            };
             // Only the actual commit can confirm a replacement: neither a
             // conflict-free preview nor a planned item proves it was recorded.
             let blocked_renames: std::collections::BTreeSet<_> = renames
@@ -2722,6 +2886,8 @@ pub fn update(
                     UpdateStatus::UpToDate
                 } else if new_hash == recorded.hash && !recorded.pending.is_empty() {
                     UpdateStatus::CompletedInterrupted
+                } else if new_hash == recorded.hash && moved.contains(&(kind, entry.name.clone())) {
+                    UpdateStatus::MovedToCurrentLayout
                 } else if new_hash == recorded.hash {
                     UpdateStatus::UpToDate
                 } else {
@@ -2756,6 +2922,11 @@ pub fn update(
                 let status = match recorded {
                     Some(entry) if entry.hash == *new_hash && !entry.pending.is_empty() => {
                         UpdateStatus::CompletedInterrupted
+                    }
+                    Some(entry)
+                        if entry.hash == *new_hash && moved.contains(&(*kind, name.clone())) =>
+                    {
+                        UpdateStatus::MovedToCurrentLayout
                     }
                     Some(entry) if entry.hash == *new_hash => continue,
                     _ => UpdateStatus::Updated {
@@ -2794,6 +2965,7 @@ pub fn update(
                 if item.status.is_change() {
                     match item.status {
                         UpdateStatus::Updated { .. } => result.updated += 1,
+                        UpdateStatus::MovedToCurrentLayout => result.moved += 1,
                         UpdateStatus::CompletedInterrupted => result.completed += 1,
                         UpdateStatus::Removed => result.removed += 1,
                         UpdateStatus::UpToDate
@@ -2955,6 +3127,41 @@ fn collect_recorded_local_items(
         &super::plan::PlanNames::default(),
         out,
     )
+}
+
+/// An earlier file that was deleted and still has a planned output at its
+/// corresponding current path is a move. A stale resource removed from the
+/// source or a missing old file does not count.
+fn moved_global_items(
+    report: &super::InstallReport,
+    before: &Lockfile,
+) -> BTreeSet<(ItemKind, String)> {
+    let changed: BTreeSet<_> = report.changed.iter().map(PathBuf::as_path).collect();
+    report
+        .planned
+        .iter()
+        .filter_map(|item| {
+            let key = (item.kind, item.name.clone());
+            if !report.recorded_items.contains(&key) {
+                return None;
+            }
+            let entry = before
+                .items
+                .iter()
+                .find(|entry| entry.kind == item.kind && entry.name == item.name)?;
+            entry
+                .files
+                .iter()
+                .chain(&entry.pending)
+                .any(|file| {
+                    let old = Path::new(&file.path);
+                    changed.contains(old)
+                        && migrated_global_path(item.kind, &item.name, old)
+                            .is_some_and(|new| item.files.iter().any(|file| file.rel == new))
+                })
+                .then_some(key)
+        })
+        .collect()
 }
 
 /// The bundles of `names` (vanished from `source`) whose records can be
