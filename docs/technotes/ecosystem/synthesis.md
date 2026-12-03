@@ -106,9 +106,12 @@ changes four points of this note.
   into `AGENTS.md`, `CLAUDE.md` or `.github/copilot-instructions.md`. This
   changes when the Codex adapter writes rules into `AGENTS.md`, because Codex
   has no rules folder. The marked section belongs to the Codex adapter.
-- **The report of loss has two confirmed cases.** A rule with a path scope
-  becomes always active on opencode. Agent tools are dropped for Copilot.
-  Neither is reported. The second can widen the permissions of an agent.
+- **The report of loss has one case with weight.** Agent tools are dropped for
+  Copilot without a report, and this can widen the permissions of an agent. A
+  rule with a path scope becomes always active on opencode, also without a
+  report, but almost no rule uses a path scope today. A `lint` warning covers
+  the second case. The report of loss is therefore a small addition and not a
+  work package.
 - **`add` installs no commands and no hooks.** Only a plugin carries them. A
   consumer who uses `add` gets a part of the mix. This is a gap against goal 1
   and goal 2.
@@ -116,6 +119,28 @@ changes four points of this note.
 Smaller findings: `update --check` exits 0 when updates exist, `fmt` has no
 check mode, `remove` leaves two registration entries in the project scope, and
 `requires.version` is not enforced.
+
+## Findings of the interoperability trials
+
+The [interoperability trials](interop-trials.md) ran `npx skills`, `gh skill`
+and APM on the metapowers repository. They change three points of this note.
+
+- **A release in the standard skills layout already exists.** The three tools
+  install the skills of a `skills/` folder with no change. No output adapter is
+  needed for skills.
+- **A release as an APM package is not needed for skills and agents.** APM
+  installs both from the marketplace that `upskill pack --catalog` writes, also
+  for Cursor. Hooks are lost without a message.
+- **Committed plugin output is a compatibility defect.** A repository that holds
+  `skills/` and `packed/` has each skill several times. `npx skills` keeps one
+  copy without a message, and `gh skill` refuses the install. The generated
+  `init` skill has a different content per plugin under one name. A unique name
+  for `init` and a decision on where plugin output belongs are new items for the
+  plugin distribution stage.
+
+Smaller findings: every tool drops rules, bundles and hooks without a message,
+`gh skill` installs the latest tag and not `main`, and its validation asks for a
+`license` field in each skill.
 
 ## What is not proposed
 
@@ -131,7 +156,9 @@ check mode, `remove` leaves two registration entries in the project scope, and
 
 ## Proposed order
 
-1. Finish the plugin distribution stage of the present roadmap.
+1. Finish the plugin distribution stage of the present roadmap. Add the unique
+   name of the generated `init` skill and the decision on where plugin output
+   belongs.
 2. The rules work: the hook trial, the loss report, the marked section, the
    check mode. Import of existing client files belongs here, because both
    concern content that is already in a repository.
@@ -140,7 +167,8 @@ check mode, `remove` leaves two registration entries in the project scope, and
 4. The Codex adapter. The hook trial of step 2 informs how rules and plugins fit
    together for Codex.
 5. The evaluation command.
-6. Release formats: the standard skills layout, then the APM trial.
+6. Release formats. The trials show that skills and agents already reach the
+   other installers, so this step is reduced to what the trials found missing.
 
 The order is a proposal for discussion.
 

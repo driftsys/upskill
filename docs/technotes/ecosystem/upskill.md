@@ -46,6 +46,21 @@ override per client.
   The table has no detail per rule and no column for scope.
 - `lint` has no check for this loss.
 
+### Use of the path scope
+
+A count on 2026-12-03 found almost no use of `scope.paths`:
+
+- In the upskill repository, one rule of five has a `scope` block. All five are
+  test fixtures.
+- In the markspec repository, the one rule has no scope.
+- In the metapowers repository, none of the 5 rules has a scope.
+
+A path scope fits a rule of a product repository, for example a convention for
+one source folder. A rule of a distributed bundle is about process or behaviour
+and applies everywhere, because the bundle cannot know the folder layout of the
+consumer. Distributed bundles are the main use of upskill, so the loss of the
+scope on opencode has no known case today. A `lint` warning is enough.
+
 ### Shared files
 
 | File                                                          | What upskill does                                                                           | On `remove`               |
@@ -188,19 +203,22 @@ plugin into upskill items. `new` is the only command that creates source files.
 
 ## Weaker than assumed
 
-1. A rule with a path scope becomes always active on opencode, without a report.
-2. Agent tools are dropped for Copilot without a report, and an agent can lose
-   its whole `tools` key.
-3. No per-rule or per-field report of loss exists. The support table is per kind
-   only.
-4. `add` installs no commands and no hooks. Only a plugin carries them, and only
+The list is in order of weight.
+
+1. Agent tools are dropped for Copilot without a report, and an agent can lose
+   its whole `tools` key. This concerns permissions.
+2. `add` installs no commands and no hooks. Only a plugin carries them, and only
    for Claude Code and Copilot CLI.
-5. The gates for CI are limited to `doctor` and `lint`. `update --check` exits 0
+3. The gates for CI are limited to `doctor` and `lint`. `update --check` exits 0
    when updates exist, and `fmt` has no check mode.
-6. `remove` leaves the `opencode.json` glob and the `.vscode/settings.json`
+4. No per-rule or per-field report of loss exists. The support table is per kind
+   only.
+5. `remove` leaves the `opencode.json` glob and the `.vscode/settings.json`
    entry in the project scope.
-7. Hand-edited JSON files lose comments and formatting, or are refused.
-8. `requires.version` is not enforced, and an item has no version of its own.
+6. Hand-edited JSON files lose comments and formatting, or are refused.
+7. `requires.version` is not enforced, and an item has no version of its own.
+8. A rule with a path scope becomes always active on opencode, without a report.
+   This has a low weight: see [use of the path scope](#use-of-the-path-scope).
 
 ## Stronger than assumed, or already present
 
