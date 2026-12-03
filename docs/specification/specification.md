@@ -672,13 +672,17 @@ requirers are absent and its entry has no `direct` flag. `add` prints
 `removed — excluded <kind> <name>` on stdout. When a recorded file of the item
 was modified, `add` removes nothing of the item: its files and its lock entry
 stay, the exclude is recorded, and stderr gets
-`kept — excluded <kind> <name>: <path> was modified` for each modified file. An
-`--exclude` name that matches no item of the entry source and no item that the
-resolver skipped is a usage error (exit code 2) that writes nothing, so the
-lockfile is unchanged. `add` and `update` print `excluded <kind> <name>` on
-stderr, once for each item that an exclude kept out of the run; `--quiet` hides
-the line, and `update` prints it with `--dry-run` too. `doctor` reports nothing
-about excludes.
+`kept — excluded <kind> <name>: <path> was modified` for each modified file. A
+kept item is reported only by these warnings, which `--quiet` still prints.
+`add` removes the excluded files before saving the lockfile or writing the
+planned outputs. A removal failure returns an error and leaves the lockfile
+unchanged. The final save records the removal and the completed install
+together. An `--exclude` name that matches no item of the entry source and no
+item that the resolver skipped is a usage error (exit code 2) that writes
+nothing, so the lockfile is unchanged. `add` and `update` print
+`excluded <kind> <name>` on stderr, once for each item that an exclude kept out
+of the run; `--quiet` hides the line, and `update` prints it with `--dry-run`
+too. `doctor` reports nothing about excludes.
 
 `update --check` reports, for each selected scope, the sources that have a newer
 version. It changes no file, does not fetch and conflicts with `--dry-run`,
@@ -1615,38 +1619,40 @@ from the target executable bits (§2.2), they are set to the target, and the
 other permission bits of the file are left as they are. (4) For each written
 item it sets `files` to the planned files and the records of its kept stale
 files, clears `pending` (older `pending` hashes of a planned path are dropped),
-and saves the lockfile. If the command fails or is stopped between (2) and (4),
-the lockfile keeps the `pending` records: a file that holds the bytes of a
-`pending` or `files` record is owned, so running the same command again, without
-`--force`, completes the operation, also after a second command that failed;
-`doctor` reports the item as interrupted, and `remove` deletes the files of both
-records. `update` completes an interrupted item also when its source did not
-change: the block of its source has a `complete` line for it, and in a terminal
-without `--yes` that source is asked about as for any other change (§2.2). A
-path of a `pending` record that the command that completes the operation does
-not plan is a stale recorded path: deleted when it matches its `pending` or
-`files` hash, kept and still recorded when modified. Before the first write of a
-run, `add` and `update` (also `update --dry-run`) check the `files` and
-`pending` records of every item in the lockfile of the scope, also of items that
-the run does not select. A recorded path outside the layout of its item (§2.3)
-fails the command with exit code 1, and no file and no lockfile is written or
-deleted. `doctor` does not apply this check. A stage file left by a process that
-was killed is not deleted by upskill. Two upskill processes that change one
-scope at the same time are not supported. `add`, `update` and `remove` (not
-`update --dry-run`, not `doctor`, not a `remove` that fails on an unknown name,
-not a `remove` that is refused because a removed file overlaps the source
-directory of another installed item or because the recorded local source of an
-item that stays installed exists and cannot be read, not an `add` or an `update`
-that is refused for a source item that overlaps an output path of the run or
-that contains a recorded file that the check of §2.1 or §2.2 compares, for a
-conflict with another source, for two items with one installed name, or for an
-installed name that is empty, `.` or `..` or that has a path separator, and not
-an `update` whose first source is a directory that resolves to no item and no
-bundle file while the lockfile records items from it) adopt a `schema: 1`
-lockfile: they keep the old bytes as `.upskill-lock.json.v1` (an existing
-`.upskill-lock.json.v1` is kept and not replaced), record each existing file at
-the items' output paths with its current hash, save `schema: 3`, and print the
-adopted paths to stderr.
+and saves the lockfile with the bundle, plugin and MCP records from the install.
+If the command fails or is stopped between (2) and (4), the lockfile keeps the
+`pending` records: a file that holds the bytes of a `pending` or `files` record
+is owned, so running the same command again, without `--force`, completes the
+operation, also after a second command that failed; `doctor` reports the item as
+interrupted, and `remove` deletes the files of both records. `update` completes
+an interrupted item also when its source did not change: the block of its source
+has a `complete` line for it, and in a terminal without `--yes` that source is
+asked about as for any other change (§2.2). A path of a `pending` record that
+the command that completes the operation does not plan is a stale recorded path:
+deleted when it matches its `pending` or `files` hash, kept and still recorded
+when modified. Before the first write of a run, `add` and `update` (also
+`update --dry-run`) check the `files` and `pending` records of every item in the
+lockfile of the scope, also of items that the run does not select. A recorded
+path outside the layout of its item (§2.3) fails the command with exit code 1,
+and no file and no lockfile is written or deleted. `doctor` does not apply this
+check. A stage file left by a process that was killed is not deleted by upskill.
+Two upskill processes that change one scope at the same time are not supported.
+`add`, `update` and `remove` (not `update --dry-run`, not `doctor`, not a
+`remove` that fails on an unknown name, not a `remove` that is refused because a
+removed file overlaps the source directory of another installed item or because
+the recorded local source of an item that stays installed exists and cannot be
+read, not an `add` or an `update` that is refused for a source item that
+overlaps an output path of the run or that contains a recorded file that the
+check of §2.1 or §2.2 compares, for a conflict with another source, for two
+items with one installed name, or for an installed name that is empty, `.` or
+`..` or that has a path separator, and not an `update` whose first source is a
+directory that resolves to no item and no bundle file while the lockfile records
+items from it) adopt a `schema: 1` lockfile: they keep the old bytes as
+`.upskill-lock.json.v1` (an existing `.upskill-lock.json.v1` is kept and not
+replaced), record each existing file at the items' output paths with its current
+hash, save `schema: 3`, and print the adopted paths to stderr. For
+`add --exclude`, removal of excluded files uses the in-memory adoption. The
+backup and saved adoption follow a successful removal.
 
 Two possible locations:
 

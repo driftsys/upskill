@@ -968,8 +968,9 @@ impl PreparedInstall {
     /// direct-item closure, including bundle members even without direct items.
     /// The bundle closure contributes no item-level `required_by` edges.
     /// `required_by` maps each dependency reached by the item closure to its
-    /// requirers; an excluded dependency is not reached and has no entry. A kind-restricted install refreshes only
-    /// planned entries, including entries from other sources.
+    /// requirers; an excluded dependency is not reached and has no entry.
+    /// A kind-restricted install refreshes only planned entries, including
+    /// entries from other sources.
     fn requires_provenance(&self) -> RequiresProvenance {
         // Translate `requires` provenance through any applied `--as` aliases so
         // the recorded `required_by` is consistent with the post-alias names that
@@ -1174,26 +1175,112 @@ impl PreparedInstall {
         })
     }
 
-    /// Writes the prepared install: adopts a `schema: 1` lockfile if
-    /// needed, writes the plan, runs the plugin and MCP steps, saves the
-    /// lockfile and writes the hand-shake files.
+    /// Check the plan, remove files of installed items excluded by this
+    /// command, apply the install, and save both changes together.
     ///
-    /// Loads the lockfile, adopts a `schema: 1` lockfile (the adoption is
-    /// saved before any file is written), decides the plan again from the
-    /// disk with [`apply::decide_plan`] and executes it with
-    /// [`apply::execute_plan`]. Every error after the adoption carries the
-    /// adopted paths as [`AdoptedBeforeFailure`], so that `main.rs` can
-    /// still print the adoption notice.
-    pub fn commit(self, target: &Path, plugin_scope: PluginScope) -> Result<InstallReport> {
+    /// `own_excludes` are the command-line excludes. Inherited excludes
+    /// skip items during resolution. Errors after saving a schema-1
+    /// adoption carry its paths as [`AdoptedBeforeFailure`].
+    pub fn commit(
+        mut self,
+        target: &Path,
+        plugin_scope: PluginScope,
+        own_excludes: &[String],
+    ) -> Result<InstallReport> {
         let mut lock = Lockfile::load(target)?;
-        let adopted = owned::adopt_schema1(target, &mut lock)?;
-        let result = self.commit_adopted(target, plugin_scope, lock, adopted.clone());
+        let mut adoption_saved = own_excludes.is_empty();
+        let adopted = if adoption_saved {
+            owned::adopt_schema1(target, &mut lock)?
+        } else {
+            owned::adopt_schema1_in_memory(target, &mut lock)?
+        };
+        let result = (|| {
+            let new_items = self.new_items(&lock);
+            let decision = apply::decide_plan(
+                target,
+                &lock,
+                &self.report.planned,
+                self.options.overwrite,
+                Some(&new_items),
+                self.options.keep_unwithheld_edits,
+            )?;
+            if !own_excludes.is_empty() {
+                self.remove_excluded_files(target, &lock, own_excludes, &new_items, &decision)?;
+                if adopted.is_some() {
+                    owned::save_schema1_adoption(target, &lock)?;
+                    adoption_saved = true;
+                }
+            }
+            self.commit_adopted(
+                target,
+                plugin_scope,
+                lock,
+                adopted.clone(),
+                new_items,
+                decision,
+            )
+        })();
         match (result, adopted) {
-            (Err(err), Some(paths)) if !paths.is_empty() => {
+            (Err(err), Some(paths)) if adoption_saved && !paths.is_empty() => {
                 Err(err.context(AdoptedBeforeFailure { paths }))
             }
             (result, _) => result,
         }
+    }
+
+    /// Check exclusions against the owners after the accepted writes. An
+    /// install can replace an old alias or take over a case variant, and the
+    /// files transferred to the new owner must survive the exclusion.
+    fn remove_excluded_files(
+        &mut self,
+        target: &Path,
+        lock: &Lockfile,
+        own_excludes: &[String],
+        new_items: &[LockedItem],
+        decision: &PlanDecision,
+    ) -> Result<()> {
+        let source = super::source_key(&self.label);
+        let is_excluded = |item: &LockedItem| {
+            let name = item.source_name.as_ref().unwrap_or(&item.name);
+            own_excludes.contains(name)
+                && !self.requested.contains(name)
+                && (self.options.kinds.is_empty() || self.options.kinds.contains(&item.kind))
+                && super::source_key(&item.source) == source
+        };
+        if !lock.items.iter().any(is_excluded) {
+            return Ok(());
+        }
+        let mut projected = lock.clone();
+        let writes = || {
+            decision
+                .items
+                .iter()
+                .filter(|item| item.disposition == Disposition::Write)
+        };
+        for item in writes() {
+            apply::give_up_files(&mut projected, &item.takeovers);
+        }
+        for item in writes() {
+            if let Some(new) = new_items
+                .iter()
+                .find(|i| i.kind == item.kind && i.name == item.name)
+            {
+                projected.upsert(new.clone());
+            }
+        }
+        super::lifecycle::remove_excluded_files(target, &projected, is_excluded, &mut self.report)?;
+        // The resolver reports source names. The kept/removed messages use
+        // installed names, which can differ when an item has an alias.
+        let reported: BTreeSet<_> = projected
+            .items
+            .iter()
+            .filter(|item| is_excluded(item))
+            .map(|item| (item.kind, item.source_name.as_deref().unwrap_or(&item.name)))
+            .collect();
+        self.report
+            .excluded
+            .retain(|(kind, name)| !reported.contains(&(*kind, name.as_str())));
+        Ok(())
     }
 
     /// The part of `commit` after the adoption.
@@ -1203,8 +1290,9 @@ impl PreparedInstall {
         plugin_scope: PluginScope,
         mut lock: Lockfile,
         adopted: Option<Vec<String>>,
+        new_items: Vec<LockedItem>,
+        decision: PlanDecision,
     ) -> Result<InstallReport> {
-        let new_items = self.new_items(&lock);
         let provenance = self.requires_provenance();
         let opencode_rules = self.opencode_rule_names();
         let rule_names = self.rule_names();
@@ -1228,14 +1316,6 @@ impl PreparedInstall {
         } = self;
         report.adopted = adopted;
 
-        let decision = apply::decide_plan(
-            target,
-            &lock,
-            &report.planned,
-            options.overwrite,
-            Some(&new_items),
-            options.keep_unwithheld_edits,
-        )?;
         let outcome = apply::execute_plan(
             target,
             &mut lock,
@@ -1432,6 +1512,20 @@ impl PreparedInstall {
                 status,
             });
         }
+        // Keep the old ownership records through journaling so an interrupted
+        // run can retry the exclusion. Keep required_by links to the removed
+        // items so doctor can identify their orphaned dependencies.
+        let mut excluded_opencode_rules = BTreeSet::new();
+        for (kind, name) in &report.removed_excluded {
+            if lock
+                .items
+                .iter()
+                .any(|item| item.kind == *kind && item.name == *name && item.is_opencode_rule())
+            {
+                excluded_opencode_rules.insert(name.clone());
+            }
+            lock.remove(*kind, name);
+        }
         lock.save(target)?;
         // An empty-file plan can succeed without creating a lockfile entry.
         // Only persisted entries with files confirm a rename replacement.
@@ -1488,10 +1582,17 @@ impl PreparedInstall {
                     })
                     .cloned()
                     .collect();
-                let dropped = dropped_opencode_rules(&lock_before, &lock, Some(target));
+                let mut dropped = dropped_opencode_rules(&lock_before, &lock, Some(target));
+                // Exclude removal uses the same best-effort cleanup as remove.
+                dropped.retain(|name| !excluded_opencode_rules.contains(name));
                 crate::ancillary::sync_opencode_global_rules(target, &written, &dropped)?;
             }
         }
+        super::lifecycle::drop_global_opencode_rules(
+            options.scope,
+            target,
+            &excluded_opencode_rules,
+        );
 
         Ok(report)
     }
@@ -1755,7 +1856,7 @@ mod tests {
         let source = InstallSource::LocalPath(src.clone());
         prepare_install(&source, &target, &[], &AddOptions::default())
             .unwrap()
-            .commit(&target, PluginScope::Project)
+            .commit(&target, PluginScope::Project, &[])
             .unwrap();
         skill(&src, "a", "second");
         fs::remove_file(src.join("a/notes.md")).unwrap();
@@ -1785,7 +1886,7 @@ mod tests {
             previewed.contains(&PathBuf::from(".claude/skills/a/notes.md")),
             "the stale file is in the preview: {previewed:?}"
         );
-        let report = prepared.commit(&target, PluginScope::Project).unwrap();
+        let report = prepared.commit(&target, PluginScope::Project, &[]).unwrap();
         let changed: BTreeSet<PathBuf> = report.changed.into_iter().collect();
         assert_eq!(previewed, changed);
     }
@@ -1808,7 +1909,7 @@ mod tests {
         let source = InstallSource::LocalPath(src.clone());
         prepare_install(&source, &target, &[], &AddOptions::default())
             .unwrap()
-            .commit(&target, PluginScope::Project)
+            .commit(&target, PluginScope::Project, &[])
             .unwrap();
         fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
 
@@ -1832,7 +1933,7 @@ mod tests {
             previewed.iter().all(|p| p.ends_with("skills/a/run.sh")),
             "{previewed:?}"
         );
-        let report = prepared.commit(&target, PluginScope::Project).unwrap();
+        let report = prepared.commit(&target, PluginScope::Project, &[]).unwrap();
         let changed: BTreeSet<PathBuf> = report.changed.into_iter().collect();
         assert_eq!(previewed, changed);
         let mode = fs::metadata(target.join(".claude/skills/a/run.sh"))
@@ -1860,7 +1961,7 @@ mod tests {
         let source = InstallSource::LocalPath(src.clone());
         prepare_install(&source, &target, &[], &AddOptions::default())
             .unwrap()
-            .commit(&target, PluginScope::Project)
+            .commit(&target, PluginScope::Project, &[])
             .unwrap();
         let dest = target.join(".claude/skills/a/notes.md");
         fs::set_permissions(&dest, fs::Permissions::from_mode(0o600)).unwrap();
@@ -1882,7 +1983,7 @@ mod tests {
             "{:?}",
             preview.items
         );
-        let report = prepared.commit(&target, PluginScope::Project).unwrap();
+        let report = prepared.commit(&target, PluginScope::Project, &[]).unwrap();
         assert!(report.changed.is_empty(), "{:?}", report.changed);
         let mode = fs::metadata(&dest).unwrap().permissions().mode();
         assert_eq!(mode & 0o7777, 0o600);
@@ -1906,7 +2007,7 @@ mod tests {
         let source = InstallSource::LocalPath(src.clone());
         prepare_install(&source, &target, &[], &AddOptions::default())
             .unwrap()
-            .commit(&target, PluginScope::Project)
+            .commit(&target, PluginScope::Project, &[])
             .unwrap();
         let dest = target.join(".claude/skills/a/run.sh");
         fs::set_permissions(&dest, fs::Permissions::from_mode(0o600)).unwrap();
@@ -1941,7 +2042,7 @@ mod tests {
                 PathBuf::from(".agents/skills/a/run.sh"),
             ]
         );
-        prepared.commit(&target, PluginScope::Project).unwrap();
+        prepared.commit(&target, PluginScope::Project, &[]).unwrap();
         let mode = fs::metadata(&dest).unwrap().permissions().mode();
         assert_eq!(mode & 0o7777, 0o700);
 

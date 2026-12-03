@@ -880,13 +880,17 @@ its recorded requirers are absent and its entry has no `direct` flag. `add`
 prints `removed — excluded <kind> <name>` on stdout. When a recorded file of the
 item was modified, `add` removes nothing of the item: its files and its lock
 entry stay, the exclude is recorded, and stderr gets
-`kept — excluded <kind> <name>: <path> was modified` for each modified file. An
-`--exclude` name that matches no item of the entry source and no item that the
-resolver skipped is a usage error (exit code 2) that writes nothing, so the
-lockfile is unchanged. `add` and `update` print `excluded <kind> <name>` on
-stderr, once for each item that an exclude kept out of the run; `--quiet` hides
-the line, and `update` prints it with `--dry-run` too. `doctor` reports nothing
-about excludes.
+`kept — excluded <kind> <name>: <path> was modified` for each modified file. A
+kept item is reported only by these warnings, which `--quiet` still prints.
+`add` removes the excluded files before saving the lockfile or writing the
+planned outputs. If a removal fails, `add` returns an error and leaves the
+lockfile unchanged. On success, the removal and the completed install are
+recorded in the same save. An `--exclude` name that matches no item of the entry
+source and no item that the resolver skipped is a usage error (exit code 2) that
+writes nothing, so the lockfile is unchanged. `add` and `update` print
+`excluded <kind> <name>` on stderr, once for each item that an exclude kept out
+of the run; `--quiet` hides the line, and `update` prints it with `--dry-run`
+too. `doctor` reports nothing about excludes.
 
 A destination that exists and is not a regular file (for example a directory or
 a symbolic link) fails the command before any file of that source is written.
@@ -2072,7 +2076,8 @@ that its source no longer contains is removed by `update` with the rules of
    they are. On an error, delete that stage file and stop.
 4. For each written item, set `files` to the planned files and the records of
    its kept stale files, clear `pending` (so the older `pending` hashes of a
-   planned path are dropped), and save the lockfile.
+   planned path are dropped), and save the lockfile with the bundle, plugin and
+   MCP records from the install.
 
 If the command fails or is stopped between steps 2 and 4, the lockfile keeps the
 `pending` records. A file that holds the bytes of its `pending` record or of its
@@ -2092,7 +2097,9 @@ that was killed is not deleted by upskill. Two upskill processes that change one
 scope at the same time are not supported.
 
 A `schema: 1` lockfile is still read. The first `add`, `update` or `remove`
-adopts it before it changes any file: it keeps a copy of the old lockfile as
+adopts it before writing planned outputs or removing items with `remove`. An
+`add --exclude` uses adoption in memory for the exclusion and saves it after the
+exclusion succeeds. Adoption keeps a copy of the old lockfile as
 `.upskill-lock.json.v1` (when that file already exists, from an earlier
 adoption, it is kept unchanged and not replaced), records each file that exists
 at the output paths of every installed item with its current hash, saves the

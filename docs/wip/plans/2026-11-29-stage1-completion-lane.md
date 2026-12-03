@@ -71,8 +71,8 @@ both with the maintainer's az account (`COPILOT_GITHUB_TOKEN`).
 | 4     | #518, #494             | Global hand-shake files, skipped items, case-only rename              | #700    |
 | 5     | #699                   | `update` drops a renamed item (K1, P1)                                | #703    |
 | 6     | #674, #675             | doctor and `remove-mcp` for an MCP record of a bundle that is gone    | #707    |
-| 7     | #693, #694, #628       | `update` item filter and `requires` closure                           | Current |
-| 8     | #614, #618             | Exclude handling                                                      | Planned |
+| 7     | #693, #694, #628       | `update` item filter and `requires` closure                           | #711    |
+| 8     | #614, #618             | Exclude handling                                                      | Current |
 | 9     | #498, #519, #520       | doctor scans: pending paths, stage files, earlier output paths        | Planned |
 | 10    | #483, #486, #493       | Write path (mode bits, hard links, empty directory) and summary lines | Planned |
 | 11    | #491, #496, #501       | Line endings, schema-1 adoption, CRLF wording                         | Planned |

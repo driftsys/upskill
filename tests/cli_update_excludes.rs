@@ -31,13 +31,16 @@ impl Env {
         path
     }
 
-    fn run(&self, args: &[&str]) -> Assert {
-        common::upskill_cmd(&self.tmp.path().join("home"))
-            .current_dir(self.consumer())
+    fn command(&self, args: &[&str]) -> assert_cmd::Command {
+        let mut cmd = common::upskill_cmd(&self.tmp.path().join("home"));
+        cmd.current_dir(self.consumer())
             .args(args)
-            .args(["--project", "--claude"])
-            .assert()
-            .success()
+            .args(["--project", "--claude"]);
+        cmd
+    }
+
+    fn run(&self, args: &[&str]) -> Assert {
+        self.command(args).assert().success()
     }
 
     fn lock(&self) -> serde_json::Value {
@@ -57,6 +60,16 @@ fn write_skill(root: &Path, name: &str, requires: &str, text: &str) {
         "---\nschema: 1\nname: {name}\ndescription: test skill {name}.\n{requires}---\n\n# {name}\n\n{text}\n"
     );
     fs::write(dir.join("SKILL.md"), body).unwrap();
+}
+
+fn write_foo_rule(root: &Path) {
+    let dir = root.join("foo-rule");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("RULE.md"),
+        "---\nschema: 1\nname: foo\ndescription: rule foo.\n---\n\n# foo\n",
+    )
+    .unwrap();
 }
 
 fn write_bundle(root: &Path, file: &str, members: &[&str]) {
@@ -393,6 +406,97 @@ fn add_removes_the_only_installed_item_that_it_excludes() {
 
     env.run(&["update", "--yes"]);
     assert!(!env.installed("b"));
+}
+
+#[cfg(unix)]
+#[test]
+fn failed_exclude_removal_leaves_the_lockfile_unsaved() {
+    use std::os::unix::fs::PermissionsExt;
+
+    for schema in [3, 1] {
+        let env = Env::new();
+        let reg = env.registry("reg");
+        write_skill(&reg, "a", "", "installed");
+        write_skill(&reg, "d", "", "excluded");
+        env.run(&["add", s(&reg), "d"]);
+        let lock_path = env.consumer().join(".upskill-lock.json");
+        let backup_path = env.consumer().join(".upskill-lock.json.v1");
+        if schema == 1 {
+            let mut legacy = env.lock();
+            legacy["schema"] = serde_json::json!(1);
+            legacy["items"][0].as_object_mut().unwrap().remove("files");
+            fs::write(&lock_path, serde_json::to_string(&legacy).unwrap()).unwrap();
+        }
+        let before = fs::read_to_string(&lock_path).unwrap();
+        let dir = env.consumer().join(".claude/skills/d");
+        let original = fs::metadata(&dir).unwrap().permissions();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o555)).unwrap();
+        // A privileged runner may still be able to delete a file here.
+        if fs::write(dir.join("write-probe"), "").is_ok() {
+            fs::set_permissions(&dir, original).unwrap();
+            return;
+        }
+        let result = env
+            .command(&["add", s(&reg), "a", "--exclude", "d"])
+            .output();
+        fs::set_permissions(&dir, original).unwrap();
+        let result = result.unwrap();
+
+        assert_eq!(result.status.code(), Some(1), "{result:?}");
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains(".claude/skills/d/SKILL.md"),
+            "{result:?}"
+        );
+        assert!(result.stdout.is_empty(), "{result:?}");
+        assert_eq!(fs::read_to_string(&lock_path).unwrap(), before);
+        assert!(!backup_path.exists());
+        assert!(has_lock_item(&env.lock(), "d"));
+        assert!(env.installed("d") && !env.installed("a"));
+
+        env.run(&["add", s(&reg), "a", "--exclude", "d"]);
+        assert!(!env.installed("d") && env.installed("a"));
+        let after = env.lock();
+        assert!(!has_lock_item(&after, "d"));
+        assert_eq!(excluded_names(&after), ["d"]);
+        assert_eq!(after["schema"], 3);
+        if schema == 1 {
+            assert_eq!(fs::read_to_string(&backup_path).unwrap(), before);
+        }
+    }
+}
+
+#[test]
+fn recording_an_exclude_keeps_schema_three() {
+    let env = Env::new();
+    let reg = env.registry("reg");
+    write_skill(&reg, "d", "", "first");
+    env.run(&["add", s(&reg), "d"]);
+    let before = env.lock();
+    assert_eq!(before["schema"], 3);
+    assert!(before.get("excludes").is_none());
+
+    env.run(&["add", s(&reg), "--exclude", "d"]);
+
+    let after = env.lock();
+    assert_eq!(after["schema"], 3);
+    assert_eq!(excluded_names(&after), ["d"]);
+}
+
+#[test]
+fn an_exclude_keeps_the_replacement_installed_under_the_same_alias() {
+    let env = Env::new();
+    let reg = env.registry("reg");
+    write_skill(&reg, "a", "", "replacement");
+    write_skill(&reg, "d", "", "excluded");
+    env.run(&["add", s(&reg), "d", "--as", "d=tool"]);
+
+    let out = env.run(&["add", s(&reg), "a", "--as", "a=tool", "--exclude", "d"]);
+
+    assert_skill_body(&env, "tool", "replacement");
+    let lock = env.lock();
+    assert_eq!(lock_item(&lock, "tool")["source_name"], "a");
+    assert!(!stdout_of(&out).contains("removed — excluded"));
+    assert_eq!(excluded_names(&lock), ["d"]);
 }
 
 #[test]
@@ -845,7 +949,7 @@ fn an_exclude_that_matches_nothing_is_refused() {
 }
 
 #[test]
-fn add_prints_each_excluded_item() {
+fn add_prints_each_excluded_item_once() {
     let env = Env::new();
     let reg = env.registry("reg");
     write_skill(&reg, "d", "", "dependency");
@@ -855,8 +959,11 @@ fn add_prints_each_excluded_item() {
     let out = env.run(&["add", s(&reg), "--exclude", "d", "--exclude", "w"]);
 
     let stderr = stderr_of(&out);
-    assert_eq!(stderr.matches("excluded skill d").count(), 1, "{stderr}");
-    assert!(stderr.contains("excluded skill w"), "{stderr}");
+    let lines: Vec<_> = stderr
+        .lines()
+        .filter(|l| l.starts_with("excluded "))
+        .collect();
+    assert_eq!(lines, ["excluded skill d", "excluded skill w"], "{stderr}");
     assert!(!env.installed("d"));
 }
 
@@ -888,6 +995,39 @@ fn quiet_hides_the_excluded_lines() {
 }
 
 #[test]
+fn quiet_keeps_the_modified_file_warning_and_hides_the_excluded_lines() {
+    let env = Env::new();
+    let reg = env.registry("reg");
+    write_skill(&reg, "b", "", "first");
+    write_skill(&reg, "d", "", "second");
+    env.run(&["add", s(&reg), "b"]);
+    fs::write(env.consumer().join(".claude/skills/b/SKILL.md"), "edited").unwrap();
+
+    let out = env.run(&[
+        "add",
+        s(&reg),
+        "--exclude",
+        "b",
+        "--exclude",
+        "d",
+        "--quiet",
+    ]);
+
+    let stderr = stderr_of(&out);
+    assert!(
+        stderr
+            .lines()
+            .any(|line| line == "kept — excluded skill b: .claude/skills/b/SKILL.md was modified"),
+        "{stderr}"
+    );
+    assert!(
+        !stderr.lines().any(|line| line.starts_with("excluded ")),
+        "{stderr}"
+    );
+    assert!(env.installed("b") && !env.installed("d"));
+}
+
+#[test]
 fn update_prints_the_items_that_an_exclude_keeps_out() {
     let env = Env::new();
     let reg = env.registry("reg");
@@ -905,54 +1045,126 @@ fn update_prints_the_items_that_an_exclude_keeps_out() {
 }
 
 #[test]
-fn add_keeps_an_excluded_item_with_a_modified_file() {
+fn update_prints_an_excluded_dependency_once_across_sources() {
+    let env = Env::new();
+    let (reg, dep) = cross_source_setup(&env);
+    let second = env.registry("second");
+    write_skill(&second, "r2", &cross_requires(&dep), "second");
+    env.run(&["add", s(&reg), "r", "--exclude", "d"]);
+    env.run(&["add", s(&second), "r2"]);
+
+    let stderr = stderr_of(&env.run(&["update", "--yes"]));
+    let lines: Vec<_> = stderr
+        .lines()
+        .filter(|l| l.starts_with("excluded "))
+        .collect();
+    assert_eq!(lines, ["excluded skill d"], "{stderr}");
+}
+
+#[test]
+fn add_warns_for_each_modified_file_of_a_kept_item() {
     let env = Env::new();
     let reg = env.registry("reg");
     write_skill(&reg, "b", "", "first");
+    fs::create_dir_all(reg.join("b/references")).unwrap();
+    fs::write(reg.join("b/references/note.md"), "source note\n").unwrap();
     env.run(&["add", s(&reg), "b"]);
     let file = env.consumer().join(".claude/skills/b/SKILL.md");
+    let note = env.consumer().join(".claude/skills/b/references/note.md");
     fs::write(&file, "local edit\n").unwrap();
+    fs::write(&note, "local note\n").unwrap();
 
     let out = env.run(&["add", s(&reg), "--exclude", "b"]);
     let stdout = stdout_of(&out);
     let stderr = stderr_of(&out);
     assert!(!stdout.contains("removed — excluded"), "{stdout}");
-    let expected = "kept — excluded skill b: .claude/skills/b/SKILL.md was modified";
-    assert!(stderr.lines().any(|line| line == expected), "{stderr}");
+    let lines: Vec<_> = stderr
+        .lines()
+        .filter(|l| l.contains("excluded skill b"))
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            "kept — excluded skill b: .claude/skills/b/SKILL.md was modified",
+            "kept — excluded skill b: .claude/skills/b/references/note.md was modified",
+        ],
+        "{stderr}"
+    );
     assert_eq!(fs::read_to_string(&file).unwrap(), "local edit\n");
+    assert_eq!(fs::read_to_string(&note).unwrap(), "local note\n");
     assert!(has_lock_item(&env.lock(), "b"), "{}", env.lock());
     assert_eq!(excluded_names(&env.lock()), ["b"]);
 }
 
 #[test]
+fn a_kept_alias_has_no_separate_excluded_line_under_its_source_name() {
+    let env = Env::new();
+    let reg = env.registry("reg");
+    write_skill(&reg, "b", "", "first");
+    env.run(&["add", s(&reg), "b", "--as", "b=alias"]);
+    fs::write(
+        env.consumer().join(".claude/skills/alias/SKILL.md"),
+        "edited",
+    )
+    .unwrap();
+
+    let stderr = stderr_of(&env.run(&["add", s(&reg), "--exclude", "b"]));
+
+    let lines: Vec<_> = stderr.lines().filter(|l| l.contains("excluded ")).collect();
+    assert_eq!(
+        lines,
+        ["kept — excluded skill alias: .claude/skills/alias/SKILL.md was modified"],
+        "{stderr}"
+    );
+    assert!(env.installed("alias"));
+}
+
+#[test]
 fn add_with_a_kind_removes_only_the_excluded_item_of_that_kind() {
+    for (kind, remaining) in [("skill", "rule"), ("rule", "skill")] {
+        let env = Env::new();
+        let reg = env.registry("reg");
+        write_skill(&reg, "foo", "", "skill");
+        write_foo_rule(&reg);
+        env.run(&["add", s(&reg)]);
+        let rule = env.consumer().join(".claude/rules/foo.md");
+        assert!(env.installed("foo") && rule.exists());
+
+        let stdout = stdout_of(&env.run(&["add", s(&reg), "--kind", kind, "--exclude", "foo"]));
+        let lines: Vec<_> = stdout
+            .lines()
+            .filter(|l| l.starts_with("removed — excluded "))
+            .collect();
+        assert_eq!(
+            lines,
+            [format!("removed — excluded {kind} foo")],
+            "{stdout}"
+        );
+        assert_eq!(env.installed("foo"), remaining == "skill");
+        assert_eq!(rule.exists(), remaining == "rule");
+        let lock = env.lock();
+        let items = lock["items"].as_array().unwrap();
+        assert_eq!(items.len(), 1, "{lock}");
+        assert_eq!(items[0]["kind"], remaining, "{lock}");
+        assert_eq!(items[0]["name"], "foo", "{lock}");
+    }
+}
+
+#[test]
+fn whole_source_exclude_report_respects_kind() {
     let env = Env::new();
     let reg = env.registry("reg");
     write_skill(&reg, "foo", "", "skill");
-    let dir = reg.join("foo-rule");
-    fs::create_dir_all(&dir).unwrap();
-    fs::write(
-        dir.join("RULE.md"),
-        "---\nschema: 1\nname: foo\ndescription: rule foo.\n---\n\n# foo\n",
-    )
-    .unwrap();
-    env.run(&["add", s(&reg)]);
-    let rule = env.consumer().join(".claude/rules/foo.md");
-    assert!(env.installed("foo") && rule.exists());
+    write_foo_rule(&reg);
 
-    let stdout = stdout_of(&env.run(&["add", s(&reg), "--kind", "skill", "--exclude", "foo"]));
-    assert!(!env.installed("foo"));
-    assert!(rule.exists(), "the rule of the same name stays");
-    assert!(!stdout.contains("removed — excluded rule foo"), "{stdout}");
-    let lock = env.lock();
-    assert!(
-        lock["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|i| i["name"] == "foo" && i["kind"] == "rule"),
-        "{lock}"
-    );
+    for kind in ["skill", "rule"] {
+        let stderr = stderr_of(&env.run(&["add", s(&reg), "--kind", kind, "--exclude", "foo"]));
+        let lines: Vec<_> = stderr
+            .lines()
+            .filter(|l| l.starts_with("excluded "))
+            .collect();
+        assert_eq!(lines, [format!("excluded {kind} foo")], "{stderr}");
+    }
 }
 
 #[test]
@@ -962,6 +1174,30 @@ fn an_excluded_dependency_of_another_source_is_not_fetched() {
     fs::remove_dir_all(&dep).unwrap();
     env.run(&["add", s(&reg), "r", "--exclude", "d"]);
     assert!(env.installed("r") && !env.installed("d"));
+}
+
+#[test]
+fn an_excluded_dependency_does_not_pull_its_own_requires() {
+    let env = Env::new();
+    let reg = env.registry("reg");
+    write_skill(&reg, "r", "requires:\n  skills: [d]\n", "root");
+    write_skill(&reg, "d", "requires:\n  skills: [leaf]\n", "dependency");
+    write_skill(&reg, "leaf", "", "transitive dependency");
+
+    let stderr = stderr_of(&env.run(&["add", s(&reg), "r", "--exclude", "d"]));
+    let lock = env.lock();
+    assert!(env.installed("r"));
+    for name in ["d", "leaf"] {
+        assert!(
+            !env.installed(name) && !has_lock_item(&lock, name),
+            "{lock}"
+        );
+    }
+    let lines: Vec<_> = stderr
+        .lines()
+        .filter(|l| l.starts_with("excluded "))
+        .collect();
+    assert_eq!(lines, ["excluded skill d"], "{stderr}");
 }
 
 #[test]

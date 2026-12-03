@@ -277,7 +277,10 @@ fn list_shows_the_recorded_excludes_of_a_scope_without_items() {
         .assert()
         .success();
     let out = String::from_utf8(assert.get_output().stdout.clone()).unwrap();
-    assert!(out.contains("No items installed"), "{out}");
+    let root = common::plain_path(tmp.path().canonicalize().unwrap());
+    let header = format!("project ({})", root.display());
+    assert_eq!(out.lines().next(), Some(header.as_str()), "{out}");
+    assert_eq!(out.lines().nth(1), Some("  No items installed."), "{out}");
     assert!(out.contains("excluded: api-conventions"), "{out}");
 }
 

@@ -194,18 +194,28 @@ fn bundle_item_names(bundle: &crate::model::Bundle) -> Vec<String> {
 
 /// The excludes of a run: the recorded names that `named` does not name,
 /// plus the `--exclude` names of the command (`own`).
-pub(crate) fn effective_excludes(
+pub(crate) fn effective_excludes<'a>(
     recorded: &[String],
     own: &[String],
-    named: &[String],
+    named: impl IntoIterator<Item = &'a str>,
 ) -> Vec<String> {
-    let mut names: std::collections::BTreeSet<String> = recorded
-        .iter()
-        .filter(|name| !named.contains(name))
-        .cloned()
-        .collect();
+    let mut names: std::collections::BTreeSet<String> = recorded.iter().cloned().collect();
+    for name in named {
+        names.remove(name);
+    }
     names.extend(own.iter().cloned());
     names.into_iter().collect()
+}
+
+/// Local labels compare by canonical paths, so alternate spellings of a
+/// local source identify the same source. Other labels compare by text.
+fn source_key(label: &str) -> String {
+    match crate::source::parse_install_source_label(label) {
+        Ok(InstallSource::LocalPath(path)) => std::fs::canonicalize(path)
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|_| label.to_string()),
+        _ => label.to_string(),
+    }
 }
 
 /// Install + write lockfile. Consumer-facing entry point:
@@ -216,12 +226,11 @@ pub(crate) fn effective_excludes(
 /// lockfile, writes the plan with one call, then merges the resulting
 /// [`InstallReport`] into `<target>/.upskill-lock.json` via
 /// [`crate::lockfile`], with each item's written files in `files`. The
-/// write saves the lockfile with a `pending` record for each item that it
-/// changes on disk before its first change on disk (when there is such an
-/// item), and again after its last one, so that
-/// running the same command again completes a failed install (see
-/// `apply::execute_plan`); the bundles, plugins and MCP servers are saved
-/// after that. Existing lockfile entries for the same `(kind, name)` are
+/// commit removes items newly excluded by the command before any lockfile
+/// save. It journals planned writes in `pending` before applying them
+/// (see `apply::execute_plan`), then saves the result with the bundles,
+/// plugins, MCP servers and excludes. Existing lockfile entries for the
+/// same `(kind, name)` are
 /// replaced, except that their `required_by` is refreshed
 /// (`prepared::refresh_required_by`), as is `required_by` of every other
 /// entry unless a kind restriction limits the refresh to planned entries.
@@ -280,15 +289,16 @@ pub fn install_with_lockfile(
     // An item named on the command line is not excluded unless the same
     // command also excludes it.
     let recorded = crate::lockfile::Lockfile::load(target)?.excludes;
-    let own_excludes = options.excludes.clone();
+    let own_excludes = &options.excludes;
     let mut effective = options.clone();
-    effective.excludes = effective_excludes(&recorded, &options.excludes, items);
+    effective.excludes =
+        effective_excludes(&recorded, own_excludes, items.iter().map(String::as_str));
     let options = &effective;
     let prepared = prepared::prepare_install(source, target, items, options)?;
     // A name of the command's own `--exclude` that matches nothing is most
     // likely a typo. The recorded names are not checked: an item can leave
     // its source. Nothing is written before this point.
-    let unknown = prepared.unknown_excludes(&own_excludes)?;
+    let unknown = prepared.unknown_excludes(own_excludes)?;
     if !unknown.is_empty() {
         return Err(UnknownExclude { names: unknown }.into());
     }
@@ -307,22 +317,13 @@ pub fn install_with_lockfile(
     // the adoption and before any write. The records are read after an
     // adoption in memory, which writes nothing: a `schema: 1` lockfile has
     // no `files` record before it.
-    // Two spellings of one local path (a trailing slash, a `..` component,
-    // a symbolic link) are one source: local labels are compared by their
-    // canonical paths, any other label by its text.
-    let same_source_key = |label: &str| match crate::source::parse_install_source_label(label) {
-        Ok(InstallSource::LocalPath(path)) => std::fs::canonicalize(&path)
-            .map(|p| p.display().to_string())
-            .unwrap_or_else(|_| label.to_string()),
-        _ => label.to_string(),
-    };
-    let label = same_source_key(&source.to_string());
+    let label = source_key(&source.to_string());
     let mut lock = crate::lockfile::Lockfile::load(target)?;
     owned::adopt_schema1_in_memory(target, &mut lock)?;
     let recorded: Vec<output::RecordedPath> = lock
         .items
         .iter()
-        .filter(|entry| same_source_key(&entry.source) != label)
+        .filter(|entry| source_key(&entry.source) != label)
         .flat_map(output::recorded_paths)
         .collect();
     output::check_outside_recorded_paths(
@@ -332,49 +333,7 @@ pub fn install_with_lockfile(
         output::RecordedUse::AddReads,
     )?;
     let pack_only_skipped = prepared.pack_only_skipped();
-    let mut report = prepared.commit(target, plugin_scope)?;
+    let mut report = prepared.commit(target, plugin_scope, own_excludes)?;
     report.pack_only_skipped = pack_only_skipped;
-    // An item of this source that the command excludes and that is already
-    // installed is removed, as `remove` removes it, but without the other
-    // members of its group (issue #570).
-    let lock = crate::lockfile::Lockfile::load(target)?;
-    let excluded_installed: Vec<(ItemKind, String)> = lock
-        .items
-        .iter()
-        .filter(|i| same_source_key(&i.source) == label)
-        .filter(|i| options.kinds.is_empty() || options.kinds.contains(&i.kind))
-        .filter(|i| {
-            let in_source = i.source_name.as_ref().unwrap_or(&i.name);
-            own_excludes.contains(in_source) && !items.contains(in_source)
-        })
-        .map(|i| (i.kind, i.name.clone()))
-        .collect();
-    if !excluded_installed.is_empty() {
-        let at = crate::scope::ScopeRoot {
-            scope: options.scope,
-            root: target.to_path_buf(),
-        };
-        // An item with a modified file is kept, files and lockfile entry,
-        // and reported in `kept_excluded`.
-        let (removal, kept) = lifecycle::remove_exact(&at, &excluded_installed)?;
-        let removed_items: Vec<(ItemKind, String)> = removal
-            .items
-            .iter()
-            .map(|item| (item.kind, item.name.clone()))
-            .collect();
-        // `required_by` links to a removed item stay, as with `remove`:
-        // `doctor` reports a dependency left without a requirer (ADR-0009).
-        report.removed_excluded = removed_items;
-        report.kept_excluded = kept;
-    }
-    let removed = report.removed_excluded.clone();
-    let kept: Vec<(ItemKind, String)> = report
-        .kept_excluded
-        .iter()
-        .map(|item| (item.kind, item.name.clone()))
-        .collect();
-    report
-        .excluded
-        .retain(|item| !removed.contains(item) && !kept.contains(item));
     Ok(report)
 }
