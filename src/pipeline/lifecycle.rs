@@ -559,13 +559,14 @@ fn temporary_files(
     // A recorded file is never a temporary file, also when its name differs
     // only in case: on a case-insensitive file system both spellings open
     // the recorded file. Keeping a temporary file is the safe error.
-    let recorded_folded: BTreeSet<String> = recorded
-        .iter()
-        .map(|path| path.to_string_lossy().to_lowercase())
-        .collect();
-    files.retain(|path| {
-        is_temporary_file(path) && !recorded_folded.contains(&path.to_string_lossy().to_lowercase())
-    });
+    // The key is built from the components, so `/` and `\` compare equal.
+    let fold = |path: &Path| {
+        path.components()
+            .map(|part| part.as_os_str().to_string_lossy().to_lowercase())
+            .collect::<Vec<_>>()
+    };
+    let recorded_folded: BTreeSet<Vec<String>> = recorded.iter().map(|path| fold(path)).collect();
+    files.retain(|path| is_temporary_file(path) && !recorded_folded.contains(&fold(path)));
     files.sort();
     files.dedup();
     files
