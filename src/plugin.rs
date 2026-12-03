@@ -217,13 +217,15 @@ fn parse_major_version(line: &str) -> Option<u64> {
 }
 
 /// Install a GitHub Copilot CLI plugin via `copilot plugin marketplace add`
-/// followed by `copilot plugin install`. The marketplace-add step is
-/// idempotent. Unlike Claude, Copilot CLI does not support a `--scope` flag.
+/// followed by `copilot plugin install`. A marketplace that is already
+/// registered is not an error. Unlike Claude, Copilot CLI does not support a `--scope` flag.
 pub fn install_copilot_plugin(source: &str, marketplace: &str, plugin: &str) -> PluginOutcome {
-    // Step 1: Add marketplace source (idempotent).
+    // Step 1: Add marketplace source. Copilot CLI exits 1 when the
+    // marketplace is already registered; the install step can still run.
     let result = run_command("copilot", &["plugin", "marketplace", "add", source]);
     match result {
         PluginOutcome::CliNotFound => return PluginOutcome::CliNotFound,
+        PluginOutcome::Failed { ref stderr, .. } if stderr.contains("already registered") => {}
         PluginOutcome::Failed { .. } => return result,
         PluginOutcome::Success => {}
         PluginOutcome::ManualInstructions | PluginOutcome::UnsupportedVersion { .. } => {

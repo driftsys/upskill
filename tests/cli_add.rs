@@ -1989,3 +1989,57 @@ fn add_of_a_bundle_file_fails_when_a_kind_directory_of_the_registry_is_unreadabl
     assert!(!target.join(".upskill-lock.json").exists(), "no lockfile");
     assert!(!target.join(".claude").exists(), "no client output");
 }
+
+/// Copilot CLI exits 1 on `plugin marketplace add` when the marketplace is
+/// already registered (#718). `add` must still run the install step.
+#[cfg(unix)]
+#[test]
+fn add_installs_a_copilot_plugin_whose_marketplace_is_already_registered() {
+    use std::os::unix::fs::PermissionsExt;
+    let (tmp, home, source, target) = stage_single_item(
+        "r",
+        "RULE.md",
+        "---\nname: r\ndescription: A rule.\n---\nRule body.\n",
+    );
+    write_files(
+        &source,
+        &[(
+            "bundles/bun.bundle.yaml",
+            "schema: 1\nname: bun\ndescription: A bundle.\nitems:\n  rules: [r]\nplugins:\n  cp-plugin:\n    copilot:\n      source: example/plugins\n      marketplace: cp-marketplace\n      plugin: cp-plugin\n",
+        )],
+    );
+    let bin = tmp.path().join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    let script = bin.join("copilot");
+    let log = tmp.path().join("copilot-calls");
+    fs::write(
+        &script,
+        "#!/bin/sh\necho \"$*\" >> \"$COPILOT_LOG\"\nif [ \"$2\" = marketplace ]; then\n  echo 'Failed to add marketplace: Marketplace \"cp-marketplace\" already registered' >&2\n  exit 1\nfi\nexit 0\n",
+    )
+    .unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    let path = std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    )))
+    .unwrap();
+    let result = common::upskill_cmd(&home)
+        .current_dir(&target)
+        .env("PATH", path)
+        .env("COPILOT_LOG", &log)
+        .args([
+            "add",
+            source.to_str().unwrap(),
+            "bun",
+            "--project",
+            "--copilot",
+        ])
+        .assert()
+        .success();
+    let calls = fs::read_to_string(&log).unwrap();
+    assert!(
+        calls.contains("plugin install cp-plugin@cp-marketplace"),
+        "{calls}"
+    );
+    let stderr = String::from_utf8_lossy(&result.get_output().stderr);
+    assert!(!stderr.contains("already registered"), "{stderr}");
+}
