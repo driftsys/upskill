@@ -1623,19 +1623,23 @@ impl UpdateObserver for TerminalObserver {
             return SourceDecision::Skip;
         }
         // The flag is set before the question is printed, so that an
-        // interrupt after the question is visible always exits at once.
+        // interrupt after the question is visible always exits at once. The
+        // stderr lock is held until the question is flushed, so that the
+        // newline of the signal handler comes after the question.
+        let mut err = std::io::stderr().lock();
         WAITING_FOR_ANSWER.store(true, Ordering::SeqCst);
         // An interrupt received before the flag was set did not exit.
         if was_interrupted() {
             WAITING_FOR_ANSWER.store(false, Ordering::SeqCst);
             return SourceDecision::Stop;
         }
-        if style::is_quiet() {
-            eprint!("Apply changes from {}? [y/N/q] ", preview.source);
+        let _ = if style::is_quiet() {
+            write!(err, "Apply changes from {}? [y/N/q] ", preview.source)
         } else {
-            eprint!("Apply? [y/N/q] ");
-        }
-        let _ = std::io::stderr().flush();
+            write!(err, "Apply? [y/N/q] ")
+        };
+        let _ = err.flush();
+        drop(err);
         let mut line = String::new();
         let read = std::io::stdin().lock().read_line(&mut line);
         WAITING_FOR_ANSWER.store(false, Ordering::SeqCst);
