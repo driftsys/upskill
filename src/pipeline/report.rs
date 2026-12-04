@@ -318,6 +318,8 @@ pub struct RemoveReport {
     /// Unrecorded regular files left after removal of items for which this
     /// command adopted only the entrypoints, relative to the install root.
     pub kept_unrecorded: Vec<PathBuf>,
+    /// CLI-installed opencode modules left in the global config.
+    pub kept_opencode_modules: std::collections::BTreeSet<String>,
 }
 
 /// An installed item that a removal kept because of its modified files.

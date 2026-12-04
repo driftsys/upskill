@@ -194,8 +194,9 @@ Decision:
   is set and is an absolute path, and `$HOME/.config/opencode/opencode.json`
   otherwise. The file is chosen from the scope of the lockfile that the run
   uses, not from the scope that an entry of that lockfile records. The plugin
-  write, the listed check, the removal, the MCP write and removal, and the MCP
-  check of `doctor` all use that file.
+  write, listed check and removal for `plugin_uri`, and the MCP operations use
+  that file, while `module` plugins use the global config in both scopes and
+  project removal leaves their entries there.
 - upskill writes a `plugin_uri` plugin to the `plugins` array. The listed check
   and the removal accept an entry under `plugin` or `plugins`; the removal
   deletes the entry from both. An older entry under `plugin` stays in place and

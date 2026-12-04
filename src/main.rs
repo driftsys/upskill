@@ -1011,6 +1011,11 @@ fn run_remove(
             for path in &report.kept_unrecorded {
                 eprintln!("kept unrecorded file: {}", path.display());
             }
+            for module in &report.kept_opencode_modules {
+                eprintln!(
+                    "opencode plugin {module} stays in the global opencode config; run `opencode plugin remove {module}` if no other project uses it"
+                );
+            }
             EXIT_SUCCESS
         }
         Err(err) => {

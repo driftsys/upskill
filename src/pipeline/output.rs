@@ -21,6 +21,23 @@ use super::{ALL_CLIENTS, ItemKind};
 use crate::generate::Client;
 use crate::scope::{Scope, ScopeRoot};
 
+#[cfg(any(windows, test))]
+fn strip_windows_verbatim_prefix(path: &str) -> std::borrow::Cow<'_, str> {
+    if let Some(unc) = path.strip_prefix(r"\\?\UNC\") {
+        return format!(r"\\{unc}").into();
+    }
+    path.strip_prefix(r"\\?\").unwrap_or(path).into()
+}
+
+/// Use ordinary Windows path spelling when reporting an overlap. Keep the
+/// original paths for filesystem comparisons and operations.
+pub(super) fn overlap_path(path: &Path) -> String {
+    let path = path.to_string_lossy();
+    #[cfg(windows)]
+    let path = strip_windows_verbatim_prefix(&path);
+    path.into_owned()
+}
+
 /// The path that released versions wrote in both scopes, relative to the
 /// scope root and as defined in format-spec §7. Used to adopt a `schema: 1`
 /// lockfile and by `doctor` for an item that has no ownership record, and to
@@ -191,8 +208,8 @@ pub(super) fn check_source_outside_outputs(
                 let prefix = format!(
                     "{kind} '{name}': source directory {} overlaps the output path {}; \
                      installing would delete or overwrite the source.",
-                    source_dir.display(),
-                    out.display()
+                    overlap_path(source_dir),
+                    overlap_path(&out)
                 );
                 if let Some((owned, client_dir, link)) =
                     output_inside_root(&target, &source, &root, rels)
@@ -206,9 +223,9 @@ pub(super) fn check_source_outside_outputs(
                             "{prefix} The output path {} under the client directory {} is or \
                              passes through a symbolic link into the source root {}. Remove the \
                              symbolic link, then add the source again",
-                            link.display(),
-                            client_dir.display(),
-                            root.display()
+                            overlap_path(&link),
+                            overlap_path(&client_dir),
+                            overlap_path(&root)
                         );
                     }
                     anyhow::bail!(
@@ -216,9 +233,9 @@ pub(super) fn check_source_outside_outputs(
                          writes under the client directory {}. A source must not be rooted in a \
                          client directory or contain one. Move the source items to a directory \
                          outside the client directories and add them from there",
-                        root.display(),
-                        owned.display(),
-                        client_dir.display()
+                        overlap_path(&root),
+                        overlap_path(&owned),
+                        overlap_path(&client_dir)
                     );
                 }
                 anyhow::bail!(
@@ -360,8 +377,8 @@ fn cross_overlap_error(
          '{outer_name}'; installing would delete or overwrite the source. Copy the items to a \
          directory outside the client output directories and add them from there",
         inner.kind,
-        inner.dir.display(),
-        out.display(),
+        overlap_path(&inner.dir),
+        overlap_path(out),
         outer_kind
     )
 }
@@ -450,8 +467,8 @@ pub(super) fn check_outside_recorded_paths(
              the update would delete this file because the source of {} '{}' no longer \
              contains the item. Remove {} '{inner}' first, or restore {} '{}' in its source",
             item.kind,
-            item.dir.display(),
-            out.display(),
+            overlap_path(&item.dir),
+            overlap_path(&out),
             rec.kind,
             rec.name,
             rec.kind,
@@ -466,8 +483,8 @@ pub(super) fn check_outside_recorded_paths(
              it. Copy the item to a directory outside the client output directories and add it \
              from there",
             item.kind,
-            item.dir.display(),
-            out.display(),
+            overlap_path(&item.dir),
+            overlap_path(&out),
             rec.kind,
             rec.name,
             rec.kind,
@@ -523,6 +540,28 @@ fn output_inside_root(
 mod tests {
     use super::*;
 
+    #[test]
+    fn strip_windows_verbatim_prefix_for_overlap_paths() {
+        for (path, expected) in [
+            (r"\\?\C:\skills", r"C:\skills"),
+            (r"\\?\UNC\server\share\skills", r"\\server\share\skills"),
+            (r"C:\skills", r"C:\skills"),
+            (r"\\server\share\skills", r"\\server\share\skills"),
+            (r".\skills", r".\skills"),
+        ] {
+            assert_eq!(strip_windows_verbatim_prefix(path), expected, "{path}");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn overlap_path_uses_normal_windows_spelling() {
+        assert_eq!(overlap_path(Path::new(r"\\?\C:\skills")), r"C:\skills");
+        assert_eq!(
+            overlap_path(Path::new(r"\\?\UNC\server\share\skills")),
+            r"\\server\share\skills"
+        );
+    }
     /// A project target with `rel` created as a directory. Returns
     /// `(tmp, target)`.
     fn target_with_dir(rel: &str) -> (tempfile::TempDir, PathBuf) {

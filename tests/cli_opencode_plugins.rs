@@ -23,6 +23,8 @@ use std::path::PathBuf;
 
 const URI: &str = "superpowers@git+https://example.com/superpowers.git";
 const MODULE: &str = "opencode-sp-module";
+#[cfg(unix)]
+const VERSIONED_MODULE: &str = "opencode-sp-module@1.2.3";
 
 struct Env {
     _tmp: tempfile::TempDir,
@@ -163,6 +165,34 @@ impl Env {
             serde_json::to_string_pretty(value).unwrap(),
         )
         .unwrap();
+    }
+
+    #[cfg(unix)]
+    fn with_versioned_module() -> Self {
+        let env = Self::new(&format!("module: {VERSIONED_MODULE}"), "v2.1.4");
+        write_script(
+            &env.bin.join("opencode"),
+            r#"#!/bin/sh
+case "$*" in
+    --version) echo 'opencode v2.1.4' ;;
+    'plugin add '*) printf '{"plugins":["%s"]}\n' "$3" > "$XDG_CONFIG_HOME/opencode/opencode.json" ;;
+    'plugin list') exit 0 ;;
+    *) exit 1 ;;
+esac
+"#,
+        );
+        fs::create_dir_all(env.home.join("xdg/opencode")).unwrap();
+        env
+    }
+
+    #[cfg(unix)]
+    fn run_with_xdg(&self, args: &[&str]) -> assert_cmd::assert::Assert {
+        common::upskill_cmd(&self.home)
+            .current_dir(&self.project)
+            .env("PATH", fake_path(&self.bin))
+            .env("XDG_CONFIG_HOME", self.home.join("xdg"))
+            .args(args)
+            .assert()
     }
 }
 
@@ -519,6 +549,72 @@ fn module_plugin_installs_with_plugin_add_and_doctor_uses_plugin_list() {
         "{}",
         env.log()
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn doctor_checks_the_global_config_for_a_project_module_plugin() {
+    let env = Env::with_versioned_module();
+    let registry = env.bundle.parent().unwrap().to_str().unwrap();
+    env.run_with_xdg(&["add", registry, "oc", "--project"])
+        .success();
+    let global_config = env.home.join("xdg/opencode/opencode.json");
+    let config = read_json(&global_config);
+    assert_eq!(config["plugins"], serde_json::json!([VERSIONED_MODULE]));
+    env.run_with_xdg(&["doctor", "--project"]).code(0);
+
+    // Neither a different version in the global file nor an exact entry
+    // in the project file satisfies the recorded module.
+    fs::write(&global_config, format!(r#"{{"plugins":["{MODULE}"]}}"#)).unwrap();
+    env.write_opencode_json(&config);
+    let out = env.run_with_xdg(&["doctor", "--project"]).code(1);
+    assert!(stdout(&out).contains("plugin superpowers (opencode)"));
+}
+
+#[cfg(unix)]
+#[test]
+fn removing_a_project_module_keeps_both_configs_and_reports_it_even_when_quiet() {
+    let env = Env::with_versioned_module();
+    let registry = env.bundle.parent().unwrap().to_str().unwrap();
+    env.run_with_xdg(&["add", registry, "oc", "--project"])
+        .success();
+    let global = env.home.join("xdg/opencode/opencode.json");
+    let project = env.project.join("opencode.json");
+    let before = fs::read(&global).unwrap();
+    fs::write(&project, &before).unwrap();
+
+    let out = env
+        .run_with_xdg(&["remove", "alpha", "--project", "--quiet"])
+        .success();
+    assert_eq!(
+        stderr(&out).trim(),
+        format!(
+            "opencode plugin {VERSIONED_MODULE} stays in the global opencode config; run `opencode plugin remove {VERSIONED_MODULE}` if no other project uses it"
+        )
+    );
+    assert_eq!(fs::read(&global).unwrap(), before);
+    assert_eq!(fs::read(&project).unwrap(), before);
+    assert!(env.lock().get("plugins").is_none());
+
+    // Both global cleanup paths remove the exact identifier from both keys.
+    for command in ["remove", "update"] {
+        env.run_with_xdg(&["add", registry, "oc", "--global"])
+            .success();
+        let modules = serde_json::json!([VERSIONED_MODULE, MODULE]);
+        let config = serde_json::json!({ "plugin": modules, "plugins": modules });
+        fs::write(&global, config.to_string()).unwrap();
+        env.run_with_xdg(&["doctor", "--global"]).code(0);
+        if command == "remove" {
+            env.run_with_xdg(&["remove", "alpha", "--global"]).success();
+        } else {
+            fs::remove_file(&env.bundle).unwrap();
+            env.run_with_xdg(&["update", "--yes", "--global"]).success();
+        }
+        let config = read_json(&global);
+        assert_eq!(config["plugin"], serde_json::json!([MODULE]), "{command}");
+        assert_eq!(config["plugins"], serde_json::json!([MODULE]), "{command}");
+        assert_eq!(fs::read(&project).unwrap(), before, "{command}");
+    }
 }
 
 #[cfg(unix)]

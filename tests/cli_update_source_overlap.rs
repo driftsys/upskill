@@ -180,7 +180,8 @@ fn update_skips_a_recorded_local_bundle_source_that_no_longer_exists() {
 /// Two lockfile sources: the skill `a` at `<proj>/<a_dir>` and the skill `b`
 /// in the source `<tmp>/proj/.agents/skills/a`, so the directory of `b` is
 /// inside the OpenCode output path of `a`. Both are installed for Claude
-/// only, so `add` accepts each. Returns `(tmp, home, proj)`.
+/// only. The source of `b` is created after installing `a`.
+/// Returns `(tmp, home, proj)`.
 fn stage_two_sources(a_dir: &str) -> (tempfile::TempDir, PathBuf, PathBuf) {
     let tmp = tempfile::TempDir::new().unwrap();
     let home = tmp.path().join("home");
@@ -188,8 +189,8 @@ fn stage_two_sources(a_dir: &str) -> (tempfile::TempDir, PathBuf, PathBuf) {
     let proj = tmp.path().join("proj");
     fs::create_dir_all(proj.join(".git")).unwrap();
     write_skill(&proj.join(a_dir).join("a"), "a", "# a");
-    write_skill(&proj.join(".agents/skills/a/b"), "b", "# b");
     add(&home, &proj, a_dir);
+    write_skill(&proj.join(".agents/skills/a/b"), "b", "# b");
     add(&home, &proj, "./.agents/skills/a");
     (tmp, home, proj)
 }
@@ -234,8 +235,8 @@ fn update_refuses_an_overlap_with_a_dependency_source_read_for_a_lockfile_source
         ),
     );
     write_skill(&tmp.path().join("reg-a/a"), "a", "# a");
-    add(&home, &proj, "../reg-meta/bundles/meta.bundle.yaml");
     add(&home, &proj, "../reg-a");
+    add(&home, &proj, "../reg-meta/bundles/meta.bundle.yaml");
 
     assert_update_refused(
         &home,
@@ -352,12 +353,12 @@ fn update_refuses_an_overlap_with_an_unselected_item_of_another_source() {
     write_skill(&proj.join(".agents/skills/grp/b"), "b", "# b");
     write_skill(&proj.join(".agents/skills/a/u"), "u", "# u");
     write_skill(&tmp.path().join("aaa/a"), "a", "# a");
+    add(&home, &proj, "../aaa");
     common::upskill_cmd(&home)
         .current_dir(&proj)
         .args(["add", "./.agents/skills", "b", "--claude", "--project"])
         .assert()
         .success();
-    add(&home, &proj, "../aaa");
     assert!(!proj.join(".claude/skills/u").exists());
 
     assert_update_refused(
@@ -531,9 +532,9 @@ const ISSUE: Layout = Layout {
 /// The layout of issue #550. The skill `a` of `<tmp>/<outer>` has the
 /// resource `y/SKILL.md`, which is written for OpenCode at
 /// `.agents/skills/a/y/SKILL.md`. With `with_y`, that directory is also the
-/// source of the installed skill `y`. The skill `y` is added first, from a
-/// copy of the file, so that the overlap check of `add` does not refuse it;
-/// then the source of `a` is added for OpenCode and Claude. Returns
+/// source of the installed skill `y`. Add `y` from a copy of the resource,
+/// then delete the copy before adding `a`. The output of `a` restores the
+/// source of `y`, reproducing the overlap with two recorded sources. Returns
 /// `(tmp, home, proj, outer)`.
 fn stage_layout(layout: Layout) -> (tempfile::TempDir, PathBuf, PathBuf, PathBuf) {
     let tmp = tempfile::TempDir::new().unwrap();
@@ -565,10 +566,10 @@ fn stage_layout(layout: Layout) -> (tempfile::TempDir, PathBuf, PathBuf, PathBuf
             .args(&args)
             .assert()
             .success();
+        fs::remove_dir_all(proj.join(".agents/skills/a/y")).unwrap();
     }
     // A source inside the project is named from the project, so that its
-    // label has no `..` component. The argument is built as text with `/`:
-    // `add` does not read `..\src-a` as a local path on Windows.
+    // label has no `..` component.
     let outer_arg = match layout.outer.strip_prefix("proj/") {
         Some(rest) => format!("./{rest}"),
         None => format!("../{}", layout.outer),
@@ -716,6 +717,25 @@ fn add_refuses_a_source_item_that_contains_a_recorded_file_of_another_source() {
 fn add_force_refuses_a_source_item_that_contains_a_recorded_file_of_another_source() {
     let (_tmp, home, proj, _src_a) = stage_removed_item_layout(false);
     assert_add_refused(&home, &proj, "./.agents/skills/a", "a", &["--force"]);
+}
+
+#[test]
+fn add_refuses_output_that_contains_the_source_of_another_installed_item() {
+    let (tmp, home, proj, outer) = stage_layout(ISSUE);
+    write_skill(&outer.join("a/y"), "y", "Changed resource");
+    let before = files_under(tmp.path());
+    common::upskill_cmd(&home)
+        .current_dir(&proj)
+        .args(["add", "../src-a", "--project", "--opencode", "--claude"])
+        .assert()
+        .code(1)
+        .stderr(predicates::str::contains(
+            "the source directory of skill 'y'",
+        ))
+        .stderr(predicates::str::contains(
+            "of skill 'a'; installing would delete or overwrite the source",
+        ));
+    assert_eq!(files_under(tmp.path()), before);
 }
 
 #[test]
@@ -1129,6 +1149,7 @@ fn update_refuses_when_a_vanished_bundle_leaves_a_source_dir_under_a_removed_out
         .args(["add", "./.agents/skills/a", "bun", "--project", "--claude"])
         .assert()
         .success();
+    fs::remove_dir_all(proj.join(".agents/skills/a/y")).unwrap();
     common::upskill_cmd(&home)
         .current_dir(&proj)
         .args(["add", "../src-a", "--project", "--opencode", "--claude"])

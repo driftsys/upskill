@@ -65,6 +65,9 @@ only to `.x`. A bare alias still needs a source whose scan finds one item, and
 the scan skips hidden directories; in other cases, use `--as .x=alias`. Its
 dependencies keep their names and record `alias` as the requirer.
 
+On Windows, `add` also accepts `.\path`, `..\path`, and verbatim absolute paths
+such as `\\?\C:\path` and `\\?\UNC\server\share\path`.
+
 `add` of a local path that does not exist fails with exit code 1 and writes
 nothing. With no item name, `add` of a local path that exists and holds no item
 (other than the refused item directory described below) installs no item, still
@@ -225,19 +228,20 @@ item has no paths in the check, also when it is at its own output path. The
 installed, its paths for every client are compared, and it can cause a refusal
 although nothing would be installed for the item. The error names the item, the
 source directory and the output path, and for an overlap with another item also
-that item. `add` fails with exit code 1 before any file or lockfile is changed.
-`upskill update` is refused in the same way, including for recorded aliases. It
-compares the items of all the sources that it reads with each other: every
-lockfile source of the entries that it updates and the dependency sources that
-it reads for them. It also protects the item directories of every local-path
-source recorded in the lockfile that it does not otherwise read, for example the
-source of the bundle that pulled a dependency item into the lockfile. A recorded
-directory source that no longer exists is skipped. For a recorded bundle file,
-also one that no longer exists, `update` protects the items of the same source
+that item. On Windows, the error shows paths without the verbatim prefix. `add`
+fails with exit code 1 before any file or lockfile is changed. `upskill update`
+is refused in the same way, including for recorded aliases. It compares the
+items of all the sources that it reads with each other: every lockfile source of
+the entries that it updates and the dependency sources that it reads for them.
+Each command also protects the item directories of each local source recorded in
+the lockfile that it does not otherwise read, for example the source of the
+bundle that pulled a dependency item into the lockfile. A recorded directory
+source that no longer exists is skipped. For a recorded bundle file, also one
+that no longer exists, both commands protect the items of the same source
 directory that `add` resolves for it (see above); when that directory does not
 exist, nothing is protected for it. A git source is not fetched for this check.
 Such a source that exists but cannot be read as a directory (for example a plain
-file that is not a bundle file) fails the `update` with exit code 1 and an error
+file that is not a bundle file) fails the command with exit code 1 and an error
 that names its source label; the error suggests
 `upskill remove --source <label>` only when a lockfile item has that source. The
 refusal comes before any file or lockfile is changed, also with `--force` and
@@ -346,12 +350,14 @@ when `XDG_CONFIG_HOME` is unset, empty or not an absolute path. A trial showed
 that opencode 2.1.4 reads `~/.config/opencode/opencode.json` and ignores
 `~/opencode.json`. The `XDG_CONFIG_HOME` location is used when set and absolute.
 In the trials of issue #581, opencode loaded the `instructions` of that
-location; no trial tested the plugin or MCP entries there. MCP servers for
-opencode are written into the same file. If a client's CLI is not on `PATH`, or
+location. MCP servers for opencode are written to the config file of the scope.
+For a `module` descriptor, opencode 2.1.4 writes the exact argument to the
+`plugins` array of the global config in both scopes, including any `@version`
+suffix. It accepts npm registry and Git package specifiers and refuses local
+paths and `file:` specifiers. If a client's CLI is not on `PATH`, or
 `opencode --version` reports a major version below 2, the plugin is skipped (not
 an error, with a warning) and recorded as `skipped` in the lockfile;
-`upskill doctor` reports skipped and missing plugins. Removing the bundle cleans
-up its plugins.
+`upskill doctor` reports skipped and missing plugins.
 
 **Bundle MCP servers.** When a bundle declares an `mcps:` map
 ([format-spec §3.7](format-spec.md#37-bundle-schema)), `add` configures those
@@ -792,9 +798,7 @@ across sources, so the items of a dependency are refreshed in the block of the
 source that resolves them. When a bundle stops requiring a dependency bundle,
 `update` drops the record of that dependency once every one of its root sources
 was applied (the sources of the bundles that you named and that reach it), drops
-its plugin entries as `remove` does (an opencode plugin also leaves
-`opencode.json`, unless an installed opencode plugin record of a bundle that
-stays references the same entry; MCP entries are kept for `remove-mcp`), and
+its plugin entries as `remove` does (MCP entries are kept for `remove-mcp`), and
 removes each of its items that no remaining bundle provides
 (`removed — no longer in source`). An item that another bundle still provides is
 kept, and an item outside the kind restriction is kept unchanged. An item that
@@ -1172,11 +1176,20 @@ upskill remove --force code-review                 # also delete modified files
 Bare `upskill remove` is rejected — be explicit. Ancillary files (`CLAUDE.md`,
 `opencode.json`, `.vscode/settings.json`) are not touched, except that removing
 an item of a bundle, or the source of a bundle with `--source`, deletes the
-installed opencode plugin entry of that bundle from the `plugin` and `plugins`
-arrays of the `opencode.json` of the scope. The entry stays when an installed
-opencode plugin record of a bundle that stays references the same entry. In the
-global scope, removing a rule that is installed for opencode also deletes its
-`instructions` entry from the global opencode config. The MCP records of a
+installed opencode `plugin_uri` entry of that bundle from the `plugin` and
+`plugins` arrays of the config for the scope. For a `module` plugin,
+`remove --global` deletes the exact module string from both arrays of the global
+config, as does a global `update` that drops the plugin. An entry stays when
+another installed plugin record in the lockfile references that entry. When
+project removal drops the last such module record, the global entry stays. The
+notice appears on stderr, including with `--quiet`.
+
+```text
+opencode plugin <module> stays in the global opencode config; run `opencode plugin remove <module>` if no other project uses it
+```
+
+In the global scope, removing a rule that is installed for opencode also deletes
+its `instructions` entry from the global opencode config. The MCP records of a
 bundle are kept, because MCP removal is explicit: `upskill doctor` reports them,
 and [`upskill remove-mcp`](#upskill-remove-mcp-name) removes a server.
 
@@ -1395,16 +1408,17 @@ scope. Each scope has the following findings.
   steps). An opencode plugin installed by a write to `opencode.json`
   (`plugin_uri`, recorded with `config_write`) is checked in the `opencode.json`
   of the scope only, and `doctor` runs no opencode command for it, with any
-  opencode version or none. For another opencode plugin, an identifier in that
-  `plugin` or `plugins` array means installed; otherwise `doctor` runs
-  `opencode plugin list`. With opencode below version 2, `doctor` runs no
-  `opencode plugin` command and does not report that plugin missing. `update`
-  runs over the sources of the recorded items, so it does not reach a plugin
-  whose bundle's recorded source is the source of no recorded item (for example
-  a bundle with `items: {}`); for such a plugin, and for a plugin of a source
-  under a kind restriction, `doctor` names, on the plugin's line, the
-  `upskill add` command that installs it again. That command has no `--kind`, so
-  it also removes the kind restriction of the bundle. Causes exit 1.
+  opencode version or none. For a `module` plugin, `doctor` checks for the exact
+  module string in the global config's `plugin` and `plugins` arrays in both
+  scopes. If the string is absent, `doctor` runs `opencode plugin list`. With
+  opencode below version 2, `doctor` runs no `opencode plugin` command and does
+  not report that plugin missing. `update` runs over the sources of the recorded
+  items, so it does not reach a plugin whose bundle's recorded source is the
+  source of no recorded item (for example a bundle with `items: {}`); for such a
+  plugin, and for a plugin of a source under a kind restriction, `doctor` names,
+  on the plugin's line, the `upskill add` command that installs it again. That
+  command has no `--kind`, so it also removes the kind restriction of the
+  bundle. Causes exit 1.
 - **Skipped plugins** (informational) — recorded as `skipped` because the client
   CLI was not on PATH at install time, or `opencode --version` reported a major
   version below 2 (or no version). Install the CLI, or opencode 2 or later, then

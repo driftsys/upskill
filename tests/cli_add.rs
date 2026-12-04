@@ -91,6 +91,37 @@ fn add_invalid_source_returns_usage_error() {
         .code(2);
 }
 
+#[cfg(windows)]
+#[test]
+fn add_accepts_windows_relative_and_verbatim_local_sources() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    let project = tmp.path().join("project");
+    let source = project.join("source");
+    stage_source(&source);
+    let sibling = project.join("sibling");
+    fs::create_dir_all(&sibling).unwrap();
+    let other = tmp.path().join("other");
+    fs::create_dir_all(&other).unwrap();
+    let verbatim = source.canonicalize().unwrap();
+    for (cwd, source) in [
+        (&project, r".\source"),
+        (&sibling, r"..\source"),
+        (&other, verbatim.to_str().unwrap()),
+    ] {
+        common::upskill_cmd(&home)
+            .current_dir(cwd)
+            .args(["add", source, "--project", "--claude"])
+            .assert()
+            .success();
+        assert!(
+            cwd.join(".claude/skills/create-api-endpoint/SKILL.md")
+                .is_file()
+        );
+    }
+}
+
 #[test]
 fn add_with_items_subset_installs_only_named_items() {
     // Spec §2.1: `upskill add <source> [items...]` filters the install
@@ -351,8 +382,7 @@ fn assert_source_overlap_refused(output_dir: &str, extra_args: &[&str]) {
         stderr.contains(native(&format!("{output_dir}/my-skill")).to_str().unwrap()),
         "stderr does not name the source directory: {stderr}"
     );
-    let output = fs::canonicalize(&proj)
-        .unwrap()
+    let output = common::plain_path(fs::canonicalize(&proj).unwrap())
         .join(native(&format!("{output_dir}/my-skill/SKILL.md")));
     assert!(
         stderr.contains(&format!("overlaps the output path {};", output.display())),
@@ -568,7 +598,7 @@ fn assert_overlap_refused(files: &[(&str, &str)], args: &[&str], item: &str, out
         "stderr does not explain the refusal: {stderr}"
     );
     if let Some(output) = output {
-        let output = fs::canonicalize(&proj).unwrap().join(native(output));
+        let output = common::plain_path(fs::canonicalize(&proj).unwrap()).join(native(output));
         assert!(
             stderr.contains(&format!("overlaps the output path {};", output.display())),
             "stderr does not name the output path: {stderr}"

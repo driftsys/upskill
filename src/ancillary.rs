@@ -83,12 +83,20 @@ fn opencode_config_dir_with(
 ) -> PathBuf {
     match scope {
         PluginScope::Project => root.to_path_buf(),
-        PluginScope::User => xdg_config_home
-            .map(PathBuf::from)
-            .filter(|v| v.is_absolute())
-            .map(|xdg| xdg.join("opencode"))
-            .unwrap_or_else(|| root.join(".config").join("opencode")),
+        PluginScope::User => opencode_xdg_config_dir(xdg_config_home)
+            .unwrap_or_else(|| opencode_home_config_dir(root)),
     }
+}
+
+fn opencode_xdg_config_dir(xdg_config_home: Option<std::ffi::OsString>) -> Option<PathBuf> {
+    xdg_config_home
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .map(|xdg| xdg.join("opencode"))
+}
+
+fn opencode_home_config_dir(home: &Path) -> PathBuf {
+    home.join(".config").join("opencode")
 }
 
 fn opencode_json_path(scope: PluginScope, root: &Path) -> PathBuf {
@@ -753,7 +761,18 @@ pub fn write_opencode_plugin_uri(
 /// of `scope` holds `identifier`. False when the file is absent, cannot be
 /// read or parsed, or has no such entry.
 pub fn opencode_plugin_listed(target: &Path, scope: PluginScope, identifier: &str) -> bool {
-    let Ok(raw) = std::fs::read_to_string(opencode_json_path(scope, target)) else {
+    opencode_plugin_listed_at(&opencode_json_path(scope, target), identifier)
+}
+
+/// `opencode plugin add` writes to the global config even in a project.
+pub(crate) fn opencode_module_listed(home: Option<&Path>, identifier: &str) -> bool {
+    opencode_xdg_config_dir(std::env::var_os("XDG_CONFIG_HOME"))
+        .or_else(|| home.map(opencode_home_config_dir))
+        .is_some_and(|dir| opencode_plugin_listed_at(&dir.join(OPENCODE_JSON), identifier))
+}
+
+fn opencode_plugin_listed_at(path: &Path, identifier: &str) -> bool {
+    let Ok(raw) = std::fs::read_to_string(path) else {
         return false;
     };
     let Ok(doc) = serde_json::from_str::<Value>(&raw) else {
