@@ -100,8 +100,15 @@ pub fn parse_install_source(source: &str) -> Result<InstallSource, SourceParseEr
     // same directory (`./reg` and `/abs/reg`) collapse to one canonical
     // `local:` label and resolve identically as a dependency source (issue
     // #212).
-    if source == "." || source.starts_with("./") || source.starts_with("../") {
+    let relative = source == "." || source.starts_with("./") || source.starts_with("../");
+    #[cfg(windows)]
+    let relative = relative || source.starts_with(r".\") || source.starts_with(r"..\");
+    if relative {
         return Ok(InstallSource::LocalPath(absolutize_local(source)));
+    }
+    #[cfg(windows)]
+    if source.starts_with(r"\\?\") && std::path::Path::new(source).is_absolute() {
+        return Ok(InstallSource::LocalPath(PathBuf::from(source)));
     }
     if source.starts_with('/') || is_windows_absolute(source) {
         return Ok(InstallSource::LocalPath(PathBuf::from(source)));
@@ -469,6 +476,28 @@ mod tests {
             source2,
             InstallSource::LocalPath(PathBuf::from("D:/projects/skills"))
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn parse_local_path_windows_relative_prefixes() {
+        for path in [r".\skills", r"..\shared\skills"] {
+            assert_eq!(
+                parse_install_source(path).unwrap(),
+                InstallSource::LocalPath(std::path::absolute(path).unwrap())
+            );
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn parse_local_path_windows_verbatim_prefixes() {
+        for path in [r"\\?\C:\skills", r"\\?\UNC\server\share\skills"] {
+            assert_eq!(
+                parse_install_source(path).unwrap(),
+                InstallSource::LocalPath(PathBuf::from(path))
+            );
+        }
     }
 
     #[test]

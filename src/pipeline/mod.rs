@@ -247,10 +247,10 @@ fn source_key(label: &str) -> String {
 /// a source item directory that is, is inside, or contains an output path
 /// of an item that the run installs: its own, or that of another item. The
 /// protected directories are those of every item of every source that the
-/// run reads, also of an item that is not installed. The item directories of
-/// the run must not contain a file that the lockfile records (`files` or
-/// `pending`) for an item from another source. A refused install changes no
-/// file.
+/// run reads, also of an item that is not installed, and those of other
+/// recorded local sources. The item directories of the run must not contain
+/// a file that the lockfile records (`files` or `pending`) for an item from
+/// another source. A refused install changes no file.
 ///
 /// A source directory that is itself one item directory, with no item in
 /// its child or grandchild directories, no `*.bundle.yaml` file and no item
@@ -326,13 +326,29 @@ pub fn install_with_lockfile_cancellable(
             discovery::ItemDirSource::Git(git),
         )?;
     }
-    // A source item directory must not contain a file that the lockfile
-    // records for an item from another source (issue #550). Checked before
-    // the adoption and before any write. The records are read after an
-    // adoption in memory, which writes nothing: a `schema: 1` lockfile has
-    // no `files` record before it.
+    // Protect the directories of recorded local sources in addition to
+    // those already checked in prepare_install.
     let label = source_key(&source.to_string());
     let mut lock = crate::lockfile::Lockfile::load(target)?;
+    let mut source_items = prepared.source_items().to_vec();
+    lifecycle::collect_recorded_overlap_sources(
+        &lock,
+        |recorded| {
+            source_key(recorded) == label || prepared.adoption_source_root(recorded).is_some()
+        },
+        &mut source_items,
+    )?;
+    if source_items.len() > prepared.source_items().len() {
+        let at = crate::scope::ScopeRoot {
+            scope: options.scope,
+            root: target.to_path_buf(),
+        };
+        output::check_run_outside_outputs(&at, &source_items)?;
+    }
+
+    // A source item directory must not contain a file that the lockfile
+    // records for an item from another source (issue #550). A schema 1
+    // lockfile supplies file records after adoption in memory.
     owned::adopt_schema1_in_memory(target, &mut lock, |label| {
         prepared.adoption_source_root(label)
     })?;

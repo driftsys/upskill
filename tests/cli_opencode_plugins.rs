@@ -23,6 +23,8 @@ use std::path::PathBuf;
 
 const URI: &str = "superpowers@git+https://example.com/superpowers.git";
 const MODULE: &str = "opencode-sp-module";
+#[cfg(unix)]
+const VERSIONED_MODULE: &str = "opencode-sp-module@1.2.3";
 
 struct Env {
     _tmp: tempfile::TempDir,
@@ -163,6 +165,34 @@ impl Env {
             serde_json::to_string_pretty(value).unwrap(),
         )
         .unwrap();
+    }
+
+    #[cfg(unix)]
+    fn with_versioned_module() -> Self {
+        let env = Self::new(&format!("module: {VERSIONED_MODULE}"), "v2.1.4");
+        write_script(
+            &env.bin.join("opencode"),
+            r#"#!/bin/sh
+case "$*" in
+    --version) echo 'opencode v2.1.4' ;;
+    'plugin add '*) printf '{"plugins":["%s"]}\n' "$3" > "$XDG_CONFIG_HOME/opencode/opencode.json" ;;
+    'plugin list') exit 0 ;;
+    *) exit 1 ;;
+esac
+"#,
+        );
+        fs::create_dir_all(env.home.join("xdg/opencode")).unwrap();
+        env
+    }
+
+    #[cfg(unix)]
+    fn run_with_xdg(&self, args: &[&str]) -> assert_cmd::assert::Assert {
+        common::upskill_cmd(&self.home)
+            .current_dir(&self.project)
+            .env("PATH", fake_path(&self.bin))
+            .env("XDG_CONFIG_HOME", self.home.join("xdg"))
+            .args(args)
+            .assert()
     }
 }
 
@@ -336,6 +366,48 @@ fn update_removes_the_plugin_uri_of_a_vanished_bundle_that_no_other_record_uses(
         lock["plugins"].as_array().is_none_or(|p| p.is_empty()),
         "{lock}"
     );
+}
+
+#[test]
+fn doctor_recognizes_a_legacy_project_plugin_uri() {
+    let env = legacy_project_uri();
+    env.run(&["doctor", "--project"]).success();
+    assert!(env.log().is_empty(), "{}", env.log());
+}
+
+#[test]
+fn remove_cleans_up_a_legacy_project_plugin_uri() {
+    let env = legacy_project_uri();
+    env.run(&["remove", "alpha", "--project", "--quiet"])
+        .success()
+        .stderr("");
+    assert!(!has_uri(&env.opencode_json()));
+}
+
+#[test]
+fn update_cleans_up_a_legacy_project_plugin_uri_of_a_vanished_bundle() {
+    let env = legacy_project_uri();
+    fs::remove_file(&env.bundle).unwrap();
+    env.run(&["update", "--project", "--yes", "--quiet"])
+        .success()
+        .stderr("");
+    assert!(!has_uri(&env.opencode_json()));
+}
+
+fn legacy_project_uri() -> Env {
+    let env = Env::new(&format!("plugin_uri: \"{URI}\""), "v2.1.4");
+    env.add().success();
+    let mut lock = env.lock();
+    assert_eq!(
+        lock["plugins"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("config_write"),
+        Some(serde_json::Value::Bool(true))
+    );
+    fs::write(env.project.join(".upskill-lock.json"), lock.to_string()).unwrap();
+    env.clear_log();
+    env
 }
 
 #[cfg(unix)]
@@ -519,6 +591,145 @@ fn module_plugin_installs_with_plugin_add_and_doctor_uses_plugin_list() {
         "{}",
         env.log()
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn doctor_checks_the_global_config_for_a_project_module_plugin() {
+    let env = Env::with_versioned_module();
+    let registry = env.bundle.parent().unwrap().to_str().unwrap();
+    env.run_with_xdg(&["add", registry, "oc", "--project"])
+        .success();
+    let global_config = env.home.join("xdg/opencode/opencode.json");
+    let config = read_json(&global_config);
+    assert_eq!(config["plugins"], serde_json::json!([VERSIONED_MODULE]));
+    env.run_with_xdg(&["doctor", "--project"]).code(0);
+
+    // A different version does not satisfy the recorded module.
+    fs::write(&global_config, format!(r#"{{"plugins":["{MODULE}"]}}"#)).unwrap();
+    env.write_opencode_json(&serde_json::json!({ "plugins": [MODULE] }));
+    let out = env.run_with_xdg(&["doctor", "--project"]).code(1);
+    assert!(stdout(&out).contains("plugin superpowers (opencode)"));
+}
+
+#[cfg(unix)]
+#[test]
+fn removing_a_project_module_keeps_both_configs_and_reports_it_even_when_quiet() {
+    let env = Env::with_versioned_module();
+    let registry = env.bundle.parent().unwrap().to_str().unwrap();
+    env.run_with_xdg(&["add", registry, "oc", "--project"])
+        .success();
+    let global = env.home.join("xdg/opencode/opencode.json");
+    let project = env.project.join("opencode.json");
+    let before = fs::read(&global).unwrap();
+    let project_before = format!(r#"{{"plugins":["{MODULE}"]}}"#);
+    fs::write(&project, &project_before).unwrap();
+
+    let out = env
+        .run_with_xdg(&["remove", "alpha", "--project", "--quiet"])
+        .success()
+        .stdout("");
+    assert_eq!(
+        stderr(&out).trim(),
+        format!(
+            "opencode plugin {VERSIONED_MODULE} stays in the global opencode config; run `opencode plugin remove {VERSIONED_MODULE}` if no other project uses it"
+        )
+    );
+    assert_eq!(fs::read(&global).unwrap(), before);
+    assert_eq!(fs::read_to_string(&project).unwrap(), project_before);
+    assert!(env.lock().get("plugins").is_none());
+
+    // Both global cleanup paths remove the exact identifier from both keys.
+    for command in ["remove", "update"] {
+        env.run_with_xdg(&["add", registry, "oc", "--global"])
+            .success();
+        let modules = serde_json::json!([VERSIONED_MODULE, MODULE]);
+        let config = serde_json::json!({ "plugin": modules, "plugins": modules });
+        fs::write(&global, config.to_string()).unwrap();
+        env.run_with_xdg(&["doctor", "--global"]).code(0);
+        if command == "remove" {
+            env.run_with_xdg(&["remove", "alpha", "--global"]).success();
+        } else {
+            fs::remove_file(&env.bundle).unwrap();
+            env.run_with_xdg(&["update", "--yes", "--global"]).success();
+        }
+        let config = read_json(&global);
+        assert_eq!(config["plugin"], serde_json::json!([MODULE]), "{command}");
+        assert_eq!(config["plugins"], serde_json::json!([MODULE]), "{command}");
+        assert_eq!(
+            fs::read_to_string(&project).unwrap(),
+            project_before,
+            "{command}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn removing_a_project_module_omits_the_notice_when_only_another_version_is_listed() {
+    let env = Env::with_versioned_module();
+    let registry = env.bundle.parent().unwrap().to_str().unwrap();
+    env.run_with_xdg(&["add", registry, "oc", "--project"])
+        .success();
+    let global = env.home.join("xdg/opencode/opencode.json");
+    let config = format!(r#"{{"plugins":["{MODULE}"]}}"#);
+    fs::write(&global, &config).unwrap();
+
+    env.run_with_xdg(&["remove", "alpha", "--project", "--quiet"])
+        .success()
+        .stderr("");
+    assert_eq!(fs::read_to_string(&global).unwrap(), config);
+}
+
+#[cfg(unix)]
+#[test]
+fn update_reports_a_project_module_kept_after_its_bundle_vanishes() {
+    let env = Env::with_versioned_module();
+    let registry = env.bundle.parent().unwrap().to_str().unwrap();
+    env.run_with_xdg(&["add", registry, "oc", "--project"])
+        .success();
+    let global = env.home.join("xdg/opencode/opencode.json");
+    let config = fs::read(&global).unwrap();
+    fs::remove_file(&env.bundle).unwrap();
+
+    let out = env
+        .run_with_xdg(&["update", "--yes", "--project", "--quiet"])
+        .success()
+        .stdout("");
+    assert_eq!(
+        stderr(&out).trim(),
+        format!(
+            "opencode plugin {VERSIONED_MODULE} stays in the global opencode config; run `opencode plugin remove {VERSIONED_MODULE}` if no other project uses it"
+        )
+    );
+    assert_eq!(fs::read(&global).unwrap(), config);
+    assert!(env.lock().get("plugins").is_none());
+}
+
+#[cfg(unix)]
+#[test]
+fn update_reports_a_project_module_kept_after_its_bundle_is_no_longer_required() {
+    let env = Env::with_versioned_module();
+    let registry = env.bundle.parent().unwrap();
+    write_registry_skill(registry, "beta");
+    let top = registry.join("top.bundle.yaml");
+    let manifest =
+        "schema: 1\nname: top\ndescription: root bundle.\nitems:\n  skills:\n    - beta\n";
+    fs::write(&top, format!("{manifest}requires:\n  - {{ name: oc }}\n")).unwrap();
+    env.run_with_xdg(&["add", registry.to_str().unwrap(), "top", "--project"])
+        .success();
+    assert_eq!(env.lock()["plugins"][0]["identifier"], VERSIONED_MODULE);
+    let global = env.home.join("xdg/opencode/opencode.json");
+    let config = fs::read(&global).unwrap();
+    fs::write(&top, manifest).unwrap();
+
+    env.run_with_xdg(&["update", "--yes", "--project", "--quiet"])
+        .success()
+        .stderr(predicates::str::contains(format!(
+            "opencode plugin {VERSIONED_MODULE} stays in the global opencode config"
+        )));
+    assert!(env.lock().get("plugins").is_none());
+    assert_eq!(fs::read(&global).unwrap(), config);
 }
 
 #[cfg(unix)]

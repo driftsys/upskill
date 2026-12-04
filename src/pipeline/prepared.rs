@@ -1298,6 +1298,17 @@ impl PreparedInstall {
             local_source: _,
             _tmp_guard,
         } = self;
+        let source = super::source_key(&label);
+        let is_excluded = |item: &LockedItem| {
+            let name = item.source_name.as_ref().unwrap_or(&item.name);
+            commit.own_excludes.contains(name)
+                && !requested.contains(name)
+                && (options.kinds.is_empty() || options.kinds.contains(&item.kind))
+                && super::source_key(&item.source) == source
+        };
+        if !commit.own_excludes.is_empty() {
+            super::lifecycle::check_excluded_files(target, &lock, is_excluded)?;
+        }
         let outcome = apply::execute_plan(
             target,
             &mut lock,
@@ -1514,14 +1525,6 @@ impl PreparedInstall {
                     !(commit.interrupted)(),
                     "interrupted before applying exclusions"
                 );
-                let source = super::source_key(&label);
-                let is_excluded = |item: &LockedItem| {
-                    let name = item.source_name.as_ref().unwrap_or(&item.name);
-                    commit.own_excludes.contains(name)
-                        && !requested.contains(name)
-                        && (options.kinds.is_empty() || options.kinds.contains(&item.kind))
-                        && super::source_key(&item.source) == source
-                };
                 // Use the ownership records after applying the plan so a file
                 // transferred to another item is no longer an exclusion target.
                 super::lifecycle::stage_excluded_files(

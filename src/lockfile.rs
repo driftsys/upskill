@@ -208,9 +208,9 @@ pub struct LockedPlugin {
     /// - vscode: `"<extension-id>"`
     /// - opencode: `"<module>"`
     pub identifier: String,
-    /// Install scope, `"project"` or `"user"`. It selects the Claude Code install
-    /// scope only; the opencode config file comes from the scope of the
-    /// lockfile that holds the entry.
+    /// Install scope, `"project"` or `"user"`. It selects the Claude Code scope.
+    /// opencode config writes use the lockfile scope and CLI-installed opencode
+    /// modules use the global config.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scope: Option<String>,
     /// Bundle that declared this plugin.
