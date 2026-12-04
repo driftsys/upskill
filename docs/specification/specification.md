@@ -394,18 +394,22 @@ the authentication is refused, or a local-path source whose path does not exist)
 is skipped, also when the source of a cross-source dependency that it requires
 cannot be fetched: none of its files is written, and its lockfile entries do not
 change, except the `files` record that the adoption of a `schema: 1` lockfile
-writes for every entry (see below); `update` prints on stderr, in every mode and
-also with `--quiet`, one line that names the source label, says that the source
-could not be fetched and was skipped, and gives the cause, and the other sources
-are handled. A prepared source whose plan would write an item that the lockfile
-records from a skipped source is skipped too, with a line that names its label,
-says that it was skipped (not that it could not be fetched), and names the item
-and the skipped source that the item comes from; this repeats until no further
-source is skipped. The run then exits with code 1, also when every other source
-was applied and in a dry run. After an interrupt, the prepare step fetches no
-further source and records no further skip, and the run exits with code 130; the
-lines of the sources skipped before the interrupt are still printed. Any other
-error in the prepare step stops the run before any source is applied. Then
+writes for every entry (see below). In every mode and with `--quiet`, `update`
+prints a diagnostic on stderr that names the source label, says that the source
+could not be fetched and was skipped, and gives the cause. It omits blank
+continuation lines and indents each remaining continuation line by two spaces. A
+prepared source whose plan would write an item that the lockfile records from a
+skipped source is skipped too. Its diagnostic names the source label, says that
+it was skipped, and names the required item and the skipped source that the item
+comes from. This repeats until no further source is skipped. In a terminal run
+without `--yes` or `--dry-run`, the diagnostics appear after all skip verdicts
+are known and before the first source block or question. In the other modes they
+follow the update report. If a step fails, any skip diagnostics still pending
+appear before the error. `update` handles the other sources and exits with code
+1, including in a dry run. After an interrupt, the prepare step fetches no
+further source and records no further skip, and the run exits with code 130. The
+diagnostics for sources skipped before the interrupt are still printed. Any
+other error in the prepare step stops the run before any source is applied. Then
 `update` handles the sources one at a time, sorted by source label. For each
 source it computes a preview from the fetched content, the files on disk and the
 lockfile, just before the source is applied. A preview **changes something**
@@ -438,29 +442,31 @@ changes.
   `n`, `no`, an empty line or any other text does not apply it and continues;
   `q` or `quit` (any letter case), end of input or a read error does not apply
   it and stops the run, and earlier sources stay applied. Ctrl-C at the question
-  exits with code 130 at once, and earlier sources stay applied; Ctrl-C during
-  the apply of a source stops the run before the next source, with code 130. A
-  source whose preview changes nothing is not applied and asks nothing. The
-  apply decides again from the disk. After an applied source, `update` prints a
-  result line with the non-zero counts of `<n> updated`,
-  `<n> moved to the current layout`, `<n> completed`, `<n> removed`,
-  `<n> skipped`, `<n> modified file(s) kept` and `<n> file(s) changed`, or
-  `applied`; the counts include a dependency from another source that the apply
-  updated, moved, completed or skipped. After the last source it prints
-  `Updated <n> of <m> item(s) from <a> of <s> source(s).`: `<n>` is the number
-  of items that the run updated, moved, completed or removed, also as a
-  dependency of another source, and `<m>` is the number of items that the run
-  covers (the lockfile entries that the run selects, which are all entries or
-  with names only the named entries, also of skipped sources and of sources not
-  examined after `q`, and the items that the plans of the sources that were
-  fetched and not skipped install). Each item, by kind and installed name, is
-  counted once in `<n>` and in `<m>`, and `<m>` does not depend on where the run
-  stops. The line is followed by `<k> source(s) not applied.` when a source with
-  changes was not applied, by `<u> source(s) skipped.` when sources were
-  skipped, for either cause, and by `Stopped; <r> source(s) not examined.` or
-  `Stopped.` after `q` or end of input; then
-  `Changed <n> file(s) written or deleted` when no item was updated, moved,
-  completed or removed but files were written or deleted, followed by the
+  exits with code 130 at once and omits the closing summary. Earlier sources
+  stay applied. Ctrl-C during the apply of a source stops the run before the
+  next source, with code 130. A source whose preview changes nothing is not
+  applied and asks nothing. The apply decides again from the disk. After an
+  applied source, `update` prints a result line with the non-zero counts of
+  `<n> updated`, `<n> moved to the current layout`, `<n> completed`,
+  `<n> removed`, `<n> skipped`, `<n> modified file(s) kept` and
+  `<n> file(s) changed`, or `applied`; the counts include a dependency from
+  another source that the apply updated, moved, completed or skipped. After the
+  last source it prints `Updated <n> of <m> item(s) from <a> of <s> source(s).`:
+  `<n>` is the number of items that the run updated, moved, completed or
+  removed, also as a dependency of another source, and `<m>` is the number of
+  items that the run covers (the lockfile entries that the run selects, which
+  are all entries or with names only the named entries, also of skipped sources
+  and of sources not examined after `q`, and the items that the plans of the
+  sources that were fetched and not skipped install). Each item, by kind and
+  installed name, is counted once in `<n>` and in `<m>`, and `<m>` does not
+  depend on where the run stops. The line is followed by
+  `<k> source(s) not applied.` when a source with changes was not applied, by
+  `<u> source(s) skipped.` when sources were skipped, for either cause, and by
+  `Stopped; <r> source(s) not examined.` or `Stopped.` when a preview stops the
+  run. This happens after `q`, end of input or a read error, or when a preview
+  detects an interrupt, including one during the preceding apply. The summary is
+  followed by `Changed <n> file(s) written or deleted` when no item was updated,
+  moved, completed or removed but files were written or deleted, followed by the
   affected paths, one indented path per line. It prints
   `everything is up to date — nothing to do` instead when no source was applied,
   no source with changes was declined, no file was kept with a note, no item was
@@ -478,10 +484,12 @@ changes.
   Without `--quiet`, a terminal run prints no `skipped` line.
 - **`--yes`, or stdin is not a terminal.** Every source is applied without a
   question, also a source whose preview changes nothing, so its plugin and MCP
-  steps run unless the source has a kind restriction, which skips both steps.
-  `update` prints `Updated <n> of <m> item(s)` and one status line per item when
-  an item changed or was skipped, files were written or deleted, a vanished
-  bundle record was dropped, or a source was skipped (a run whose only output is
+  steps run unless the source has a kind restriction, which skips both steps. An
+  interrupt during the apply of one source stops the run before the next source
+  is applied and exits with code 130. `update` prints
+  `Updated <n> of <m> item(s)` and one status line per item when an item changed
+  or was skipped, files were written or deleted, a vanished bundle record was
+  dropped, or a source was skipped (a run whose only output is
   `kept modified file` notes prints nothing on stdout), and reports a completed
   interrupted item as `completed — interrupted before`. `<n>` and `<m>` have the
   meaning of the terminal summary above; `<m>` can be larger than the number of

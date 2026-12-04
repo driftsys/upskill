@@ -501,17 +501,20 @@ fails, or a local-path source no longer exists), or whose cross-source
 dependency source cannot be fetched, is skipped: none of its files is written
 and its lockfile entries do not change, except the `files` record that the
 adoption of a `schema: 1` lockfile writes for every entry. A source that would
-write an item of a skipped source is skipped too. `update` prints on stderr one
-line per skipped source, also when a later step fails and also with `--quiet`.
-The line names the label of the source. For a source that could not be fetched
-it says that the source could not be fetched and was skipped, and gives the
-cause. For a source that requires an item of a skipped source it says only that
-the source was skipped, and names the item and the skipped source that the item
-comes from. Then `update` handles the other sources, and it exits with code 1.
-Each lockfile entry of the skipped source that the run selected is counted in
-the closing summary of a terminal run, and has a status line in the item list of
-a run with `--yes` or without a terminal. For a source that could not be
-fetched, the status line is:
+write an item of a skipped source is skipped too. `update` reports each skipped
+source on stderr, including with `--quiet`. For a source that could not be
+fetched, the diagnostic names the source label, says that it could not be
+fetched and was skipped, and gives the cause. It omits blank continuation lines
+and indents each remaining continuation line by two spaces. For a source that
+requires an item of a skipped source, the diagnostic names the source label, the
+required item and the skipped source that the item comes from. In a terminal run
+without `--yes` or `--dry-run`, the diagnostics appear before the first source
+block or question. In the other modes they follow the update report. If a step
+fails, any skip diagnostics still pending appear before the error. `update`
+handles the other sources and exits with code 1. Each lockfile entry of the
+skipped source that the run selected is counted in the closing summary of a
+terminal run, and has a status line in the item list of a run with `--yes` or
+without a terminal. For a source that could not be fetched, the status line is:
 
 ```text
 skipped — source not reachable
@@ -540,6 +543,9 @@ sources applied before it. The modes differ in what they do with the preview:
 | Terminal, no `--yes`                | Prints one block per source. Asks `Apply? [y/N/q]` for each source whose preview changes something. Applies the source only on `y` or `yes`.                           |
 | `--yes`, or stdin is not a terminal | Prints no block and asks nothing. Applies every source, also a source whose preview changes nothing.                                                                   |
 | `--dry-run`                         | Prints one block per source. Asks nothing, applies nothing, and does not adopt a `schema: 1` lockfile. Exits with code 0 when no step fails and no source was skipped. |
+
+With `--yes` or without a terminal, an interrupt during the apply of one source
+stops the run before the next source is applied and exits with code 130.
 
 A terminal run looks like this:
 
@@ -619,15 +625,19 @@ summary is followed by `<k> source(s) not applied.` when a source with changes
 was not applied, by `<u> source(s) skipped.` when sources were skipped, for
 either cause (the item count `<m>` includes the items of these sources), and by
 `Stopped; <r> source(s) not examined.` (or `Stopped.` when no source remained)
-after `q` or end of input. When no item was updated, moved, completed or removed
-but files were written or deleted (for example the files of a client that the
-flags no longer select), the summary is followed by
-`Changed <n> file(s) written or deleted` and an indented list of the paths, one
-per line. The line `everything is up to date — nothing to do` replaces the
-summary when no source was applied, no source with changes was declined, no file
-was kept with a note, and no item or source was skipped, provided no paths were
-recorded by a `schema: 1` adoption. When only the adoption records paths, the
-run prints the adoption notice and omits the closing summary.
+when a preview stops the run. This happens after `q`, end of input or a read
+error, or when a preview detects an interrupt, including one during the
+preceding apply. An interrupt exits with code 130. Ctrl-C while waiting for an
+answer exits immediately with code 130 and omits the closing summary. When no
+item was updated, moved, completed or removed but files were written or deleted
+(for example the files of a client that the flags no longer select), the summary
+is followed by `Changed <n> file(s) written or deleted` and an indented list of
+the paths, one per line. The line `everything is up to date — nothing to do`
+replaces the summary when no source was applied, no source with changes was
+declined, no file was kept with a note, and no item or source was skipped,
+provided no paths were recorded by a `schema: 1` adoption. When only the
+adoption records paths, the run prints the adoption notice and omits the closing
+summary.
 
 A terminal run exits with code 1 when an item is skipped in a source that was
 applied or in a source whose preview changes nothing, when a source could not be

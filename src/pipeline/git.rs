@@ -9,7 +9,9 @@
 //! through those same git mechanisms rather than an env-var token.
 
 use anyhow::{Context, Result, anyhow};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 use super::{InstallReport, install_from_local_path};
 use crate::fetch;
@@ -103,14 +105,58 @@ fn repo_display_parts(url: &str) -> (&str, &str) {
     url.rsplit_once('/').unwrap_or(("", url))
 }
 
+static TEMPORARY_CLONES: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+
+/// Owns the temporary directory of a fetched git source and removes it on drop.
+#[derive(Debug)]
+pub struct TemporaryClone(PathBuf);
+
+impl TemporaryClone {
+    pub(super) fn new() -> std::io::Result<Self> {
+        let dir = tempfile::tempdir()?.keep();
+        TEMPORARY_CLONES
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(dir.clone());
+        Ok(Self(dir))
+    }
+
+    /// The temporary directory containing the clone.
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TemporaryClone {
+    fn drop(&mut self) {
+        let mut clones = TEMPORARY_CLONES
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let _ = std::fs::remove_dir_all(self.path());
+        clones.remove(self.path());
+    }
+}
+
+/// Removes all registered temporary clone directories and ignores errors.
+///
+/// Call before exiting the process while clone guards are still live.
+pub fn remove_temporary_clones() {
+    let clones = TEMPORARY_CLONES
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    for path in clones.iter() {
+        let _ = std::fs::remove_dir_all(path);
+    }
+}
+
 /// The result of [`fetch_ssot`].
 pub struct FetchedSource {
     /// The on-disk SSOT root that callers walk for `skills/`, `rules/`,
     /// `agents/` subdirectories.
     pub root: PathBuf,
-    /// `Some(TempDir)` for git sources (drop cleans up the clone) and `None`
+    /// The clone guard for git sources and `None`
     /// for local-path sources.
-    pub guard: Option<tempfile::TempDir>,
+    pub guard: Option<TemporaryClone>,
     /// The commit that the clone resolved to (`git rev-parse HEAD`); `None`
     /// for a local path source.
     pub commit: Option<String>,
@@ -169,7 +215,7 @@ fn clone_to_tempdir(
     owner: &str,
     name: &str,
 ) -> Result<FetchedSource> {
-    let tmp = tempfile::tempdir().context("create temp dir for clone")?;
+    let tmp = TemporaryClone::new().context("create temp dir for clone")?;
     // A failed clone is a [`FetchFailed`], so that `update` can skip the
     // source. The text is unchanged.
     let fetch_failed = |e: String| {

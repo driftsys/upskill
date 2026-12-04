@@ -10,9 +10,9 @@ use super::ignore::filter_ignored;
 use crate::model::{Command, Hook};
 use crate::parse::frontmatter;
 
-use super::ItemKind;
 use super::install::{install_from_local_path_selective, resolve_bundle_closure, source_mode};
 use super::plan::PlanNames;
+use super::{ItemKind, TemporaryClone};
 use crate::generate::Client;
 use crate::scope::Scope;
 use crate::select::{ClientSelection, SelectedClient};
@@ -142,7 +142,7 @@ pub struct BundleOutput {
     /// Hooks in closure order, then in each bundle list order.
     pub hooks: Vec<BundleHook>,
     /// Keep fetched sources alive until pack has read their hooks.
-    _source_guards: Vec<tempfile::TempDir>,
+    _source_guards: Vec<TemporaryClone>,
     /// Names of the rules that generate output for the client, sorted.
     pub rules: Vec<String>,
 }

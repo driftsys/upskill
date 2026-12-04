@@ -985,6 +985,10 @@ pub struct SourceResult {
 /// and it receives the result of each applied source. `update` never reads
 /// input and never prints; the observer does.
 pub trait UpdateObserver {
+    /// Called once with the non-empty list of skipped sources after all skip
+    /// verdicts are known and before any source preview is passed to the observer.
+    fn skipped_sources(&mut self, _sources: &[SkippedSource]) {}
+
     /// Called once per source, after its preview and before any write of
     /// it. With a dry run, the decision is ignored.
     fn preview(&mut self, preview: &SourcePreview) -> SourceDecision;

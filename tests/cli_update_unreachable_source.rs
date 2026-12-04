@@ -252,6 +252,28 @@ fn update_without_a_terminal_and_without_yes_skips_the_source() {
 }
 
 #[test]
+fn update_indents_multiline_clone_errors_and_omits_blank_lines() {
+    let e = stage_two_sources_one_unreachable();
+    let out = run(&e, &["update", "--project", "--yes", "--quiet"]);
+
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    let err = stderr(&out);
+    let skip = format!("error: source `{OTHER_REMOTE}` could not be fetched and was skipped:");
+    let mut lines = err.lines().skip_while(|line| !line.starts_with(&skip));
+    assert!(lines.next().is_some(), "{err}");
+    let continuation: Vec<_> = lines.collect();
+    assert!(
+        continuation.iter().any(|line| !line.trim().is_empty()),
+        "expected a multiline clone error: {err}"
+    );
+    assert!(
+        continuation.iter().all(|line| line.starts_with("  ")),
+        "{err}"
+    );
+    assert!(err.lines().all(|line| !line.trim().is_empty()), "{err}");
+}
+
+#[test]
 fn update_quiet_still_reports_the_skipped_source() {
     let e = stage_two_sources_one_unreachable();
     let out = run(&e, &["update", "--project", "--yes", "--quiet"]);

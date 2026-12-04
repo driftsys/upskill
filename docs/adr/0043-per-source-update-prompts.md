@@ -126,8 +126,9 @@ failed until `update --force`.
 5. **`--yes` applies every source.** With `--yes`, or when stdin is not a
    terminal, every source is applied without a question, also a source whose
    preview changes nothing. Its plugin and MCP steps run unless the source has a
-   kind restriction, which skips both steps. `--dry-run` prints the same blocks
-   and applies nothing.
+   kind restriction, which skips both steps. An interrupt during the apply of
+   one source stops the run before the next source is applied and exits with
+   code 130. `--dry-run` prints the same blocks and applies nothing.
 6. **A `schema: 1` lockfile is adopted once per run, without a question**, after
    every source that was not skipped (because it could not be fetched, or
    because it requires an item of a skipped source) passed the checks of the
