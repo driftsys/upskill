@@ -636,8 +636,9 @@ was not fetched, only the existing entrypoint of each item and client is
 recorded. An item from a local-path source can still get a full plan (§4). No
 other field of a skipped entry changes and none of its files is written. When
 every source is skipped, nothing is adopted. When a later step fails after a
-source was skipped, the line of the skipped source is still printed, before the
-error.
+source was skipped, the diagnostic of the skipped source is still printed,
+before the error, unless a terminal run already printed it before the first
+block.
 
 `update` reports the command items (`items.commands`), hook items
 (`items.hooks`) and LSP servers of every bundle it prepares in the same skip

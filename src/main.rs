@@ -221,7 +221,8 @@ fn print_error(err: impl std::fmt::Display) {
 /// cause last), as the `:#` formatter does. The marker layers are left out:
 /// the adoption context of `AdoptedBeforeFailure` (`print_adoption_after_error`
 /// prints the adoption notice instead) and the context of
-/// `SkippedBeforeFailure` (the skip lines are printed instead).
+/// `SkippedBeforeFailure` (the skip lines are printed instead, unless the
+/// terminal observer already printed them).
 fn print_error_chain(err: &anyhow::Error) {
     eprintln!("{} {}", style::error_label("error:"), error_chain_text(err));
 }
@@ -1595,6 +1596,7 @@ struct TerminalObserver {
     blocks: usize,
     /// True after the adoption notice was printed.
     notice_printed: bool,
+    /// True after the skipped-source lines were printed.
     skipped_sources_printed: bool,
 }
 
@@ -1620,6 +1622,14 @@ impl UpdateObserver for TerminalObserver {
         if !preview.has_changes() {
             return SourceDecision::Skip;
         }
+        // The flag is set before the question is printed, so that an
+        // interrupt after the question is visible always exits at once.
+        WAITING_FOR_ANSWER.store(true, Ordering::SeqCst);
+        // An interrupt received before the flag was set did not exit.
+        if was_interrupted() {
+            WAITING_FOR_ANSWER.store(false, Ordering::SeqCst);
+            return SourceDecision::Stop;
+        }
         if style::is_quiet() {
             eprint!("Apply changes from {}? [y/N/q] ", preview.source);
         } else {
@@ -1627,12 +1637,6 @@ impl UpdateObserver for TerminalObserver {
         }
         let _ = std::io::stderr().flush();
         let mut line = String::new();
-        WAITING_FOR_ANSWER.store(true, Ordering::SeqCst);
-        // An interrupt received before the flag was set did not exit.
-        if was_interrupted() {
-            WAITING_FOR_ANSWER.store(false, Ordering::SeqCst);
-            return SourceDecision::Stop;
-        }
         let read = std::io::stdin().lock().read_line(&mut line);
         WAITING_FOR_ANSWER.store(false, Ordering::SeqCst);
         if was_interrupted() {

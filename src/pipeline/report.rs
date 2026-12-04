@@ -217,7 +217,8 @@ impl std::error::Error for UnknownExclude {}
 
 /// Error context attached, as the outermost layer, when `update` fails after
 /// it skipped sources (for either [`SkipCause`]), so that `main.rs` can print
-/// the skip lines on the error path too.
+/// the skip lines on the error path too, unless the observer already printed
+/// them.
 #[derive(Debug, Clone)]
 pub struct SkippedBeforeFailure {
     pub sources: Vec<SkippedSource>,

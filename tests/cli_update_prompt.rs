@@ -295,6 +295,8 @@ fn interrupt_at_the_question_removes_the_temporary_clone() {
 
     assert_eq!(result["returncode"], 130, "{result}");
     assert!(stdout(&result).contains(QUESTION), "{result}");
+    // The handler exited at the question; the run did not unwind normally.
+    assert!(!stdout(&result).contains("cleaning up"), "{result}");
     let remaining: Vec<_> = fs::read_dir(&clone_dir)
         .unwrap()
         .map(|entry| entry.unwrap().file_name())

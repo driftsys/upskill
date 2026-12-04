@@ -154,8 +154,7 @@ pub struct FetchedSource {
     /// The on-disk SSOT root that callers walk for `skills/`, `rules/`,
     /// `agents/` subdirectories.
     pub root: PathBuf,
-    /// The clone guard for git sources and `None`
-    /// for local-path sources.
+    /// The clone guard for a git source; `None` for a local-path source.
     pub guard: Option<TemporaryClone>,
     /// The commit that the clone resolved to (`git rev-parse HEAD`); `None`
     /// for a local path source.
