@@ -902,6 +902,14 @@ impl UpdateReport {
     }
 }
 
+/// A bundle record change or a plugin or MCP server without a lockfile record.
+#[derive(Debug, Clone)]
+pub enum PreviewBundleChange {
+    RecordBundle { name: String },
+    InstallPlugin { name: String, client: &'static str },
+    AddMcpServer { name: String, client: &'static str },
+}
+
 /// What applying one source of `update` would do now, computed after the
 /// fetch of the source and before any write of it.
 #[derive(Debug, Clone)]
@@ -917,6 +925,9 @@ pub struct SourcePreview {
     pub kept_notes: Vec<PathBuf>,
     /// Hand-shake files that applying the source would create or change.
     pub handshake: Vec<PathBuf>,
+    /// Bundle record writes and unrecorded plugin or MCP registrations
+    /// from the bundles resolved for this source.
+    pub bundle_changes: Vec<PreviewBundleChange>,
     /// Paths adopted from a `schema: 1` lockfile just before this preview.
     pub adopted: Option<Vec<String>>,
     /// Recorded bundles of this source that the source no longer holds and
@@ -934,9 +945,10 @@ impl SourcePreview {
     /// True exactly when a commit would write or delete a file or change an
     /// item record: an item has a non-empty `write`, `delete` or `forced`,
     /// or its action is `Complete` or `Remove`, or it is `record_only`; or a
-    /// hand-shake file would be created or changed; or a vanished bundle
-    /// record would be dropped. A `Skip` item and a
-    /// note in `kept_notes` are not changes. The write of a new source commit
+    /// hand-shake file would be created or changed; or a bundle record would
+    /// be written or dropped; or a plugin or MCP server has no record.
+    /// A `Skip` item and a note in `kept_notes` are not changes.
+    /// The write of a new source commit
     /// to the lockfile entries of a source without changes (except the entries of
     /// skipped items) is not a change.
     pub fn has_changes(&self) -> bool {
@@ -947,6 +959,7 @@ impl SourcePreview {
                 || matches!(item.action, PreviewAction::Complete | PreviewAction::Remove)
                 || item.record_only
         }) || !self.handshake.is_empty()
+            || !self.bundle_changes.is_empty()
             || !self.vanished_bundles.is_empty()
     }
 }
@@ -1101,6 +1114,7 @@ mod tests {
             kept_notes: Vec::new(),
             handshake: Vec::new(),
             adopted: None,
+            bundle_changes: Vec::new(),
             vanished_bundles: Vec::new(),
         };
         assert!(!preview.has_changes());
