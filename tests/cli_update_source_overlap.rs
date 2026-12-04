@@ -739,6 +739,45 @@ fn add_refuses_output_that_contains_the_source_of_another_installed_item() {
 }
 
 #[test]
+fn add_checks_exclusion_deletions_before_updating_a_sibling() {
+    let (tmp, home, proj, outer) = stage_layout(ISSUE);
+    write_skill(&outer.join("other"), "other", "Changed sibling");
+    let before = files_under(tmp.path());
+    common::upskill_cmd(&home)
+        .current_dir(&proj)
+        .args(["add", "../src-a", "--project", "--claude", "--exclude", "a"])
+        .assert()
+        .code(1)
+        .stderr(predicates::str::contains(
+            "removing skill 'a' would delete the source of skill 'y'",
+        ));
+    assert_eq!(files_under(tmp.path()), before);
+}
+
+#[cfg(unix)]
+#[test]
+fn add_refuses_a_missing_output_below_a_link_into_a_recorded_source() {
+    let (tmp, home, proj, outer) = stage_layout(ISSUE);
+    let inner = proj.join(".agents/skills/a/y");
+    let skills = proj.join(".claude/skills");
+    fs::rename(&skills, skills.with_file_name("previous-skills")).unwrap();
+    std::os::unix::fs::symlink(&inner, &skills).unwrap();
+    write_skill(&outer.join("new"), "new", "New skill");
+    let before = files_under(tmp.path());
+
+    common::upskill_cmd(&home)
+        .current_dir(&proj)
+        .args(["add", "../src-a", "new", "--project", "--claude"])
+        .assert()
+        .code(1)
+        .stderr(predicates::str::contains(
+            "of skill 'new'; installing would delete or overwrite the source",
+        ));
+    assert_eq!(files_under(tmp.path()), before);
+    assert!(!inner.join("new").exists());
+}
+
+#[test]
 fn add_refuses_a_source_item_that_contains_a_recorded_file_of_an_aliased_item() {
     // `a` is installed as `b`, so its OpenCode resource is recorded at
     // `.agents/skills/b/y/SKILL.md`.

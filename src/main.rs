@@ -1011,11 +1011,7 @@ fn run_remove(
             for path in &report.kept_unrecorded {
                 eprintln!("kept unrecorded file: {}", path.display());
             }
-            for module in &report.kept_opencode_modules {
-                eprintln!(
-                    "opencode plugin {module} stays in the global opencode config; run `opencode plugin remove {module}` if no other project uses it"
-                );
-            }
+            print_kept_opencode_modules(&report.kept_opencode_modules);
             EXIT_SUCCESS
         }
         Err(err) => {
@@ -1024,6 +1020,14 @@ fn run_remove(
             print_failure_hints(&err, &at, names);
             EXIT_ERROR
         }
+    }
+}
+
+fn print_kept_opencode_modules(modules: &std::collections::BTreeSet<String>) {
+    for module in modules {
+        eprintln!(
+            "opencode plugin {module} stays in the global opencode config; run `opencode plugin remove {module}` if no other project uses it"
+        );
     }
 }
 
@@ -1246,6 +1250,7 @@ fn run_update(args: UpdateArgs) -> i32 {
             print_plugin_result_list(&report.plugin_results);
             // A dry run writes no file, also not the notice cache.
             if !dry_run {
+                print_kept_opencode_modules(&report.kept_opencode_modules);
                 if let Some(path) = notice_cache_path() {
                     notice::mark_current_in_file(&path, &at.root, &notice::current_items(&report));
                 }

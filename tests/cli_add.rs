@@ -518,7 +518,7 @@ fn add_and_update_explain_a_source_rooted_in_a_client_directory() {
     let lock_path = home.join(".upskill-lock.json");
     let lock_before = fs::read_to_string(&lock_path).unwrap();
     let files_before = snapshot_files(&registry);
-    let root = fs::canonicalize(&registry).unwrap();
+    let root = common::plain_path(fs::canonicalize(&registry).unwrap());
 
     let runs: [&[&str]; 2] = [
         &[
@@ -537,6 +537,11 @@ fn add_and_update_explain_a_source_rooted_in_a_client_directory() {
             .assert()
             .failure();
         let stderr = String::from_utf8(assert.get_output().stderr.clone()).unwrap();
+        let output = root.join("skills").join("wanted");
+        assert!(
+            stderr.contains(&format!("source directory {} overlaps", output.display())),
+            "{args:?}: stderr does not use the canonical source directory: {stderr}"
+        );
         assert!(
             stderr.contains(&format!(
                 "The source root {} contains the output path {}",

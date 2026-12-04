@@ -179,18 +179,19 @@ scope. In the global scope it is `$XDG_CONFIG_HOME/opencode/opencode.json` (when
 absolute) or `~/.config/opencode/opencode.json`. A trial with opencode 2.1.4
 confirmed the second location and not `$HOME/opencode.json`. In the trials of
 issue #581, opencode loaded the `instructions` of the first location; no trial
-tested the plugin or MCP entries there. upskill writes plugin entries to its
-`plugins` array and MCP servers to its `mcp` map. In the global scope it also
-writes, for each rule that is installed for opencode, the absolute path of the
-rule's generated file (`<home>/.agents/rules/<name>/RULE.md`) to its
-`instructions` array, because opencode expands no `**` glob there; `remove`
-deletes the entry, `update` writes the entries of the rules it installs and
-deletes those of rules that left the source, `add` and `update` delete the entry
-of a rule that the lockfile records for other clients than opencode (`remove`
-keeps it), and `doctor` reports a missing entry, such a stale entry, and an
-entry of the same form for a name that the lockfile does not record, which
-upskill keeps ([ADR-0008](docs/adr/0008-plugin-install-shellout.md), issue
-#581).
+tested MCP entries there. upskill writes `plugin_uri` entries to the `plugins`
+array and MCP servers to the `mcp` map of the scope's config. In opencode 2.1.4,
+`opencode plugin add` writes the exact `module` argument to the global config's
+`plugins` array in both scopes. In the global scope upskill also writes, for
+each rule that is installed for opencode, the absolute path of the rule's
+generated file (`<home>/.agents/rules/<name>/RULE.md`) to its `instructions`
+array, because opencode expands no `**` glob there; `remove` deletes the entry,
+`update` writes the entries of the rules it installs and deletes those of rules
+that left the source, `add` and `update` delete the entry of a rule that the
+lockfile records for other clients than opencode (`remove` keeps it), and
+`doctor` reports a missing entry, such a stale entry, and an entry of the same
+form for a name that the lockfile does not record, which upskill keeps
+([ADR-0008](docs/adr/0008-plugin-install-shellout.md), issue #581).
 
 Without a scope flag, `add` stops outside a git repo (exit 2); `update`,
 `remove` and `remove-mcp` use the global scope there; `list`, `doctor`,
@@ -236,6 +237,8 @@ nonempty. It fetches no content.
 - `https://<host>/<path>[...]` — any other https git host (GitLab including
   self-hosted and subgroups, Bitbucket, Gitea, …)
 - `.`, `./path`, `../path`, `/abs/path`, `~/path` — local paths
+- Windows only, `.\path`, `..\path`, `\\?\C:\path`, and
+  `\\?\UNC\server\share\path` — local paths
 
 ### Authentication
 

@@ -26,12 +26,41 @@ fn strip_windows_verbatim_prefix(path: &str) -> std::borrow::Cow<'_, str> {
     if let Some(unc) = path.strip_prefix(r"\\?\UNC\") {
         return format!(r"\\{unc}").into();
     }
-    path.strip_prefix(r"\\?\").unwrap_or(path).into()
+    let tail = path.strip_prefix(r"\\?\").unwrap_or(path);
+    match tail.as_bytes() {
+        [letter, b':', b'\\', ..] if letter.is_ascii_alphabetic() => tail.into(),
+        _ => path.into(),
+    }
 }
 
-/// Use ordinary Windows path spelling when reporting an overlap. Keep the
-/// original paths for filesystem comparisons and operations.
+/// Resolve existing path components, retaining any suffix that does not
+/// exist yet.
+fn canonical_with_missing_suffix(path: &Path) -> PathBuf {
+    for ancestor in path.ancestors() {
+        let existing = if ancestor.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            ancestor
+        };
+        if let Ok(canonical) = fs::canonicalize(existing) {
+            let suffix = path.strip_prefix(ancestor).expect("ancestor is a prefix");
+            return if suffix.as_os_str().is_empty() {
+                canonical
+            } else {
+                canonical.join(suffix)
+            };
+        }
+    }
+    path.to_path_buf()
+}
+
+/// Report paths in canonical form and use ordinary Windows path spelling
+/// for drive-letter and UNC paths.
 pub(super) fn overlap_path(path: &Path) -> String {
+    display_overlap_path(&canonical_with_missing_suffix(path))
+}
+
+fn display_overlap_path(path: &Path) -> String {
     let path = path.to_string_lossy();
     #[cfg(windows)]
     let path = strip_windows_verbatim_prefix(&path);
@@ -173,11 +202,11 @@ pub(super) fn in_item_layout(kind: ItemKind, name: &str, rel: &str) -> bool {
 /// the per-item paths (the entrypoint and the resource base), not a whole
 /// client output directory. The paths of `at.scope` are checked, and for
 /// [`Scope::Global`] the paths of released versions as well, because an
-/// update deletes the owned files at those paths. Without this check, an item directory such as
-/// `.claude/skills/<name>` inside a source such as `.claude/skills` could be
-/// deleted or overwritten by its own install. A path that
-/// exists is compared in canonical form; a path that does not exist is
-/// compared as given. Every client is checked because the install also
+/// update deletes the owned files at those paths. Without this check, an item
+/// directory such as `.claude/skills/<name>` inside a source such as
+/// `.claude/skills` could be deleted or overwritten by its own install.
+/// Existing path components are compared in canonical form, even when the
+/// full path does not exist. Every client is checked because the install also
 /// deletes files of clients that it does not write: the recorded files that
 /// the plan no longer contains, for example those of a client that is no
 /// longer selected (see [`super::apply::apply_plan`]).
@@ -196,7 +225,7 @@ pub(super) fn check_source_outside_outputs(
     source_dir: &Path,
     source_root: &Path,
 ) -> Result<()> {
-    let canonical = |p: &Path| fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let canonical = canonical_with_missing_suffix;
     let source = canonical(source_dir);
     let root = canonical(source_root);
     let target = canonical(&at.root);
@@ -223,8 +252,8 @@ pub(super) fn check_source_outside_outputs(
                             "{prefix} The output path {} under the client directory {} is or \
                              passes through a symbolic link into the source root {}. Remove the \
                              symbolic link, then add the source again",
-                            overlap_path(&link),
-                            overlap_path(&client_dir),
+                            display_overlap_path(&link),
+                            display_overlap_path(&client_dir),
                             overlap_path(&root)
                         );
                     }
@@ -249,15 +278,15 @@ pub(super) fn check_source_outside_outputs(
 }
 
 /// True when `dir` is the same as, or is inside, a path that an install in
-/// `at` writes for `(kind, name)` for any client. Paths are compared in
-/// canonical form when they exist.
+/// `at` writes for `(kind, name)` for any client. Existing path components
+/// are compared in canonical form.
 pub(super) fn is_inside_output_path(
     at: &ScopeRoot,
     kind: ItemKind,
     name: &str,
     dir: &Path,
 ) -> bool {
-    let canonical = |p: &Path| fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let canonical = canonical_with_missing_suffix;
     let dir = canonical(dir);
     let target = canonical(&at.root);
     ALL_CLIENTS.into_iter().any(|client| {
@@ -329,7 +358,7 @@ pub(super) fn check_run_outside_outputs(at: &ScopeRoot, items: &[SourceItem]) ->
             check_source_outside_outputs(at, item.kind, &installed, &item.dir, &item.root)?;
         }
     }
-    let canonical = |p: &Path| fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let canonical = canonical_with_missing_suffix;
     let target = canonical(&at.root);
     let dirs: Vec<PathBuf> = items.iter().map(|item| canonical(&item.dir)).collect();
     for outer in items {
@@ -419,7 +448,7 @@ pub(super) fn find_recorded_overlap<'a>(
     recorded: &'a [RecordedPath],
     items: &'a [SourceItem],
 ) -> Option<(&'a SourceItem, PathBuf, &'a RecordedPath)> {
-    let canonical = |p: &Path| fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let canonical = canonical_with_missing_suffix;
     let target = canonical(target);
     let dirs: Vec<PathBuf> = items.iter().map(|item| canonical(&item.dir)).collect();
     for rec in recorded {
@@ -526,7 +555,7 @@ fn output_inside_root(
     for client in ALL_CLIENTS {
         for rel in rels(client) {
             let given = target.join(&rel);
-            let out = fs::canonicalize(&given).unwrap_or_else(|_| given.clone());
+            let out = canonical_with_missing_suffix(&given);
             if source.starts_with(&out) && out.starts_with(root) {
                 let first = rel.components().next()?;
                 return Some((out, target.join(first), given));
@@ -545,6 +574,10 @@ mod tests {
         for (path, expected) in [
             (r"\\?\C:\skills", r"C:\skills"),
             (r"\\?\UNC\server\share\skills", r"\\server\share\skills"),
+            (
+                r"\\?\Volume{01234567-89ab-cdef-0123-456789abcdef}\skills",
+                r"\\?\Volume{01234567-89ab-cdef-0123-456789abcdef}\skills",
+            ),
             (r"C:\skills", r"C:\skills"),
             (r"\\server\share\skills", r"\\server\share\skills"),
             (r".\skills", r".\skills"),
@@ -556,12 +589,17 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn overlap_path_uses_normal_windows_spelling() {
-        assert_eq!(overlap_path(Path::new(r"\\?\C:\skills")), r"C:\skills");
+        let tmp = tempfile::tempdir().unwrap();
+        let root = fs::canonicalize(tmp.path()).unwrap();
+        let root = root.to_str().unwrap();
+        let plain = strip_windows_verbatim_prefix(root);
+        assert_eq!(overlap_path(tmp.path()), plain);
         assert_eq!(
-            overlap_path(Path::new(r"\\?\UNC\server\share\skills")),
-            r"\\server\share\skills"
+            overlap_path(&tmp.path().join(r"missing\skills")),
+            format!(r"{plain}\missing\skills")
         );
     }
+
     /// A project target with `rel` created as a directory. Returns
     /// `(tmp, target)`.
     fn target_with_dir(rel: &str) -> (tempfile::TempDir, PathBuf) {

@@ -228,29 +228,29 @@ item has no paths in the check, also when it is at its own output path. The
 installed, its paths for every client are compared, and it can cause a refusal
 although nothing would be installed for the item. The error names the item, the
 source directory and the output path, and for an overlap with another item also
-that item. On Windows, the error shows paths without the verbatim prefix. `add`
-fails with exit code 1 before any file or lockfile is changed. `upskill update`
-is refused in the same way, including for recorded aliases. It compares the
-items of all the sources that it reads with each other: every lockfile source of
-the entries that it updates and the dependency sources that it reads for them.
-Each command also protects the item directories of each local source recorded in
-the lockfile that it does not otherwise read, for example the source of the
-bundle that pulled a dependency item into the lockfile. A recorded directory
-source that no longer exists is skipped. For a recorded bundle file, also one
-that no longer exists, both commands protect the items of the same source
-directory that `add` resolves for it (see above); when that directory does not
-exist, nothing is protected for it. A git source is not fetched for this check.
-Such a source that exists but cannot be read as a directory (for example a plain
-file that is not a bundle file) fails the command with exit code 1 and an error
-that names its source label; the error suggests
-`upskill remove --source <label>` only when a lockfile item has that source. The
-refusal comes before any file or lockfile is changed, also with `--force` and
-`--dry-run`. The check also covers every recorded file of an item that `update`
-removes because its source no longer contains it, also a modified file that the
-removal would keep: when the directory of an item of a source that the run
-reads, or of a recorded local-path source, contains such a file, `update` fails
-with exit code 1 and an error that names both items, also with `--force` and
-`--dry-run`.
+that item. On Windows, the error shows canonical paths and removes the verbatim
+prefix from drive-letter and UNC paths. `add` fails with exit code 1 before any
+file or lockfile is changed. `upskill update` is refused in the same way,
+including for recorded aliases. It compares the items of all the sources that it
+reads with each other: every lockfile source of the entries that it updates and
+the dependency sources that it reads for them. Each command also protects the
+item directories of each local source recorded in the lockfile that it does not
+otherwise read, for example the source of the bundle that pulled a dependency
+item into the lockfile. A recorded directory source that no longer exists is
+skipped. For a recorded bundle file, also one that no longer exists, both
+commands protect the items of the same source directory that `add` resolves for
+it (see above); when that directory does not exist, nothing is protected for it.
+A git source is not fetched for this check. Such a source that exists but cannot
+be read as a directory (for example a plain file that is not a bundle file)
+fails the command with exit code 1 and an error that names its source label; the
+error suggests `upskill remove --source <label>` only when a lockfile item has
+that source. The refusal comes before any file or lockfile is changed, also with
+`--force` and `--dry-run`. The check also covers every recorded file of an item
+that `update` removes because its source no longer contains it, also a modified
+file that the removal would keep: when the directory of an item of a source that
+the run reads, or of a recorded local-path source, contains such a file,
+`update` fails with exit code 1 and an error that names both items, also with
+`--force` and `--dry-run`.
 
 `add` also fails with exit code 1, before any change and also with `--force`,
 when an item directory of the source contains a file that the lockfile of the
@@ -738,7 +738,8 @@ member and drops the record. A lockfile entry written before upskill recorded
 `direct` is never direct, so an item that you added by name before that change
 is removed when its bundle vanishes; run `upskill add <source> <item>` again to
 keep it. Add the renamed bundle again with `upskill add <source> <bundle>`. The
-MCP records of the bundle are kept: `upskill doctor` reports them, and
+opencode plugin entries follow the config cleanup rules of `remove`. The MCP
+records of the bundle are kept: `upskill doctor` reports them, and
 `upskill remove-mcp <name>` removes an MCP server. The run reads every directory
 that its walk reaches (the source root and the directories one and two levels
 below it, also hidden ones; every bundle file below the root, outside hidden
@@ -896,13 +897,15 @@ item was modified, `add` removes nothing of the item: its files and its lock
 entry stay, the exclude is recorded, and stderr gets
 `kept — excluded <kind> <name>: <path> was modified` for each modified file. A
 kept item is reported only by these warnings, which `--quiet` still prints, as
-it prints the warning for a temporary file that cannot be deleted. `add` writes
-the planned outputs after saving any pending records, then moves the excluded
-files to temporary names in their own directories. When it removes a global
-opencode rule, it removes that instruction entry in the same config write that
-registers this run's rules. If a move, that config write, or the final lockfile
-save fails, or if `add` handles an interrupt before that save, it restores the
-moved files and any config it changed for the removal. The lockfile retains the
+it prints the warning for a temporary file that cannot be deleted. Before it
+writes anything, `add` refuses an exclusion deletion that overlaps the source
+directory of another installed item that will stay installed. `add` writes the
+planned outputs after saving any pending records, then moves the excluded files
+to temporary names in their own directories. When it removes a global opencode
+rule, it removes that instruction entry in the same config write that registers
+this run's rules. If a move, that config write, or the final lockfile save
+fails, or if `add` handles an interrupt before that save, it restores the moved
+files and any config it changed for the removal. The lockfile retains the
 excluded items and any pending records already saved. An exclusion-only run
 leaves the lockfile unchanged on failure. The final save records the successful
 removals and the completed install together. `add` then deletes the temporary
@@ -1179,10 +1182,14 @@ an item of a bundle, or the source of a bundle with `--source`, deletes the
 installed opencode `plugin_uri` entry of that bundle from the `plugin` and
 `plugins` arrays of the config for the scope. For a `module` plugin,
 `remove --global` deletes the exact module string from both arrays of the global
-config, as does a global `update` that drops the plugin. An entry stays when
-another installed plugin record in the lockfile references that entry. When
-project removal drops the last such module record, the global entry stays. The
-notice appears on stderr, including with `--quiet`.
+config, as does a global `update` that drops the plugin. A project record
+without `config_write` is treated as a URI when the project config lists its
+exact identifier and as a module otherwise. An entry stays when another
+installed plugin record in the lockfile references it. In the project scope,
+only a record of the same kind (URI or module) counts. A project `remove` or
+`update` that drops the last module record leaves the global config intact. If
+the exact identifier is still listed in that config, the command prints a notice
+on stderr, including with `--quiet`.
 
 ```text
 opencode plugin <module> stays in the global opencode config; run `opencode plugin remove <module>` if no other project uses it
@@ -1408,17 +1415,19 @@ scope. Each scope has the following findings.
   steps). An opencode plugin installed by a write to `opencode.json`
   (`plugin_uri`, recorded with `config_write`) is checked in the `opencode.json`
   of the scope only, and `doctor` runs no opencode command for it, with any
-  opencode version or none. For a `module` plugin, `doctor` checks for the exact
-  module string in the global config's `plugin` and `plugins` arrays in both
-  scopes. If the string is absent, `doctor` runs `opencode plugin list`. With
-  opencode below version 2, `doctor` runs no `opencode plugin` command and does
-  not report that plugin missing. `update` runs over the sources of the recorded
-  items, so it does not reach a plugin whose bundle's recorded source is the
-  source of no recorded item (for example a bundle with `items: {}`); for such a
-  plugin, and for a plugin of a source under a kind restriction, `doctor` names,
-  on the plugin's line, the `upskill add` command that installs it again. That
-  command has no `--kind`, so it also removes the kind restriction of the
-  bundle. Causes exit 1.
+  opencode version or none. A project record without `config_write` is also
+  treated as a URI when the project config lists its exact identifier. For a
+  `module` plugin, `doctor` checks for the exact module string in the global
+  config's `plugin` and `plugins` arrays in both scopes. If the string is
+  absent, `doctor` runs `opencode plugin list`. With opencode below version 2,
+  `doctor` runs no `opencode plugin` command and does not report that plugin
+  missing. `update` runs over the sources of the recorded items, so it does not
+  reach a plugin whose bundle's recorded source is the source of no recorded
+  item (for example a bundle with `items: {}`); for such a plugin, and for a
+  plugin of a source under a kind restriction, `doctor` names, on the plugin's
+  line, the `upskill add` command that installs it again. That command has no
+  `--kind`, so it also removes the kind restriction of the bundle. Causes
+  exit 1.
 - **Skipped plugins** (informational) — recorded as `skipped` because the client
   CLI was not on PATH at install time, or `opencode --version` reported a major
   version below 2 (or no version). Install the CLI, or opencode 2 or later, then

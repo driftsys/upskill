@@ -7,6 +7,7 @@
 //! works unchanged.
 
 use serde::{Serialize, Serializer, ser::SerializeSeq};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use super::ItemKind;
@@ -319,7 +320,7 @@ pub struct RemoveReport {
     /// command adopted only the entrypoints, relative to the install root.
     pub kept_unrecorded: Vec<PathBuf>,
     /// CLI-installed opencode modules left in the global config.
-    pub kept_opencode_modules: std::collections::BTreeSet<String>,
+    pub kept_opencode_modules: BTreeSet<String>,
 }
 
 /// An installed item that a removal kept because of its modified files.
@@ -822,6 +823,9 @@ pub struct UpdateReport {
     /// Recorded bundles (name, source) that their source no longer holds and
     /// whose records an applied source dropped (issue #649).
     pub vanished_bundles: Vec<(String, String)>,
+    /// Dropped project modules whose exact entries stay in the global
+    /// opencode config.
+    pub kept_opencode_modules: BTreeSet<String>,
     /// Items that an exclude kept out of the run, each once, over all
     /// sources. Also set by a dry run.
     pub excluded: Vec<(ItemKind, String)>,

@@ -194,13 +194,14 @@ installed name of an item of the given source. The `audience` field and the
 client selection are not applied. `add` also compares those output paths with
 the item directories of other recorded local sources, using the same rules as
 `update` (§2.2). The error names the item, its directory, the output path and
-the item of that output path. On Windows, paths in overlap errors are shown
-without the verbatim prefix. In the same way, also with `--force`, `add` refuses
-a source whose item directory contains a file that the lockfile of the scope
-records (`files` or `pending`, §4) for an item from another source (for this
-check, two local paths that resolve to the same directory are one source); the
-error names the file and that item. With a `schema: 1` lockfile, the recorded
-files are those that the adoption (§4) would record; the check saves nothing.
+the item of that output path. On Windows, overlap errors show canonical paths
+and remove the verbatim prefix from drive-letter and UNC paths. In the same way,
+also with `--force`, `add` refuses a source whose item directory contains a file
+that the lockfile of the scope records (`files` or `pending`, §4) for an item
+from another source (for this check, two local paths that resolve to the same
+directory are one source); the error names the file and that item. With a
+`schema: 1` lockfile, the recorded files are those that the adoption (§4) would
+record; the check saves nothing.
 
 Before any write, `add` classifies every destination of every item against the
 item's `files` and `pending` records (§4). A destination is a conflict when it
@@ -696,17 +697,19 @@ was modified, `add` removes nothing of the item: its files and its lock entry
 stay, the exclude is recorded, and stderr gets
 `kept — excluded <kind> <name>: <path> was modified` for each modified file. A
 kept item is reported only by these warnings, which `--quiet` still prints, as
-it prints the warning for a temporary file that cannot be deleted. `add` saves
-any pending records, writes the planned outputs, and moves each excluded file to
-a temporary name in its own directory. When it removes a global opencode rule,
-it removes that instruction entry and registers the run's rules in one config
-write. If a move, that config write, or the final lockfile save fails, or if
-`add` handles an interrupt before that save, it restores the moved files and any
-instruction entries changed for the removal. The lockfile retains the excluded
-items and any pending records already saved. An exclusion-only failure leaves
-the lockfile unchanged. The final save records the removal and the completed
-install together. `add` then deletes the temporary exclusion files. A temporary
-file that cannot be deleted is reported as a warning and left unowned for manual
+it prints the warning for a temporary file that cannot be deleted. Before any
+write, `add` refuses an exclusion deletion that overlaps the source directory of
+another installed item that will stay installed. `add` saves any pending
+records, writes the planned outputs, and moves each excluded file to a temporary
+name in its own directory. When it removes a global opencode rule, it removes
+that instruction entry and registers the run's rules in one config write. If a
+move, that config write, or the final lockfile save fails, or if `add` handles
+an interrupt before that save, it restores the moved files and any instruction
+entries changed for the removal. The lockfile retains the excluded items and any
+pending records already saved. An exclusion-only failure leaves the lockfile
+unchanged. The final save records the removal and the completed install
+together. `add` then deletes the temporary exclusion files. A temporary file
+that cannot be deleted is reported as a warning and left unowned for manual
 cleanup. The warning does not affect the exit status. The temporary files are
 named `.upskill-excluded-*.tmp`. In recorded output directories, `doctor` lists
 them in `leftover_files`, and `remove` cleans them up in the removed item's own
@@ -924,10 +927,13 @@ bundle, or the source of a bundle with `--source`, deletes its installed
 opencode `plugin_uri` entry from the `plugin` and `plugins` arrays of the config
 for the scope. For a `module` plugin, global `remove` and a global `update` that
 drops the plugin delete the exact module string from both arrays of the global
-config. An entry stays when another installed plugin record in the lockfile
-references that entry. When project removal drops the last such module record,
-it keeps the global entry. One notice per module appears on stderr, including
-with `--quiet`.
+config. A project record without `config_write` is treated as a URI when the
+project config lists its exact identifier and as a module otherwise. An entry
+stays when another installed plugin record in the lockfile references it. In the
+project scope, only a record of the same kind (URI or module) counts. A project
+`remove` or `update` that drops the last module record leaves the global config
+intact. If the exact identifier is still listed there, one notice per module
+appears on stderr, including with `--quiet`.
 
 ```text
 opencode plugin <module> stays in the global opencode config; run `opencode plugin remove <module>` if no other project uses it
@@ -1012,22 +1018,24 @@ is an error, and when the check above refuses it.
   source without a kind restriction; a source under a kind restriction skips the
   plugin and MCP steps and this repair; an opencode plugin recorded with
   `config_write` is checked in the `opencode.json` of the scope only, and no
-  opencode command is run for it; for a `module` plugin, `doctor` checks for the
-  exact module string in the global config's `plugin` and `plugins` arrays in
-  both scopes, then queries `opencode plugin list` if the entry is absent; with
-  an opencode version below 2, no `opencode plugin` command is run and the
-  plugin is not reported missing; for a plugin whose bundle's recorded source is
-  the source of no recorded item, which `update` does not reach, and for a
-  plugin of a source under a kind restriction, `doctor` names the `upskill add`
-  command instead), skipped plugins (informational — CLI was absent, or opencode
-  was below version 2, at install time; `update --yes` tries them again and
-  records `installed` when the install succeeds; a plugin that needs a manual
-  step, status `instructions`, is listed with them and keeps its instructions:
-  `update` runs no install for it and prints its instructions again when it
-  applies the source), orphaned dependencies (informational), MCP server
-  reconciliation, MCP records whose bundle the lockfile does not record
-  (`orphaned_mcps`, informational; `remove` and `update` keep them; one entry
-  for each record, that is for each server and client, and each entry names the
+  opencode command is run for it; a project record without `config_write` is
+  also treated as a URI when the project config lists its exact identifier; for
+  a `module` plugin, `doctor` checks for the exact module string in the global
+  config's `plugin` and `plugins` arrays in both scopes, then queries
+  `opencode plugin list` if the entry is absent; with an opencode version below
+  2, no `opencode plugin` command is run and the plugin is not reported missing;
+  for a plugin whose bundle's recorded source is the source of no recorded item,
+  which `update` does not reach, and for a plugin of a source under a kind
+  restriction, `doctor` names the `upskill add` command instead), skipped
+  plugins (informational — CLI was absent, or opencode was below version 2, at
+  install time; `update --yes` tries them again and records `installed` when the
+  install succeeds; a plugin that needs a manual step, status `instructions`, is
+  listed with them and keeps its instructions: `update` runs no install for it
+  and prints its instructions again when it applies the source), orphaned
+  dependencies (informational), MCP server reconciliation, MCP records whose
+  bundle the lockfile does not record (`orphaned_mcps`, informational; `remove`
+  and `update` keep them; one entry for each record, that is for each server and
+  client, and each entry names the
   `upskill remove-mcp <name> --bundle <bundle> --<scope>` command, with the name
   and the bundle quoted for a POSIX shell when needed, the name after `--` when
   it starts with `-`, and the bundle written `--bundle=<bundle>` when it starts
@@ -1820,8 +1828,10 @@ an opencode plugin installed by a write of `identifier` to the `plugins` array
 of the `opencode.json` of the scope (a `plugin_uri` descriptor); it is omitted
 for every other install form, and a record without it reads as `false`. For a
 record with `config_write`, `doctor` and the repair of `update` check that file
-only and run no opencode command (ADR-0008). `update` sets the field when it
-applies or repairs a `plugin_uri` plugin whose record lacks it.
+only and run no opencode command (ADR-0008). A project record without the marker
+is treated as a URI when the project config lists its exact identifier and as a
+module otherwise. `update` sets the field when it applies or repairs a
+`plugin_uri` plugin whose record lacks it.
 
 ### 4.1 Pure legacy-state projection
 

@@ -121,10 +121,13 @@ missing tertiary tool is hostile.
 
 upskill uses the plugin commands of opencode 2 or later only:
 `opencode plugin add <package>` to install and `opencode plugin list` to check.
-upskill runs no `opencode plugin remove`: `remove` deletes the plugin's entry
-from the `plugin` and `plugins` arrays of `opencode.json` and runs no opencode
-command. The entry stays when an installed opencode plugin record of a bundle
-that stays references the same entry. Before it runs any `opencode plugin`
+`remove` edits the config without running an opencode command. It deletes a URI
+entry from the `plugin` and `plugins` arrays of the config for its scope. Global
+removal deletes the exact module identifier from both arrays of the global
+config. Project removal leaves that config alone and prints a notice when the
+module identifier is still listed there. An installed plugin record that still
+references the same entry keeps it in place. In the project scope, only a record
+of the same kind (URI or module) counts. Before it runs any `opencode plugin`
 command, upskill runs `opencode --version`. When the major version is below 2,
 or no version can be read, upskill runs no `opencode plugin` command: opencode
 1.x reads `opencode plugin <word>` as an install of the module `<word>`, so
@@ -135,16 +138,14 @@ state cannot be checked: it is not reported as missing.
 
 A plugin declared with `plugin_uri` is installed by a write to the config file,
 not by a command (the key and the file are in the decision below). Its lockfile
-record carries `"config_write": true` (omitted for every other install form; a
-record without it reads as `false`). For a record with `config_write`, `doctor`
-and the repair of `update` check the `opencode.json` that upskill writes for
-that scope only: the identifier in the `plugin` or `plugins` array means
-installed, its absence means missing, and no opencode command runs, with any
-opencode version or none. The repair writes the entry again. For an opencode
-record without the field (written before the field existed), `doctor` reads the
-file first and, when the identifier is absent, checks with
-`opencode plugin list` under the version check. When `update` applies or repairs
-such a plugin, it sets the field.
+record carries `"config_write": true`. A record without the marker is also
+treated as a URI when the project config of its scope lists the exact
+identifier. Other unmarked records are treated as modules. For URI records,
+`doctor` and the repair of `update` check the `plugin` and `plugins` arrays in
+the config of the lockfile scope without running opencode. When `update` applies
+or repairs a URI plugin, it writes the entry and sets the marker. For a module,
+`doctor` checks the global config in both scopes, then checks with
+`opencode plugin list` under the version check if no exact entry is present.
 
 ### The opencode config file and the `plugins` key
 
@@ -300,10 +301,9 @@ once per source of the run.
 Each plugin install records `(client, marketplace, plugin-name,
 scope)` (or the
 client-equivalent identifier) in `.upskill-lock.json` so that `remove`, `update`
-and `doctor` can find the plugin again. `remove` runs no inverse CLI command: it
-deletes the opencode entry from the config file, and it does not uninstall a
-Claude Code, Copilot CLI or VS Code plugin. The lockfile schema bump is
-documented in the format spec.
+and `doctor` can find the plugin again. `remove` applies the opencode config
+cleanup rules above. Claude Code, Copilot CLI and VS Code plugins stay
+installed. The lockfile schema bump is documented in the format spec.
 
 ### Implementation shape
 

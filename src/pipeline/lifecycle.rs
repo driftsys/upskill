@@ -145,39 +145,58 @@ pub fn remove(at: &ScopeRoot, filter: RemoveFilter, force: bool) -> Result<Remov
     remove_items(at, lock, filter, &to_remove, force)
 }
 
+fn plan_excluded_files(
+    target: &Path,
+    lock: &Lockfile,
+    is_excluded: impl Fn(&LockedItem) -> bool,
+) -> Result<Vec<RemovalPlan>> {
+    let mut plans = Vec::new();
+    let mut to_remove = Vec::new();
+    for item in lock.items.iter().filter(|item| is_excluded(item)) {
+        let plan = plan_removal(target, item, false)?;
+        if plan.kept.is_empty() {
+            to_remove.push(item.clone());
+        }
+        plans.push(plan);
+    }
+    if !to_remove.is_empty() {
+        check_removal_outside_sources(target, lock, &to_remove, &[])?;
+    }
+    Ok(plans)
+}
+
+/// Check the exclusion deletions before committing the install plan.
+pub(super) fn check_excluded_files(
+    target: &Path,
+    lock: &Lockfile,
+    is_excluded: impl Fn(&LockedItem) -> bool,
+) -> Result<()> {
+    plan_excluded_files(target, lock, is_excluded).map(|_| ())
+}
+
 /// Move aside the files of exactly the excluded items, keeping the whole
 /// item when any recorded file was modified. Co-located items and bundles
 /// stay. The caller restores the staged files on any pre-save error.
 pub(super) fn stage_excluded_files(
     target: &Path,
-    lock: &crate::lockfile::Lockfile,
-    is_excluded: impl Fn(&crate::lockfile::LockedItem) -> bool,
+    lock: &Lockfile,
+    is_excluded: impl Fn(&LockedItem) -> bool,
     report: &mut super::InstallReport,
     staged: &mut ExcludedFiles,
 ) -> Result<()> {
-    let mut to_remove = Vec::new();
-    let mut plans = Vec::new();
-    for item in lock.items.iter().filter(|item| is_excluded(item)) {
-        let plan = plan_removal(target, item, false)?;
+    for plan in plan_excluded_files(target, lock, is_excluded)? {
         if plan.kept.is_empty() {
-            to_remove.push(item.clone());
-            plans.push(plan);
-        } else {
-            report.kept_excluded.push(KeptItem {
-                kind: item.kind,
-                name: item.name.clone(),
-                modified: plan.kept,
-            });
-        }
-    }
-    if !to_remove.is_empty() {
-        check_removal_outside_sources(target, lock, &to_remove, &[])?;
-        for plan in plans {
             for rel in plan.delete {
                 staged.move_aside(target, rel)?;
             }
             staged.absent.extend(plan.absent);
             report.removed_excluded.push((plan.kind, plan.name));
+        } else {
+            report.kept_excluded.push(KeptItem {
+                kind: plan.kind,
+                name: plan.name,
+                modified: plan.kept,
+            });
         }
     }
     Ok(())
@@ -727,8 +746,8 @@ fn remove_selected(
 /// Delete the plugin records of `bundles` from `lock`, and the opencode
 /// config entry of each installed opencode plugin among them, unless another
 /// installed opencode plugin record that stays references the same entry.
-/// Project-scope cleanup leaves globally configured modules in place and
-/// returns their identifiers for the removal notice.
+/// Project-scope cleanup leaves modules in the global config and returns the
+/// identifiers still listed there for the removal notice.
 /// Used by `remove`, and by `update` for a dependency bundle that is no longer
 /// required and for a bundle that left its source. The MCP records are kept:
 /// MCP removal is explicit, through `remove-mcp`.
@@ -747,25 +766,33 @@ fn drop_bundle_plugins(
     let installed = |p: &crate::lockfile::LockedPlugin| {
         p.client == "opencode" && p.status == crate::lockfile::PluginInstallStatus::Installed
     };
-    let mut kept_modules = BTreeSet::new();
-    for plugin in &removed {
-        if !installed(plugin)
-            || lock.plugins.iter().any(|p| {
-                installed(p)
-                    && p.identifier == plugin.identifier
-                    && (at.scope == Scope::Global || p.config_write == plugin.config_write)
-            })
-        {
-            continue;
+    let file_scope = crate::plugin::PluginScope::of(at.scope);
+    let uses_scope_config = |p: &crate::lockfile::LockedPlugin| {
+        at.scope == Scope::Global
+            || p.config_write
+            || legacy_project_uri_is_listed(&at.root, file_scope, p)
+    };
+    // Classify all records before editing the project config. A legacy
+    // record can depend on an entry that this cleanup will delete.
+    let mut unused = BTreeSet::new();
+    for plugin in removed.iter().filter(|p| installed(p)) {
+        let scoped = uses_scope_config(plugin);
+        if !lock.plugins.iter().any(|p| {
+            installed(p) && p.identifier == plugin.identifier && uses_scope_config(p) == scoped
+        }) {
+            unused.insert((plugin.identifier.as_str(), scoped));
         }
-        if at.scope == Scope::Project && !plugin.config_write {
-            kept_modules.insert(plugin.identifier.clone());
-        } else {
-            let _ = crate::ancillary::remove_opencode_plugin_uri(
-                &at.root,
-                crate::plugin::PluginScope::of(at.scope),
-                &plugin.identifier,
-            );
+    }
+
+    let mut kept_modules = BTreeSet::new();
+    let home = (at.scope == Scope::Project)
+        .then(crate::source::home_dir)
+        .flatten();
+    for (identifier, scoped) in unused {
+        if scoped {
+            let _ = crate::ancillary::remove_opencode_plugin_uri(&at.root, file_scope, identifier);
+        } else if crate::ancillary::opencode_module_listed(home.as_deref(), identifier) {
+            kept_modules.insert(identifier.to_string());
         }
     }
     kept_modules
@@ -1598,11 +1625,22 @@ pub(super) fn reselect_from_entries(
     }
 }
 
+/// Older releases did not mark URI records. In a project, recognize those
+/// records by the exact entry in the project config.
+fn legacy_project_uri_is_listed(
+    target: &Path,
+    file_scope: crate::plugin::PluginScope,
+    plugin: &crate::lockfile::LockedPlugin,
+) -> bool {
+    file_scope == crate::plugin::PluginScope::Project
+        && crate::ancillary::opencode_plugin_listed(target, file_scope, &plugin.identifier)
+}
+
 /// True when the client reports that `plugin`, recorded as installed, is
 /// not installed. Used by `doctor` and by the plugin repair of `update`.
 ///
-/// A plugin recorded with `config_write` is checked in the opencode config
-/// of the lockfile scope. For a CLI-installed opencode module, the global
+/// An opencode URI plugin is checked in the config of the lockfile scope
+/// (see [`legacy_project_uri_is_listed`]). For an opencode module, the global
 /// config is checked first in both scopes. An exact match in the `plugin` or
 /// `plugins` array means installed. When a module is absent from both arrays,
 /// the client CLI is queried. An absent CLI, unsupported CLI version,
@@ -1634,6 +1672,9 @@ pub(super) fn plugin_is_missing(
                     file_scope,
                     &plugin.identifier,
                 );
+            }
+            if legacy_project_uri_is_listed(target, file_scope, plugin) {
+                return false;
             }
             let home = match file_scope {
                 PluginScope::Project => crate::source::home_dir(),
@@ -2977,7 +3018,8 @@ pub fn update(
             // failed removal returns before this point. Only `update <name>`
             // can leave a member that nothing explains, so only it keeps a
             // vanished record.
-            let dropped = drop_vanished_bundles(at, &source_label, &vanished)?;
+            let (dropped, kept_modules) = drop_vanished_bundles(at, &source_label, &vanished)?;
+            report.kept_opencode_modules.extend(kept_modules);
             report.vanished_bundles.extend(
                 dropped
                     .iter()
@@ -2987,14 +3029,16 @@ pub fn update(
             for name in dropped {
                 requirers.entry(name).or_default();
             }
-            update_dependency_records(
-                at,
-                target,
-                &dependency_roots,
-                &reached_bundles,
-                &applied_sources,
-                &requirers,
-            )?;
+            report
+                .kept_opencode_modules
+                .extend(update_dependency_records(
+                    at,
+                    target,
+                    &dependency_roots,
+                    &reached_bundles,
+                    &applied_sources,
+                    &requirers,
+                )?);
             for entry in &source_entries {
                 let kind = entry.kind;
                 if is_orphan(entry) || blocked_renames.contains(&(kind, entry.name.clone())) {
@@ -3389,17 +3433,22 @@ fn droppable_vanished(
 /// that `droppable_vanished` accepts, and the plugin records of those
 /// bundles, as `remove` does. The other bundles of `names` keep their
 /// records. A plugin record stays when a recorded bundle of the same name in
-/// another source remains. Returns the dropped names. The caller has removed
+/// another source remains. Returns the dropped names and the modules kept
+/// in the global opencode config. The caller has removed
 /// the members that nothing keeps (the orphans); direct members stay
 /// installed (issue #649).
-fn drop_vanished_bundles(at: &ScopeRoot, source: &str, names: &[String]) -> Result<Vec<String>> {
+fn drop_vanished_bundles(
+    at: &ScopeRoot,
+    source: &str,
+    names: &[String],
+) -> Result<(Vec<String>, BTreeSet<String>)> {
     if names.is_empty() {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), BTreeSet::new()));
     }
     let mut lock = crate::lockfile::Lockfile::load(&at.root)?;
     let dropped = droppable_vanished(&lock, source, names, &std::collections::BTreeSet::new());
     if dropped.is_empty() {
-        return Ok(dropped);
+        return Ok((dropped, BTreeSet::new()));
     }
     lock.bundles
         .retain(|b| !(b.source == source && dropped.contains(&b.name)));
@@ -3410,9 +3459,9 @@ fn drop_vanished_bundles(at: &ScopeRoot, source: &str, names: &[String]) -> Resu
         .filter(|name| !lock.bundles.iter().any(|b| &b.name == *name))
         .cloned()
         .collect();
-    drop_bundle_plugins(at, &mut lock, &gone);
+    let kept_modules = drop_bundle_plugins(at, &mut lock, &gone);
     lock.save(&at.root)?;
-    Ok(dropped)
+    Ok((dropped, kept_modules))
 }
 
 /// Brings the records of the dependency bundles of `dependency_roots` up to
@@ -3430,9 +3479,9 @@ fn update_dependency_records(
     reached: &std::collections::BTreeSet<String>,
     applied: &std::collections::BTreeSet<String>,
     requirers: &std::collections::BTreeMap<String, Vec<String>>,
-) -> Result<()> {
+) -> Result<BTreeSet<String>> {
     if dependency_roots.is_empty() {
-        return Ok(());
+        return Ok(BTreeSet::new());
     }
     let mut lock = crate::lockfile::Lockfile::load(target)?;
     let before = lock.bundles.clone();
@@ -3467,11 +3516,11 @@ fn update_dependency_records(
         .filter(|b| !lock.bundles.iter().any(|kept| kept.name == b.name))
         .map(|b| b.name.clone())
         .collect();
-    drop_bundle_plugins(at, &mut lock, &dropped);
+    let kept_modules = drop_bundle_plugins(at, &mut lock, &dropped);
     if lock.bundles != before {
         lock.save(target)?;
     }
-    Ok(())
+    Ok(kept_modules)
 }
 
 /// Guard against the data-loss footgun in issue #196: when re-resolving a
@@ -3698,7 +3747,7 @@ mod tests {
         });
         lock.plugins.push(opencode_plugin("oc", "installed"));
         lock.save(&at.root).unwrap();
-        let dropped = drop_vanished_bundles(&at, "local:/one", &["oc".to_string()]).unwrap();
+        let (dropped, _) = drop_vanished_bundles(&at, "local:/one", &["oc".to_string()]).unwrap();
         assert_eq!(dropped, ["oc"]);
         let lock = crate::lockfile::Lockfile::load(&at.root).unwrap();
         assert_eq!(lock.bundles.len(), 1);
