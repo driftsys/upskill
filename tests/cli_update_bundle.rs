@@ -4384,6 +4384,122 @@ fn terminal_update_does_not_prompt_for_a_recorded_bundle_plugin() {
 
 #[cfg(unix)]
 #[test]
+fn terminal_update_prompts_once_for_a_plugin_shared_by_two_bundles() {
+    let (consumer, registry, path, log) = install_top_then_extend_bundle(NEW_PLUGIN);
+    write_skill(registry.path(), "other-skill");
+    write_skill_bundle(registry.path(), "other", &["other-skill"]);
+    common::upskill_cmd(&fake_home(consumer.path()))
+        .current_dir(consumer.path())
+        .args([
+            "add",
+            registry.path().to_str().unwrap(),
+            "other",
+            "--project",
+            "--claude",
+        ])
+        .assert()
+        .success();
+    let other = registry.path().join("other.bundle.yaml");
+    let mut manifest = fs::read_to_string(&other).unwrap();
+    manifest.push_str(NEW_PLUGIN);
+    write(&other, &manifest);
+
+    let result = update_top_in_terminal(consumer.path(), &path, "y\n");
+    assert_eq!(
+        result["stderr"]
+            .as_str()
+            .unwrap()
+            .matches("Apply? [y/N/q]")
+            .count(),
+        1,
+        "{result}"
+    );
+    // The block lists the plugin once, although two bundles declare it.
+    assert_eq!(
+        result["stdout"]
+            .as_str()
+            .unwrap()
+            .matches("install plugin tool (claude)")
+            .count(),
+        1,
+        "{result}"
+    );
+    assert!(
+        fs::read_to_string(&log)
+            .unwrap()
+            .contains("plugin install tool@tools --scope project")
+    );
+    let lock = read_update_lock(consumer.path());
+    let plugins = lock["plugins"].as_array().unwrap();
+    assert_eq!(plugins.len(), 1, "{lock}");
+    assert_eq!(plugins[0]["name"], "tool");
+    assert_eq!(plugins[0]["client"], "claude");
+    assert_eq!(plugins[0]["status"], "installed");
+
+    let result = update_top_in_terminal(consumer.path(), &path, "n\n");
+    assert!(
+        !result["stderr"]
+            .as_str()
+            .unwrap()
+            .contains("Apply? [y/N/q]"),
+        "{result}"
+    );
+    assert!(
+        !result["stdout"]
+            .as_str()
+            .unwrap()
+            .contains("install plugin tool (claude)"),
+        "{result}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn terminal_update_installs_a_plugin_for_an_unselected_client() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (consumer, _registry, path, _) = install_top_then_extend_bundle(
+        "plugins:\n  tool:\n    copilot:\n      source: example/tools\n      marketplace: tools\n      plugin: tool\n",
+    );
+    let copilot = consumer.path().join("bin/copilot");
+    let log = consumer.path().join("copilot.log");
+    write(
+        &copilot,
+        &format!("#!/bin/sh\necho \"$@\" >> '{}'\n", log.display()),
+    );
+    fs::set_permissions(&copilot, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let result = update_top_in_terminal(consumer.path(), &path, "y\n");
+    assert!(
+        result["stdout"]
+            .as_str()
+            .unwrap()
+            .lines()
+            .any(|line| line == "  install plugin tool (copilot)"),
+        "{result}"
+    );
+    assert!(
+        result["stderr"]
+            .as_str()
+            .unwrap()
+            .contains("Apply? [y/N/q]"),
+        "{result}"
+    );
+    assert_eq!(
+        fs::read_to_string(&log).unwrap(),
+        "plugin marketplace add example/tools\nplugin install tool@tools\n"
+    );
+    assert_eq!(
+        read_update_lock(consumer.path())["plugins"],
+        serde_json::json!([{
+            "name": "tool", "client": "copilot", "bundle": "top",
+            "identifier": "tool@tools", "scope": "project", "status": "installed"
+        }])
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn terminal_update_adds_a_new_bundle_mcp_server_after_acceptance() {
     let (consumer, _registry, path, log) = install_top_then_extend_bundle(
         "mcps:\n  server:\n    local:\n      command: example-server\n",

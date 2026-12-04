@@ -903,7 +903,7 @@ impl UpdateReport {
 }
 
 /// A bundle record change or a plugin or MCP server without a lockfile record.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PreviewBundleChange {
     RecordBundle { name: String },
     InstallPlugin { name: String, client: &'static str },

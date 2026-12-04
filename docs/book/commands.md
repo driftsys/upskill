@@ -579,25 +579,26 @@ An item line counts the files that are written or deleted (`1 file`,
 and, with `--force`, each modified or unmanaged file that is replaced or
 deleted. A cross-source dependency that the reinstall of the source writes has a
 line in the block of that source. The block lists new and changed bundle records
-as `update   bundle <name>   lockfile record`. It lists each plugin or MCP
-server declared for a selected client without a lockfile record for the same
-bundle, client and name as `install plugin <name> (<client>)` or
-`add MCP server <name> (<client>)`. It has one `write <path>` line for each
-hand-shake file (`CLAUDE.md`, `opencode.json`, `.vscode/settings.json`) that
-applying the source creates or changes. `CLAUDE.md` and `.vscode/settings.json`
-appear only in the project scope. With none of these lines the block says
-`up to date`. The block ends with one `kept modified file: <path>` line for each
-note.
+as `update   bundle <name>   lockfile record`. It shows
+`install plugin <name> (<client>)` for every declared plugin client and
+`add MCP server <name> (<client>)` for each selected MCP client when there is no
+lockfile record for the same client and name. It has one `write <path>` line for
+each hand-shake file (`CLAUDE.md`, `opencode.json`, `.vscode/settings.json`)
+that applying the source creates or changes. `CLAUDE.md` and
+`.vscode/settings.json` appear only in the project scope. With none of these
+lines the block says `up to date`. The block ends with one
+`kept modified file: <path>` line for each note.
 
 A preview changes something when applying the source writes or deletes a file
 (also an owned resource whose bytes are kept and whose executable bits need to
 change on Unix), changes the lockfile record of an item, completes an
 interrupted item, removes an item, creates or changes a bundle record, drops the
-record of a vanished bundle, creates or changes a hand-shake file, or lists an
-unrecorded plugin or MCP server. A `skip` line and a `kept modified file` note
-are not changes. A source whose preview changes nothing is printed without a
-question and is not applied. The target executable bits are the executable bits
-of the source resource for which the destination has the matching read bits.
+record of a vanished bundle, or creates or changes a hand-shake file. A plugin
+or MCP server line in the block also counts as a change. A `skip` line and a
+`kept modified file` note are not changes. A source whose preview changes
+nothing is printed without a question and is not applied. The target executable
+bits are the executable bits of the source resource for which the destination
+has the matching read bits.
 
 The answers to `Apply? [y/N/q]`:
 
@@ -849,6 +850,9 @@ prepares in the same skip line as `add`, each name counted once per kind across
 the run. It reports them also for sources that are not applied and with
 `--dry-run`. No skip line is printed with `--quiet` or for a source under a kind
 restriction.
+
+A failed plugin or MCP server install writes no lockfile record. If the record
+is still absent on the next run, its preview shows the line again.
 
 The plugin and MCP steps of a bundle source run when the source is applied
 without a kind restriction. A kind restriction omits both steps and their

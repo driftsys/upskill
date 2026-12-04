@@ -1706,10 +1706,11 @@ fn print_block(preview: &SourcePreview, blocks: &mut usize) {
     }
 }
 
-/// The lines of the block of one source, without colour: the source label,
-/// followed by item, bundle, plugin, MCP server and hand-shake file lines,
-/// or `up to date` when there is no such line, then one `kept modified file`
-/// line per note.
+/// The block of one source, without colour. The source label comes first,
+/// followed by item lines and removal hints, audience skips, removed and
+/// updated bundle records, plugin and MCP server lines, and hand-shake file
+/// lines. The block says `up to date` when there are none of these lines.
+/// The block ends with one `kept modified file` line per note.
 ///
 /// An item line names each modified file that is kept, each file that
 /// `--force` replaces or deletes, and for `skip` each file that causes the

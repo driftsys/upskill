@@ -1203,9 +1203,6 @@ impl PreparedInstall {
 
         for bundle in &self.report.bundles {
             for target in McpTarget::ALL {
-                if !self.options.selection.targets_mcp(target) {
-                    continue;
-                }
                 let client = target.name();
                 for (name, entry) in &bundle.plugins {
                     let declared = match target {
@@ -1215,11 +1212,10 @@ impl PreparedInstall {
                         McpTarget::OpenCode => entry.opencode.is_some(),
                     };
                     if declared
-                        && !lock.plugins.iter().any(|record| {
-                            record.bundle == bundle.name
-                                && record.client == client
-                                && record.name == *name
-                        })
+                        && !lock
+                            .plugins
+                            .iter()
+                            .any(|record| record.client == client && record.name == *name)
                     {
                         changes.push(PreviewBundleChange::InstallPlugin {
                             name: name.clone(),
@@ -1227,12 +1223,15 @@ impl PreparedInstall {
                         });
                     }
                 }
+                if !self.options.selection.targets_mcp(target) {
+                    continue;
+                }
                 for name in bundle.mcps.keys() {
-                    if !lock.mcps.iter().any(|record| {
-                        record.bundle == bundle.name
-                            && record.client == client
-                            && record.name == *name
-                    }) {
+                    if !lock
+                        .mcps
+                        .iter()
+                        .any(|record| record.client == client && record.name == *name)
+                    {
                         changes.push(PreviewBundleChange::AddMcpServer {
                             name: name.clone(),
                             client,
@@ -1241,6 +1240,16 @@ impl PreparedInstall {
                 }
             }
         }
+        // Two bundles can declare the same plugin or MCP server for a
+        // client; the apply writes one record for it, so it is listed once.
+        let mut seen = Vec::new();
+        changes.retain(|change| {
+            let new = !seen.contains(change);
+            if new {
+                seen.push(change.clone());
+            }
+            new
+        });
         changes
     }
 

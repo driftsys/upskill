@@ -416,32 +416,34 @@ lockfile, just before the source is applied. A preview **changes something**
 when applying the source writes or deletes a file, changes the lockfile record
 of an item (any field except `pending`, `required_by` and `commit`), completes
 an interrupted item (a non-empty `pending` record, §4), removes an item, creates
-or changes a bundle record, drops the record of a vanished bundle, creates or
-changes a hand-shake file (§3.4), or lists an unrecorded plugin or MCP server. A
-write of a file that already holds the planned bytes is not a change. An owned
-resource whose bytes are kept counts as a change when its executable bits
-(`0o111`) are set to the target executable bits (Unix only). The target has each
-executable bit of the source resource for which the destination has the matching
-read bit (owner, group, other). A `skip` item and a `kept modified file` note
-are not changes.
+or changes a bundle record, drops the record of a vanished bundle, or creates or
+changes a hand-shake file (§3.4). A plugin or MCP server line in the block also
+counts as a change. A write of a file that already holds the planned bytes is
+not a change. An owned resource whose bytes are kept counts as a change when its
+executable bits (`0o111`) are set to the target executable bits (Unix only). The
+target has each executable bit of the source resource for which the destination
+has the matching read bit (owner, group, other). A `skip` item and a
+`kept modified file` note are not changes.
 
-- **Terminal, no `--yes`.** For each source, `update` prints a block: the source
-  label; one line per item that the apply changes or skips, with the action
-  `update`, `complete`, `remove` or `skip`; one `write <path>` line per
-  hand-shake file; one `remove   bundle <name>   no longer in source (<source>)`
-  line per vanished bundle record that the apply drops; one
-  `update   bundle <name>   lockfile record` line per new or changed bundle
-  record; one `install plugin <name> (<client>)` or
-  `add MCP server <name> (<client>)` line per declaration for a selected client
-  without a lockfile record for the same bundle, client and name. A source under
-  a kind restriction omits the plugin and MCP lines. With none of these lines
-  the block says `up to date`. The block ends with one
-  `kept modified file: <path>` line per note. An item line counts the files that
-  are written or deleted (`1 file`, `<n> files`) and names each kept modified
-  file (`keeps modified <path>`), each file that `--force` replaces or deletes,
-  and for `skip` each file that causes the skip. An `update` line whose item
-  changes only in its lockfile record ends with `record only`. A `remove` line
-  says `no longer in source`. A cross-source dependency that the reinstall
+- **Terminal, no `--yes`.** `update` starts each block with the source label. It
+  prints one line per item that applying the source changes or skips, with the
+  action `update`, `complete`, `remove` or `skip` and any removal hints. Next
+  come `skipped <name>` lines for items whose audience shares no selected
+  client, `remove   bundle <name>   no longer in source (<source>)` lines for
+  vanished bundle records, and `update   bundle <name>   lockfile record` lines
+  for new or changed bundle records. Then the block prints
+  `install plugin <name> (<client>)` and `add MCP server <name> (<client>)`
+  lines for declarations without a lockfile record for the same client and name.
+  The plugin preview covers every declared client. The MCP preview covers only
+  the selected clients. A source under a kind restriction omits the plugin and
+  MCP lines. Finally, the block prints one `write <path>` line per hand-shake
+  file. With none of these lines the block says `up to date`. The block ends
+  with one `kept modified file: <path>` line per note. An item line counts the
+  files that are written or deleted (`1 file`, `<n> files`) and names each kept
+  modified file (`keeps modified <path>`), each file that `--force` replaces or
+  deletes, and for `skip` each file that causes the skip. An `update` line whose
+  item changes only in its lockfile record ends with `record only`. A `remove`
+  line says `no longer in source`. A cross-source dependency that the reinstall
   writes has a line in the block of the source that requires it. When the
   preview changes something, `update` asks `Apply? [y/N/q]` on stderr: `y` or
   `yes` (any letter case) applies the source; `n`, `no`, an empty line or any
@@ -651,6 +653,9 @@ block.
 line as `add`, each name counted once per kind across the run, including sources
 that are not applied and runs with `--dry-run`. No skip line is printed with
 `--quiet` or for a source under a kind restriction.
+
+A failed plugin or MCP server install writes no lockfile record. If the record
+is still absent on the next run, its preview shows the line again.
 
 The plugin and MCP steps of a bundle source run when the source is applied
 without a kind restriction. A lockfile record with any status suppresses the
