@@ -16,9 +16,9 @@ use upskill::notice;
 use upskill::pipeline::{
     DoctorReport, DoctorScopes, GitRemote, InstallReport, ItemKind, ListedBundle, ListedItem,
     OrphanReason, PluginResult, PreviewAction, RemoveFilter, RemoveReport, ScopedCheck, ScopedList,
-    SourceDecision, SourcePreview, SourceResult, SourceStatus, UpdateObserver, UpdateReport,
-    UpdateStatus, check_scopes, doctor_scopes, install_with_lockfile_cancellable, installed_names,
-    list_scopes, remove, update,
+    SkippedSource, SourceDecision, SourcePreview, SourceResult, SourceStatus, UpdateObserver,
+    UpdateReport, UpdateStatus, check_scopes, doctor_scopes, install_with_lockfile_cancellable,
+    installed_names, list_scopes, remove, remove_temporary_clones, update,
 };
 use upskill::plugin::PluginScope;
 use upskill::scaffold::{NewKind, ScaffoldReport, scaffold};
@@ -186,6 +186,7 @@ fn install_signal_handlers() -> anyhow::Result<()> {
         if WAITING_FOR_ANSWER.load(Ordering::SeqCst) {
             // End the question line; nothing is written, so exit now.
             eprintln!();
+            remove_temporary_clones();
             std::process::exit(EXIT_INTERRUPTED);
         }
         eprintln!("\n{} cleaning up", style::warn("interrupted:"));
@@ -220,7 +221,8 @@ fn print_error(err: impl std::fmt::Display) {
 /// cause last), as the `:#` formatter does. The marker layers are left out:
 /// the adoption context of `AdoptedBeforeFailure` (`print_adoption_after_error`
 /// prints the adoption notice instead) and the context of
-/// `SkippedBeforeFailure` (the skip lines are printed instead).
+/// `SkippedBeforeFailure` (the skip lines are printed instead, unless the
+/// terminal observer already printed them).
 fn print_error_chain(err: &anyhow::Error) {
     eprintln!("{} {}", style::error_label("error:"), error_chain_text(err));
 }
@@ -1148,26 +1150,28 @@ fn print_skipped(report: &UpdateReport) -> bool {
     skipped
 }
 
-/// Print to stderr one line per source that `update` skipped, with its
+/// Print to stderr a diagnostic for each source that `update` skipped, with its
 /// label and the cause, also with `--quiet`: ``source `<label>` could not be
 /// fetched and was skipped: <error>`` for a source that could not be
 /// fetched, and ``source `<label>` was skipped: <reason>`` for a source that
-/// requires an item of a skipped source. Returns true when a source was
-/// skipped; the run then exits with code 1.
-fn print_skipped_sources(report: &UpdateReport) -> bool {
-    for skipped in &report.skipped_sources {
+/// requires an item of a skipped source. Indent non-blank continuation lines.
+fn print_skipped_sources(sources: &[SkippedSource]) {
+    for skipped in sources {
         let what = match skipped.cause {
             upskill::pipeline::SkipCause::Unreachable => "could not be fetched and was skipped",
             upskill::pipeline::SkipCause::RequiresSkipped => "was skipped",
         };
+        let mut lines = skipped.error.lines();
         eprintln!(
             "{} source `{}` {what}: {}",
             style::error_label("error:"),
             skipped.source,
-            skipped.error
+            lines.next().unwrap_or_default()
         );
+        for line in lines.filter(|line| !line.trim().is_empty()) {
+            eprintln!("  {line}");
+        }
     }
-    !report.skipped_sources.is_empty()
 }
 
 /// Print the count and paths of files written or deleted.
@@ -1265,7 +1269,10 @@ fn run_update(args: UpdateArgs) -> i32 {
                 print_adoption_notice(report.adopted.as_deref());
                 finish_update(&report)
             };
-            if print_skipped_sources(&report) {
+            if !report.skipped_sources.is_empty() {
+                if !ask.skipped_sources_printed {
+                    print_skipped_sources(&report.skipped_sources);
+                }
                 EXIT_ERROR
             } else {
                 code
@@ -1277,11 +1284,11 @@ fn run_update(args: UpdateArgs) -> i32 {
             if !ask.notice_printed {
                 print_adoption_after_error(&err);
             }
-            if let Some(skipped) = err.downcast_ref::<upskill::pipeline::SkippedBeforeFailure>() {
-                print_skipped_sources(&UpdateReport {
-                    skipped_sources: skipped.sources.clone(),
-                    ..UpdateReport::default()
-                });
+            if let Some(skipped) = err
+                .downcast_ref::<upskill::pipeline::SkippedBeforeFailure>()
+                .filter(|_| !ask.skipped_sources_printed)
+            {
+                print_skipped_sources(&skipped.sources);
             }
             print_error_chain(&err);
             print_failure_hints(&err, &at, names);
@@ -1568,8 +1575,9 @@ impl UpdateObserver for DryRunObserver {
     }
 }
 
-/// The `update` observer for a terminal without `--yes`. For each source it
-/// prints the adoption notice when the source adopted a `schema: 1`
+/// The `update` observer for a terminal without `--yes`. It prints the
+/// skipped-source diagnostics before any source block or question. For each
+/// source it prints the adoption notice when the source adopted a `schema: 1`
 /// lockfile, then the block of the source. For a source with changes it
 /// asks `Apply? [y/N/q]` on stderr and reads one line; see [`parse_answer`].
 /// A source without changes is not applied and is not asked about. After
@@ -1588,9 +1596,16 @@ struct TerminalObserver {
     blocks: usize,
     /// True after the adoption notice was printed.
     notice_printed: bool,
+    /// True after the skipped-source lines were printed.
+    skipped_sources_printed: bool,
 }
 
 impl UpdateObserver for TerminalObserver {
+    fn skipped_sources(&mut self, sources: &[SkippedSource]) {
+        print_skipped_sources(sources);
+        self.skipped_sources_printed = true;
+    }
+
     fn preview(&mut self, preview: &SourcePreview) -> SourceDecision {
         use std::io::{BufRead, Write};
 
@@ -1607,19 +1622,25 @@ impl UpdateObserver for TerminalObserver {
         if !preview.has_changes() {
             return SourceDecision::Skip;
         }
-        if style::is_quiet() {
-            eprint!("Apply changes from {}? [y/N/q] ", preview.source);
-        } else {
-            eprint!("Apply? [y/N/q] ");
-        }
-        let _ = std::io::stderr().flush();
-        let mut line = String::new();
+        // The flag is set before the question is printed, so that an
+        // interrupt after the question is visible always exits at once. The
+        // stderr lock is held until the question is flushed, so that the
+        // newline of the signal handler comes after the question.
+        let mut err = std::io::stderr().lock();
         WAITING_FOR_ANSWER.store(true, Ordering::SeqCst);
         // An interrupt received before the flag was set did not exit.
         if was_interrupted() {
             WAITING_FOR_ANSWER.store(false, Ordering::SeqCst);
             return SourceDecision::Stop;
         }
+        let _ = if style::is_quiet() {
+            write!(err, "Apply changes from {}? [y/N/q] ", preview.source)
+        } else {
+            write!(err, "Apply? [y/N/q] ")
+        };
+        let _ = err.flush();
+        drop(err);
+        let mut line = String::new();
         let read = std::io::stdin().lock().read_line(&mut line);
         WAITING_FOR_ANSWER.store(false, Ordering::SeqCst);
         if was_interrupted() {
@@ -1874,7 +1895,10 @@ fn render_result(result: &SourceResult) -> String {
 /// changes was not applied, then ` <u> source(s) skipped.` when a source
 /// was skipped (for either [`upskill::pipeline::SkipCause`]), then
 /// ` Stopped; <r> source(s) not examined.` (or ` Stopped.` when no source
-/// remained) after `q` or end of input.
+/// remained) when a preview returns [`SourceDecision::Stop`]. This occurs
+/// after `q`, end of input or a read error, or when the observer sees an
+/// interrupt, including one during the preceding apply. Ctrl-C while
+/// waiting at the question exits with code 130 before the summary.
 fn closing_summary(report: &UpdateReport) -> String {
     let mut line = format!(
         "Updated {} of {} item(s) from {} of {} source(s).",

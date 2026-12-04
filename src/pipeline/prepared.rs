@@ -24,7 +24,7 @@ use super::install::{
 use super::plan::{self, PlannedItem};
 use super::{
     AddOptions, AdoptedBeforeFailure, InstallReport, ItemKind, PreviewAction, PreviewItem,
-    bundle_item_names, fetch_ssot, owned,
+    TemporaryClone, bundle_item_names, fetch_ssot, owned,
 };
 use crate::lockfile::{LockedItem, Lockfile, SourceStamp};
 use crate::model::{PackOnlyKind, pack_only_items};
@@ -64,7 +64,7 @@ pub(super) struct PreparedInstall {
     /// The fetched root of the entry source: a directory or a bundle file.
     local_source: PathBuf,
     /// Deletes the clone of the entry source when dropped.
-    _tmp_guard: Option<tempfile::TempDir>,
+    _tmp_guard: Option<TemporaryClone>,
 }
 
 struct InstallCommit<'a> {

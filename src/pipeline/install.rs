@@ -23,7 +23,9 @@ use super::discovery::{
 use super::hash::hash_item_dir;
 use super::output::{SourceItem, is_dir_backed, output_path, resource_base_path};
 use super::plan::{PlanNames, PlannedFile, PlannedItem};
-use super::{ALL_CLIENTS, InstallReport, InstalledItem, ItemKind, McpResult, PluginResult};
+use super::{
+    ALL_CLIENTS, InstallReport, InstalledItem, ItemKind, McpResult, PluginResult, TemporaryClone,
+};
 use crate::generate::{self, Client};
 use crate::lockfile::LockedItem;
 use crate::model::{Agent, Audience, RequireRef, Rule, Skill};
@@ -409,7 +411,7 @@ pub(super) struct DependencyClosure {
     /// a `PreparedInstall` keeps the closure until its `commit` returns or
     /// it is dropped.
     #[allow(dead_code)]
-    pub guards: Vec<tempfile::TempDir>,
+    pub guards: Vec<TemporaryClone>,
 }
 
 impl DependencyClosure {
@@ -566,7 +568,7 @@ struct Resolver {
     /// Canonical label -> fetched-and-indexed source.
     sources: BTreeMap<String, FetchedItemSource>,
     /// Tempdir guards for cross-source clones (drained into the closure).
-    guards: Vec<tempfile::TempDir>,
+    guards: Vec<TemporaryClone>,
     /// Fully-resolved identities (dedup).
     resolved: BTreeSet<(ItemKind, String)>,
     /// The label each identity resolved under — second visit under a
@@ -859,7 +861,7 @@ fn discover_bundles(root: &Path) -> Result<BTreeMap<String, crate::model::Bundle
 /// walks bundle `requires` edges and accumulates per-source item sets.
 struct BundleResolver {
     sources: BTreeMap<String, FetchedBundleSource>,
-    guards: Vec<tempfile::TempDir>,
+    guards: Vec<TemporaryClone>,
     /// Bundles fully resolved (dedup), keyed `(label, bundle-name)`.
     resolved: BTreeSet<(String, String)>,
     /// The label each bundle name resolved under; a second visit under a
@@ -1885,8 +1887,8 @@ mod tests {
 
     #[test]
     fn merge_keeps_the_fetch_guards_of_both_closures() {
-        let first = tempfile::tempdir().unwrap();
-        let second = tempfile::tempdir().unwrap();
+        let first = TemporaryClone::new().unwrap();
+        let second = TemporaryClone::new().unwrap();
         let paths = [first.path().to_path_buf(), second.path().to_path_buf()];
         let mut closure = DependencyClosure {
             guards: vec![first],

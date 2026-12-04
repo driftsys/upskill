@@ -1806,6 +1806,8 @@ fn repair_missing_plugins(
 /// reported as [`UpdateStatus::SourceSkipped`] with its [`SkipCause`]. A
 /// prepared source whose plan writes an item that the lockfile records from
 /// a skipped source is skipped too, until no further source is dropped.
+/// A non-empty list of skip verdicts is passed to
+/// [`UpdateObserver::skipped_sources`].
 /// [`UpdateObserver::interrupted`] is read before each source, after a fetch
 /// failure and before that comparison; once it is true, no further source
 /// is fetched, no further skip is recorded, and the run fails with the
@@ -2424,6 +2426,9 @@ pub fn update(
                     "it requires {kind} `{name}` of the source `{unreachable}`, which was skipped"
                 ),
             });
+        }
+        if !report.skipped_sources.is_empty() {
+            observer.skipped_sources(&report.skipped_sources);
         }
         // Each dependency entry joins the group of the first source whose
         // plan provides it. When no plan provides it and every root source

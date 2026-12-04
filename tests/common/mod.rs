@@ -77,7 +77,20 @@ pub fn update_in_terminal_interrupted(
     args: &[&str],
     at: &str,
 ) -> serde_json::Value {
-    run_update_in_terminal(root, home, args, "", true, Some(at), &[])
+    update_in_terminal_interrupted_with_env(root, home, args, at, &[])
+}
+
+/// As [`update_in_terminal_interrupted`], with extra environment variables.
+#[cfg(unix)]
+#[allow(dead_code)] // Not every test binary that includes this module uses it.
+pub fn update_in_terminal_interrupted_with_env(
+    root: &Path,
+    home: &Path,
+    args: &[&str],
+    at: &str,
+    env: &[(&str, String)],
+) -> serde_json::Value {
+    run_update_in_terminal(root, home, args, "", true, Some(at), env)
 }
 
 #[cfg(unix)]
