@@ -28,6 +28,7 @@ pub mod pack;
 pub mod parse;
 pub mod pipeline;
 pub mod plugin;
+pub mod recommend;
 pub mod release;
 pub mod scaffold;
 pub mod scope;

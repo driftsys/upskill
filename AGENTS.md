@@ -93,6 +93,8 @@ src/
 ├── catalog.rs           Marketplace files of pack --catalog
 ├── pack/hooks.rs        Hook file, context files and command-hook resources
 ├── plugin.rs            Client CLI shell-out for plugin installation
+├── recommend.rs         Recommended bundles and plugins of the project manifest:
+│                        which are missing, and the command that adds each
 ├── mcp.rs               Client-native MCP server configuration
 ├── style.rs             Output styling and the color disable chain
 │

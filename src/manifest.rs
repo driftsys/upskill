@@ -25,9 +25,45 @@ pub struct Manifest {
     pub recommend: Recommend,
 }
 
-/// The `[recommend]` table. Empty until recommendations are read.
+/// The `[recommend]` table: bundles and client plugins that the project
+/// recommends to each person who works in it.
 #[derive(Debug, Default, Deserialize)]
-pub struct Recommend {}
+#[serde(default)]
+pub struct Recommend {
+    pub bundles: Vec<RecommendedBundle>,
+    pub plugins: Vec<RecommendedPlugin>,
+}
+
+/// One `[[recommend.bundles]]` entry: a bundle in a source, installed in the
+/// global scope.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct RecommendedBundle {
+    /// Any source form that `upskill add` accepts, without `@ref`.
+    pub source: String,
+    /// A bundle name in that source.
+    pub bundle: String,
+}
+
+/// One `[[recommend.plugins]]` entry: a client plugin.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct RecommendedPlugin {
+    /// The plugin in the form `<plugin>@<marketplace-name>`.
+    pub name: String,
+    /// The source passed to `<cli> plugin marketplace add`.
+    pub marketplace: String,
+    /// The clients that the entry applies to. `None`: the clients that the
+    /// merged config selects, limited to Claude Code and Copilot CLI.
+    #[serde(default)]
+    pub clients: Option<Vec<PluginClient>>,
+}
+
+/// A client that has plugins and can be named in a recommendation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PluginClient {
+    Claude,
+    Copilot,
+}
 
 /// Parse the text of an `upskill.toml`. Empty input yields the default.
 pub fn parse_manifest(text: &str) -> Result<Manifest> {
@@ -75,6 +111,47 @@ mod tests {
         let text =
             "future = 1\n\n[[recommend.bundles]]\nsource = \"a/b\"\nbundle = \"x\"\nref = \"v1\"\n";
         assert!(parse_manifest(text).is_ok());
+    }
+
+    #[test]
+    fn parses_recommendations() {
+        let m = parse_manifest(
+            r#"
+[[recommend.bundles]]
+source = "driftsys/metapowers"
+bundle = "delegation-policies"
+
+[[recommend.plugins]]
+name = "upskill@metapowers"
+marketplace = "driftsys/metapowers"
+
+[[recommend.plugins]]
+name = "some-plugin@claude-only-marketplace"
+marketplace = "org/claude-only-marketplace"
+clients = ["claude"]
+"#,
+        )
+        .unwrap();
+        assert_eq!(
+            m.recommend.bundles,
+            vec![RecommendedBundle {
+                source: "driftsys/metapowers".into(),
+                bundle: "delegation-policies".into()
+            }]
+        );
+        assert_eq!(m.recommend.plugins.len(), 2);
+        assert_eq!(m.recommend.plugins[0].name, "upskill@metapowers");
+        assert_eq!(m.recommend.plugins[0].clients, None);
+        assert_eq!(
+            m.recommend.plugins[1].clients,
+            Some(vec![PluginClient::Claude])
+        );
+    }
+
+    #[test]
+    fn rejects_unknown_plugin_client() {
+        let text = "[[recommend.plugins]]\nname = \"a@b\"\nmarketplace = \"o/b\"\nclients = [\"opencode\"]\n";
+        assert!(parse_manifest(text).is_err());
     }
 
     #[test]

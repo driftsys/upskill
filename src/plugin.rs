@@ -402,6 +402,98 @@ pub fn check_claude_plugin_installed(plugin_name: &str, scope: PluginScope) -> P
     check_output_for_substring(out, plugin_name)
 }
 
+/// Run `program args` with `fetch::run_until` and map the result to a
+/// [`CommandOutput`]. A timeout is a `Failed` output with no exit code.
+fn run_command_output_until(
+    program: &str,
+    args: &[&str],
+    deadline: std::time::Instant,
+) -> CommandOutput {
+    use crate::fetch::{RunError, run_until};
+    #[cfg(windows)]
+    let cmd = {
+        let mut cmd = Command::new("cmd");
+        cmd.arg("/c").arg(program).args(args);
+        cmd
+    };
+    #[cfg(not(windows))]
+    let cmd = {
+        let mut cmd = Command::new(program);
+        cmd.args(args);
+        cmd
+    };
+    match run_until(cmd, deadline) {
+        Ok(stdout) => CommandOutput::Success { stdout },
+        Err(RunError::TimedOut) => CommandOutput::Failed {
+            exit_code: None,
+            stderr: format!("{program} did not answer before the deadline"),
+        },
+        // The spawn error of a missing program is an `os error 2` (ENOENT).
+        Err(RunError::Failed(msg)) if msg.contains("os error 2") => CommandOutput::CliNotFound,
+        Err(RunError::Failed(msg)) => CommandOutput::Failed {
+            exit_code: None,
+            stderr: msg,
+        },
+    }
+}
+
+/// Like [`check_claude_plugin_installed`], and the check ends at `deadline`:
+/// a CLI that has not answered by then gives `QueryFailed`.
+pub fn check_claude_plugin_installed_until(
+    plugin_name: &str,
+    scope: PluginScope,
+    deadline: std::time::Instant,
+) -> PluginCheckResult {
+    let out = run_command_output_until(
+        "claude",
+        &["plugin", "list", "--scope", scope.as_claude_flag()],
+        deadline,
+    );
+    check_output_for_substring(out, plugin_name)
+}
+
+/// Check whether a Copilot CLI plugin `<plugin>@<marketplace>` is installed.
+///
+/// Runs `copilot plugin list` and ends at `deadline`. The output has an
+/// `Installed plugins:` section whose lines read `  • <plugin>@<marketplace>
+/// (v<version>)`; built-in plugins are in another section and have no
+/// marketplace.
+pub fn check_copilot_plugin_installed_until(
+    name: &str,
+    deadline: std::time::Instant,
+) -> PluginCheckResult {
+    match run_command_output_until("copilot", &["plugin", "list"], deadline) {
+        CommandOutput::CliNotFound => PluginCheckResult::CliNotFound,
+        CommandOutput::Failed { exit_code, stderr } => {
+            PluginCheckResult::QueryFailed { exit_code, stderr }
+        }
+        CommandOutput::Success { stdout } => {
+            if copilot_list_has_plugin(&stdout, name) {
+                PluginCheckResult::Installed
+            } else {
+                PluginCheckResult::NotInstalled
+            }
+        }
+    }
+}
+
+/// True when the `Installed plugins:` section of `copilot plugin list` output
+/// has a line whose first token after `•` is exactly `name`.
+fn copilot_list_has_plugin(list: &str, name: &str) -> bool {
+    let mut in_installed = false;
+    for line in list.lines() {
+        let trimmed = line.trim();
+        if let Some(item) = trimmed.strip_prefix('•') {
+            if in_installed && item.split_whitespace().next() == Some(name) {
+                return true;
+            }
+        } else if !trimmed.is_empty() {
+            in_installed = trimmed == "Installed plugins:";
+        }
+    }
+    false
+}
+
 /// Check whether a VS Code extension is installed.
 ///
 /// Runs `code --list-extensions` and checks for the extension ID as an
@@ -571,6 +663,36 @@ pub(crate) fn run_command(program: &str, args: &[&str]) -> PluginOutcome {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const COPILOT_LIST_INSTALLED: &str = "Built-in plugins:\n  • computer-use (v0.1.102) [disabled]\n  • browser-use (v0.2.1) [disabled]\n\nInstalled plugins:\n  • upskill@metapowers (v0.9.9)\n";
+    const COPILOT_LIST_NONE: &str = "No plugins installed.\n\nUse 'copilot plugin install <source>' to install a plugin.\nBuilt-in plugins:\n  • computer-use (v0.1.102) [disabled]\n  • browser-use (v0.2.1) [disabled]\n";
+
+    #[test]
+    fn copilot_list_matches_only_installed_section() {
+        assert!(copilot_list_has_plugin(
+            COPILOT_LIST_INSTALLED,
+            "upskill@metapowers"
+        ));
+        assert!(!copilot_list_has_plugin(
+            COPILOT_LIST_INSTALLED,
+            "upskill@other"
+        ));
+        assert!(!copilot_list_has_plugin(COPILOT_LIST_INSTALLED, "upskill"));
+        assert!(!copilot_list_has_plugin(
+            COPILOT_LIST_NONE,
+            "upskill@metapowers"
+        ));
+        // A built-in entry is never an installed plugin.
+        assert!(!copilot_list_has_plugin(COPILOT_LIST_NONE, "computer-use"));
+    }
+
+    #[test]
+    fn claude_check_until_returns_not_found_past_deadline() {
+        let past = std::time::Instant::now() - std::time::Duration::from_secs(1);
+        let result =
+            check_claude_plugin_installed_until("upskill@metapowers", PluginScope::User, past);
+        assert!(!result.is_installed());
+    }
 
     #[test]
     fn parse_major_version_reads_the_forms_of_opencode() {
