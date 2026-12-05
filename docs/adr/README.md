@@ -54,6 +54,7 @@ decision explicitly; documentation moves do not change its status.
 | [0045 — Record the excludes of `add` in the lockfile](0045-record-add-excludes-in-lockfile.md)                                 | Accepted; decision 5 amended (2026-11-23)                                                                                                |
 | [0046 — Plugin MVP: hooks, commands, servers and catalog in `pack` output](0046-plugin-mvp-components.md)                      | Accepted                                                                                                                                 |
 | [0047 — Plugin-first setup](0047-plugin-first-setup.md)                                                                        | Accepted                                                                                                                                 |
+| [0048 — Project manifest `upskill.toml`](0048-project-manifest.md)                                                             | Accepted                                                                                                                                 |
 
 AD-0015 to AD-0039 describe library code that was removed from `main` and is
 kept on the branch `archive/lifecycle-2026-11`. They are retained as history.

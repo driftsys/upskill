@@ -290,15 +290,61 @@ fn client_flags(claude: bool, copilot: bool, vscode: bool, opencode: bool) -> Ve
 /// Resolve the effective client selection from per-invocation flags and the
 /// merged (global + project) config. Precedence: flags > config > all.
 ///
-/// `project_root` is the directory whose `.upskill/config.yaml` is read as the
+/// `project_root` is the directory whose `upskill.toml` is read as the
 /// project layer — `None` for a global-scoped operation, so a `--global`
 /// install is not steered by the unrelated project the shell happens to be in.
+/// A config file that cannot be read or parsed is an error.
 fn resolve_selection(
     flag_clients: &[SelectedClient],
     project_root: Option<&std::path::Path>,
-) -> ClientSelection {
-    let config = config::load_config(home_dir().as_deref(), project_root).unwrap_or_default();
-    config::resolve_client_selection(flag_clients, &config)
+) -> anyhow::Result<ClientSelection> {
+    let config = config::load_config(home_dir().as_deref(), project_root)?;
+    Ok(config::resolve_client_selection(flag_clients, &config))
+}
+
+/// Convert the old YAML config files for the scope of an `add` or `update`
+/// and print one stderr line for each file looked at. An error is printed and
+/// returned as the exit code.
+fn migrate_configs(is_global: bool) -> Result<(), i32> {
+    use config::migrate::Migration;
+    let home = home_dir();
+    let project_root = project_config_root(is_global);
+    let done = match config::migrate::migrate_yaml_configs(home.as_deref(), project_root) {
+        Ok(done) => done,
+        Err(err) => {
+            print_error_chain(&err);
+            return Err(EXIT_ERROR);
+        }
+    };
+    let shown = |path: &std::path::Path| -> String {
+        if let Some(root) = project_root
+            && let Ok(rel) = path.strip_prefix(root)
+        {
+            return rel.display().to_string();
+        }
+        if let Some(home) = &home
+            && let Ok(rel) = path.strip_prefix(home)
+        {
+            return format!("~/{}", rel.display());
+        }
+        path.display().to_string()
+    };
+    for migration in done {
+        match migration {
+            Migration::Migrated { from, to } => {
+                eprintln!("migrated {} to {}", shown(&from), shown(&to));
+            }
+            Migration::BothExist { old, new } => {
+                eprintln!(
+                    "{} {} is no longer read; move its keys to {}",
+                    style::warn("warning:"),
+                    shown(&old),
+                    shown(&new)
+                );
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The project-config root for a scope: the current directory unless the
@@ -354,6 +400,17 @@ fn run_add(args: AddArgs) -> i32 {
 
     let is_global = at.scope == Scope::Global;
 
+    if let Err(code) = migrate_configs(is_global) {
+        return code;
+    }
+    let selection = match resolve_selection(&flag_clients, project_config_root(is_global)) {
+        Ok(selection) => selection,
+        Err(err) => {
+            print_error_chain(&err);
+            return EXIT_ERROR;
+        }
+    };
+
     let options = upskill::pipeline::AddOptions {
         force,
         overwrite: force,
@@ -366,7 +423,7 @@ fn run_add(args: AddArgs) -> i32 {
         kinds,
         source_kinds: Default::default(),
         item_clients: Default::default(),
-        selection: resolve_selection(&flag_clients, project_config_root(is_global)),
+        selection,
         keep_unwithheld_edits: false,
         keep_recorded_excludes: false,
         keep_recorded_requirers: false,
@@ -1220,7 +1277,16 @@ fn run_update(args: UpdateArgs) -> i32 {
 
     let plugin_scope = PluginScope::of(at.scope);
     let is_global = at.scope == Scope::Global;
-    let selection = resolve_selection(&flag_clients, project_config_root(is_global));
+    if let Err(code) = migrate_configs(is_global) {
+        return code;
+    }
+    let selection = match resolve_selection(&flag_clients, project_config_root(is_global)) {
+        Ok(selection) => selection,
+        Err(err) => {
+            print_error_chain(&err);
+            return EXIT_ERROR;
+        }
+    };
 
     print_scope_line(&at);
 
@@ -2156,6 +2222,7 @@ fn run_doctor(global: bool, project: bool, json: bool) -> i32 {
                 print_doctor_json(&report);
             } else {
                 print_doctor_scopes(&report);
+                print_doctor_leftover_configs(&roots);
             }
             if report.is_clean() {
                 EXIT_SUCCESS
@@ -2167,6 +2234,33 @@ fn run_doctor(global: bool, project: bool, json: bool) -> i32 {
             print_error_chain(&err);
             EXIT_ERROR
         }
+    }
+}
+
+/// Advisory lines for old YAML config files that still exist. They do not
+/// change the exit code.
+fn print_doctor_leftover_configs(roots: &[ScopeRoot]) {
+    if style::is_quiet() {
+        return;
+    }
+    let root_of = |scope: Scope| {
+        roots
+            .iter()
+            .find(|r| r.scope == scope)
+            .map(|r| r.root.as_path())
+    };
+    let leftovers =
+        config::migrate::leftover_yaml_configs(root_of(Scope::Global), root_of(Scope::Project));
+    if leftovers.is_empty() {
+        return;
+    }
+    println!();
+    for path in leftovers {
+        println!(
+            "{} {} is no longer read; `upskill update` migrates it, or delete it when its replacement exists",
+            style::dim("note:"),
+            path.display()
+        );
     }
 }
 
@@ -3075,7 +3169,7 @@ fn run_search(query: &str, limit: usize, registry: Option<&str>, kind: Option<&s
     let cfg = match config::load_config(home_dir().as_deref(), Some(std::path::Path::new("."))) {
         Ok(c) => c,
         Err(err) => {
-            print_error(&err);
+            print_error_chain(&err);
             return EXIT_ERROR;
         }
     };
@@ -3330,7 +3424,7 @@ fn run_index(registry: Option<&str>, clear: bool) -> i32 {
     let cfg = match config::load_config(home_dir().as_deref(), Some(std::path::Path::new("."))) {
         Ok(c) => c,
         Err(err) => {
-            print_error(&err);
+            print_error_chain(&err);
             return EXIT_ERROR;
         }
     };

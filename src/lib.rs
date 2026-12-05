@@ -20,6 +20,7 @@ pub mod index;
 pub mod legacy;
 pub mod lint;
 pub mod lockfile;
+pub mod manifest;
 pub mod mcp;
 pub mod model;
 pub mod notice;

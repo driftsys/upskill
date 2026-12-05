@@ -25,7 +25,7 @@ on a case-by-case basis — see ADR-0001 §3 (dependency philosophy relaxed for
   edition 2024).
 - **Crate**: `upskill` is both library (`lib.rs`) and binary (`main.rs`).
 - **Dependencies**: `clap` 4 (derive), `anyhow` 1, `thiserror` 2, `serde` 1,
-  `serde_json` 1, `serde_yaml_ng` 0.10, `pulldown-cmark` 0.11,
+  `serde_json` 1, `serde_yaml_ng` 0.10, `toml` 1, `pulldown-cmark` 0.11,
   `dprint-plugin-markdown` `=0.21.1` (exact pin — see
   [ADR-0003](docs/adr/0003-generation-pipeline.md)), `sha2` 0.11, `ureq` 2,
   `ctrlc` 3.
@@ -82,6 +82,9 @@ src/
 ├── search.rs            skills.sh API search
 ├── index.rs             Registry index: scan, cache, HEAD-based freshness check
 ├── config.rs            User and project configuration loading and merging
+│                        (global `config.toml`, project layer from `upskill.toml`)
+├── config/migrate.rs    One-time conversion of the retired YAML config files
+├── manifest.rs          The project manifest `upskill.toml`
 ├── scope.rs             The two install scopes (project, global) and their roots
 ├── select.rs            Consumer-side client selection (`--claude`, `--copilot`, ...)
 ├── target.rs            Stable identities for client configuration surfaces

@@ -176,12 +176,19 @@ upskill add owner/repo --copilot --vscode     # only .github/** (+ VS Code MCP)
 reads Copilot's tree: `.github/**` in the project scope, `.copilot/**` in the
 global scope) plus VS Code's own MCP config; `--copilot --vscode` writes the
 Copilot tree once and forks only the MCP config. To persist a selection across
-runs, set `clients:` in config (`.upskill/config.yaml` for the project,
-`~/.config/upskill/config.yaml` globally):
+runs, set `clients` in config (the project manifest `upskill.toml` at the
+project root for the project, `~/.config/upskill/config.toml` globally):
 
-```yaml
-clients: [claude, opencode]
+```toml
+clients = ["claude", "opencode"]
 ```
+
+An older `.upskill/config.yaml` or `~/.config/upskill/config.yaml` is converted
+by the next `add` or `update` (it prints `migrated <file> to <file>` on stderr)
+and then deleted. When the new file exists too, upskill leaves both files and
+prints a warning. Upgrade every team member before you commit a migrated
+`upskill.toml`: an older upskill reads only `.upskill/config.yaml` and, without
+it, generates for every client.
 
 Precedence is **flag > project config > global config > all clients**. A
 per-invocation flag scopes that run only and never rewrites config. An item
@@ -443,12 +450,12 @@ The empty client root and kind directories that remain, for example
 `$HOME/.github/skills`, are kept.
 
 `update` honours the same [client-selection](#upskill-add-source-items) flags
-and `clients:` config as `add` (`--claude`, `--copilot`, `--vscode`,
+and `clients` config as `add` (`--claude`, `--copilot`, `--vscode`,
 `--opencode`). With no flag and no config, `update` **preserves the recorded
 selection of each item** — a bare `update` of a `--claude`-only install stays
 Claude-only rather than re-expanding to all clients, and an item recorded for
 other clients than its neighbours in the same source keeps its own clients. Pass
-a flag (or set `clients:`) to change the selection on update. The files that a
+a flag (or set `clients`) to change the selection on update. The files that a
 narrower selection no longer writes are deleted when they are unchanged; a
 modified one is kept, stays in the record, and is reported as described below
 (when the item is skipped, nothing of it changes, except its `required_by`).

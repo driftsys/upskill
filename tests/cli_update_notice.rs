@@ -1658,3 +1658,15 @@ fn release_line_not_printed_with_quiet() {
     assert_eq!(stdout(&out), "");
     assert_eq!(stderr(&out), "");
 }
+
+#[test]
+fn notice_does_not_migrate() {
+    let e = env();
+    fs::create_dir_all(e.repo.join(".upskill")).unwrap();
+    fs::write(e.repo.join(".upskill/config.yaml"), "clients: [claude]\n").unwrap();
+    let out = run(&e, &e.repo, &["update", "--notice"]);
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(stderr(&out), "");
+    assert!(e.repo.join(".upskill/config.yaml").exists());
+    assert!(!e.repo.join("upskill.toml").exists());
+}

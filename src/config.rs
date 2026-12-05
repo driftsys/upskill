@@ -1,8 +1,11 @@
 //! User configuration loading and merging.
 //!
-//! Loads from `~/.config/upskill/config.yaml` (global) and
-//! `.upskill/config.yaml` (project). Project entries override global
-//! entries with the same name.
+//! Loads from `~/.config/upskill/config.toml` (global) and the project
+//! manifest `upskill.toml` (project, see [`crate::manifest`]). Project entries
+//! override global entries with the same name. The old YAML config files are
+//! not read; [`migrate`] converts them.
+
+pub mod migrate;
 
 use std::path::Path;
 
@@ -28,12 +31,9 @@ pub struct RegistryEntry {
     pub source: String,
 }
 
-/// Parse a YAML string into a [`Config`]. Empty input yields the default.
-pub fn parse_config(yaml: &str) -> Result<Config> {
-    if yaml.trim().is_empty() {
-        return Ok(Config::default());
-    }
-    serde_yaml_ng::from_str(yaml).context("failed to parse config YAML")
+/// Parse a TOML string into a [`Config`]. Empty input yields the default.
+pub fn parse_config(text: &str) -> Result<Config> {
+    Ok(toml::from_str(text)?)
 }
 
 /// Merge two config layers. Project entries override global entries by name;
@@ -76,31 +76,37 @@ pub fn resolve_client_selection(
 
 /// Load configuration from standard paths, merging global and project layers.
 ///
-/// - Global: `<global_root>/.config/upskill/config.yaml`
-/// - Project: `<project_root>/.upskill/config.yaml`
+/// - Global: `<global_root>/.config/upskill/config.toml`
+/// - Project: the `clients` and `registries` of `<project_root>/upskill.toml`
 ///
-/// Missing files are treated as empty config (no error).
+/// Missing files are treated as empty config (no error). A file that cannot be
+/// parsed is an error that names the file.
 pub fn load_config(global_root: Option<&Path>, project_root: Option<&Path>) -> Result<Config> {
     let global = match global_root {
-        Some(root) => {
-            let path = root.join(".config/upskill/config.yaml");
-            read_config_file(&path)?
-        }
+        Some(root) => read_config_file(&root.join(GLOBAL_CONFIG_PATH))?,
         None => Config::default(),
     };
     let project = match project_root {
-        Some(root) => {
-            let path = root.join(".upskill/config.yaml");
-            read_config_file(&path)?
-        }
+        Some(root) => match crate::manifest::load_manifest(root)? {
+            Some(m) => Config {
+                registries: m.registries,
+                clients: m.clients,
+            },
+            None => Config::default(),
+        },
         None => Config::default(),
     };
     Ok(merge_configs(global, project))
 }
 
+/// Path of the global config under the home directory.
+pub const GLOBAL_CONFIG_PATH: &str = ".config/upskill/config.toml";
+
 fn read_config_file(path: &Path) -> Result<Config> {
     match std::fs::read_to_string(path) {
-        Ok(contents) => parse_config(&contents),
+        Ok(contents) => {
+            parse_config(&contents).with_context(|| format!("failed to parse {}", path.display()))
+        }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Config::default()),
         Err(e) => Err(e).with_context(|| format!("failed to read {}", path.display())),
     }
@@ -112,8 +118,8 @@ mod tests {
 
     #[test]
     fn parse_config_with_registries() {
-        let yaml = "registries:\n  - name: foo\n    source: https://example.com/foo\n  - name: bar\n    source: https://example.com/bar\n";
-        let cfg = parse_config(yaml).unwrap();
+        let text = "[[registries]]\nname = \"foo\"\nsource = \"https://example.com/foo\"\n\n[[registries]]\nname = \"bar\"\nsource = \"https://example.com/bar\"\n";
+        let cfg = parse_config(text).unwrap();
         assert_eq!(cfg.registries.len(), 2);
         assert_eq!(cfg.registries[0].name, "foo");
         assert_eq!(cfg.registries[0].source, "https://example.com/foo");
@@ -128,7 +134,7 @@ mod tests {
 
     #[test]
     fn parse_config_no_registries_key() {
-        let cfg = parse_config("other_key: value\n").unwrap();
+        let cfg = parse_config("other_key = \"value\"\n").unwrap();
         assert!(cfg.registries.is_empty());
     }
 
@@ -164,7 +170,7 @@ mod tests {
 
     #[test]
     fn parse_config_with_clients() {
-        let cfg = parse_config("clients: [claude, opencode]\n").unwrap();
+        let cfg = parse_config("clients = [\"claude\", \"opencode\"]\n").unwrap();
         assert_eq!(
             cfg.clients,
             vec![SelectedClient::Claude, SelectedClient::OpenCode]
@@ -173,7 +179,7 @@ mod tests {
 
     #[test]
     fn parse_config_rejects_unknown_client() {
-        assert!(parse_config("clients: [cursor]\n").is_err());
+        assert!(parse_config("clients = [\"cursor\"]\n").is_err());
     }
 
     #[test]
@@ -241,5 +247,55 @@ mod tests {
         )
         .unwrap();
         assert!(cfg.registries.is_empty());
+    }
+
+    #[test]
+    fn load_config_reads_global_toml_and_manifest() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        let project = tmp.path().join("project");
+        std::fs::create_dir_all(home.join(".config/upskill")).unwrap();
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::write(
+            home.join(GLOBAL_CONFIG_PATH),
+            "clients = [\"opencode\"]\n[[registries]]\nname = \"global\"\nsource = \"g/g\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            project.join("upskill.toml"),
+            "clients = [\"claude\"]\n[[registries]]\nname = \"team\"\nsource = \"t/t\"\n",
+        )
+        .unwrap();
+        let cfg = load_config(Some(&home), Some(&project)).unwrap();
+        assert_eq!(cfg.clients, vec![SelectedClient::Claude]);
+        let names: Vec<&str> = cfg.registries.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(names, ["team", "global"]);
+    }
+
+    #[test]
+    fn load_config_ignores_yaml_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        let project = tmp.path().join("project");
+        std::fs::create_dir_all(home.join(".config/upskill")).unwrap();
+        std::fs::create_dir_all(project.join(".upskill")).unwrap();
+        std::fs::write(
+            home.join(".config/upskill/config.yaml"),
+            "clients: [claude]\n",
+        )
+        .unwrap();
+        std::fs::write(project.join(".upskill/config.yaml"), "clients: [claude]\n").unwrap();
+        let cfg = load_config(Some(&home), Some(&project)).unwrap();
+        assert!(cfg.clients.is_empty());
+        assert!(cfg.registries.is_empty());
+    }
+
+    #[test]
+    fn load_config_error_names_the_global_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(tmp.path().join(".config/upskill")).unwrap();
+        std::fs::write(tmp.path().join(GLOBAL_CONFIG_PATH), "clients = [").unwrap();
+        let err = format!("{:#}", load_config(Some(tmp.path()), None).unwrap_err());
+        assert!(err.contains("config.toml"), "{err}");
     }
 }

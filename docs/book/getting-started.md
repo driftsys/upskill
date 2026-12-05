@@ -110,14 +110,19 @@ upskill update    # re-fetch sources and regenerate
 
 To search content from corporate or custom registries, add them to your config:
 
-```yaml
-# ~/.config/upskill/config.yaml
-registries:
-  - name: corp
-    source: https://gitlab.com/mycompany/ai-skills
-  - name: team
-    source: myorg/team-skills
+```toml
+# ~/.config/upskill/config.toml
+[[registries]]
+name = "corp"
+source = "https://gitlab.com/mycompany/ai-skills"
+
+[[registries]]
+name = "team"
+source = "myorg/team-skills"
 ```
+
+A project can list its own registries, and `clients`, in `upskill.toml` at the
+project root.
 
 Then `upskill search` will include results from all configured registries. You
 can also search a specific registry:

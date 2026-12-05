@@ -89,8 +89,9 @@ targets instead of `McpTarget::ALL`.
 ### Persistent selection in config, with precedence
 
 The existing user config ([config.rs](../../src/config.rs);
-`~/.config/upskill/config.yaml` global, `.upskill/config.yaml` project) gains a
-`clients:` list:
+`~/.config/upskill/config.yaml` global, `.upskill/config.yaml` project; since
+[AD-0048](0048-project-manifest.md), `config.toml` and the project
+`upskill.toml`) gains a `clients:` list:
 
 ```yaml
 clients: [claude, opencode]
