@@ -233,8 +233,10 @@ also prints, once per set, the command of each recommended bundle that the
 global lockfile lacks (computed at every run) and of each recommended plugin
 that `claude plugin list --scope user` or `copilot plugin list` does not show.
 The plugin check runs at most once in 24 hours under the 5-second limit, and
-`notice.json` caches only the missing plugin ids under `recommend`. Any failure
-prints no recommendation.
+`notice.json` caches only the missing plugin ids under `recommend`. A malformed
+manifest or config, or an unreadable lockfile, prints no recommendation. A
+failed or timed-out plugin CLI keeps the earlier result of that plugin, and a
+CLI that is not installed drops it; bundle lines still print.
 
 ### Source format
 

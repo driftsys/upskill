@@ -288,3 +288,55 @@ fn notice_ignores_subdirectory() {
     assert!(ok);
     assert!(!out.contains("recommends"), "stdout: {out}");
 }
+
+fn exit_failure_command() -> &'static str {
+    #[cfg(unix)]
+    {
+        "exit 1"
+    }
+    #[cfg(windows)]
+    {
+        "exit /b 1"
+    }
+}
+
+/// Make the plugin check of the repo due again.
+fn make_plugin_check_due(e: &Env) {
+    let path = e.home.join("cache").join("upskill").join("notice.json");
+    let mut json: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    for state in json["recommend"].as_object_mut().unwrap().values_mut() {
+        state["plugins_checked_at"] = serde_json::json!(0);
+    }
+    fs::write(&path, json.to_string()).unwrap();
+}
+
+#[test]
+fn notice_failed_plugin_check_keeps_the_cached_result() {
+    let e = env();
+    write_manifest(&e.repo, &format!("{BUNDLE_MANIFEST}\n{CLAUDE_MANIFEST}"));
+    let marker = e.bin.join("marker");
+    write_fake_cli(&e.bin, "claude", "No plugins installed", &marker, "");
+    let (out, _, _) = notice(&e, &e.repo, &[]);
+    assert!(
+        out.contains(CLAUDE_LINE) && out.contains(BUNDLE_LINE),
+        "{out}"
+    );
+
+    make_plugin_check_due(&e);
+    write_fake_cli(&e.bin, "claude", "", &marker, exit_failure_command());
+    let calls = fs::read_to_string(&marker).unwrap().lines().count();
+    let (out, err, ok) = notice(&e, &e.repo, &[]);
+    assert!(ok && err.is_empty());
+    assert!(!out.contains("recommends"), "second run: {out}");
+    assert!(
+        fs::read_to_string(&marker).unwrap().lines().count() > calls,
+        "the check must have run"
+    );
+
+    make_plugin_check_due(&e);
+    write_fake_cli(&e.bin, "claude", "No plugins installed", &marker, "");
+    let (out, _, ok) = notice(&e, &e.repo, &[]);
+    assert!(ok);
+    assert!(!out.contains("recommends"), "third run: {out}");
+}

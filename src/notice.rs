@@ -582,6 +582,36 @@ pub fn record_plugin_check(
     state.missing_plugins = missing_ids;
 }
 
+/// The result of one plugin presence check.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PluginProbe {
+    Present,
+    Missing,
+    /// The CLI failed or timed out: the answer is unknown.
+    Unknown,
+    /// The client CLI is not installed.
+    CliNotFound,
+}
+
+/// The ids to cache after a plugin check, from the previously cached ids and
+/// the result for each target id. `Missing` is cached. `Unknown` keeps the
+/// previous state of the id (cached if it was, absent if it was not).
+/// `Present` and `CliNotFound` drop the id, as does an id without a result.
+pub fn plugin_ids_after_check(
+    previous: &[String],
+    results: &[(String, PluginProbe)],
+) -> Vec<String> {
+    results
+        .iter()
+        .filter(|(id, probe)| match probe {
+            PluginProbe::Missing => true,
+            PluginProbe::Unknown => previous.contains(id),
+            PluginProbe::Present | PluginProbe::CliNotFound => false,
+        })
+        .map(|(id, _)| id.clone())
+        .collect()
+}
+
 /// Apply the recommendation state of `root` in `mine` to `fresh`. The plugin
 /// check fields come from the state with the later check, `mine` when equal;
 /// `reported` comes from `mine`. A `mine` without the root removes it.
@@ -1802,5 +1832,24 @@ mod tests {
         record_plugin_check(&mut cache, &root(), vec![], 1);
         prune(&mut cache, |_| true, |_| false);
         assert!(cache.recommend.is_empty());
+    }
+
+    #[test]
+    fn failed_plugin_check_keeps_cached_id_and_not_found_drops_it() {
+        let previous = vec![
+            "plugin:claude:a".to_string(),
+            "plugin:copilot:a".to_string(),
+        ];
+        let results = vec![
+            ("plugin:claude:a".to_string(), PluginProbe::Unknown),
+            ("plugin:copilot:a".to_string(), PluginProbe::CliNotFound),
+            ("plugin:claude:b".to_string(), PluginProbe::Unknown),
+            ("plugin:claude:c".to_string(), PluginProbe::Missing),
+            ("plugin:claude:d".to_string(), PluginProbe::Present),
+        ];
+        assert_eq!(
+            plugin_ids_after_check(&previous, &results),
+            ["plugin:claude:a", "plugin:claude:c"]
+        );
     }
 }

@@ -1126,8 +1126,11 @@ The command is quiet by design:
   `claude plugin list --scope user` or `copilot plugin list` does not list it;
   the check runs at most once in 24 hours, under the same 5-second limit as the
   source lookups, and the result is cached in `notice.json` under `recommend`. A
-  missing CLI, a failed or timed-out check, and an unreadable or invalid
-  manifest, config or lockfile print no recommendation. The line reads
+  malformed or unreadable manifest, config or lockfile prints no recommendation.
+  A failed or timed-out plugin check keeps the earlier result of that plugin
+  (reported missing stays missing, otherwise nothing is reported), and a CLI
+  that is not on `PATH` reports nothing for its plugins; bundle lines still
+  print. The line reads
   `upskill: this project recommends <entry>. Run "<command>".`, where the
   command is `upskill add <source> <bundle> --global` for a bundle and the
   marketplace add and plugin install commands of the client for a plugin. A set

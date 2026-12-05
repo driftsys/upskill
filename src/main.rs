@@ -1527,10 +1527,22 @@ fn recommend_project_root() -> Option<PathBuf> {
     has_manifest(&project).then_some(project)
 }
 
+/// The cache id of a recommended plugin for a client.
+fn plugin_id(
+    client: upskill::recommend::PluginClient,
+    plugin: &upskill::recommend::RecommendedPlugin,
+) -> String {
+    upskill::recommend::missing_plugins(&[(client, plugin)], |_, _| Some(false))
+        .remove(0)
+        .id
+}
+
 /// The recommendation lines of the manifest in `root`, and the cache change
 /// that goes with them. Bundle misses come from the global lockfile at every
 /// run. The plugin checks run when due, share the notice deadline, and cache
-/// only the ids of the missing plugins. Any failure gives no line.
+/// only the ids of the missing plugins; a failed or timed-out check keeps the
+/// earlier result of that plugin. A malformed manifest or config, or an
+/// unreadable lockfile, gives no line.
 fn recommend_lines(
     cache: &mut notice::NoticeCache,
     root: &std::path::Path,
@@ -1561,25 +1573,40 @@ fn recommend_lines(
     if !targets.is_empty() {
         if notice::needs_plugin_check(cache, root, now) {
             let limit = *deadline.get_or_insert_with(|| Instant::now() + NOTICE_TIME_LIMIT);
-            let found = missing_plugins(&targets, |client, name| {
-                let result = match client {
-                    PluginClient::Claude => {
-                        check_claude_plugin_installed_until(name, PluginScope::User, limit)
-                    }
-                    PluginClient::Copilot => check_copilot_plugin_installed_until(name, limit),
-                };
-                if result.is_installed() {
-                    Some(true)
-                } else if result.is_not_installed() {
-                    Some(false)
-                } else {
-                    None
-                }
-            });
+            let results: Vec<(String, notice::PluginProbe)> = targets
+                .iter()
+                .map(|(client, plugin)| {
+                    let result = match client {
+                        PluginClient::Claude => check_claude_plugin_installed_until(
+                            &plugin.name,
+                            PluginScope::User,
+                            limit,
+                        ),
+                        PluginClient::Copilot => {
+                            check_copilot_plugin_installed_until(&plugin.name, limit)
+                        }
+                    };
+                    let probe = if result.is_installed() {
+                        notice::PluginProbe::Present
+                    } else if result.is_not_installed() {
+                        notice::PluginProbe::Missing
+                    } else if result.is_cli_not_found() {
+                        notice::PluginProbe::CliNotFound
+                    } else {
+                        notice::PluginProbe::Unknown
+                    };
+                    (plugin_id(*client, plugin), probe)
+                })
+                .collect();
+            let previous = cache
+                .recommend
+                .get(&root.display().to_string())
+                .map(|state| state.missing_plugins.clone())
+                .unwrap_or_default();
             notice::record_plugin_check(
                 cache,
                 root,
-                found.into_iter().map(|m| m.id).collect(),
+                notice::plugin_ids_after_check(&previous, &results),
                 now,
             );
         }
