@@ -89,9 +89,33 @@ CLI trials: temporary `COPILOT_HOME`, account token). The driver runs it.
       uninstall. Write the decision, both outputs, and the CLI version under
       "Task 1 result".
 
-**Task 1 result:** _to be filled in_ — `reliable` (Task 3 adds
-`check_copilot_plugin_installed_until`) or `unreliable` (Task 3 never reports
-Copilot plugins).
+**Task 1 result (2026-12-05, Copilot CLI 1.0.121): `reliable`.** Task 3 adds
+`check_copilot_plugin_installed_until`. Output with `upskill@metapowers`
+installed (exit 0):
+
+```text
+Built-in plugins:
+  • computer-use (v0.1.102) [disabled]
+  • browser-use (v0.2.1) [disabled]
+
+Installed plugins:
+  • upskill@metapowers (v0.9.9)
+```
+
+After `copilot plugin uninstall upskill@metapowers` (exit 0):
+
+```text
+No plugins installed.
+
+Use 'copilot plugin install <source>' to install a plugin.
+Built-in plugins:
+  • computer-use (v0.1.102) [disabled]
+  • browser-use (v0.2.1) [disabled]
+```
+
+The check matches a line whose first token after `•` is exactly
+`<plugin>@<marketplace>`, only in the `Installed plugins:` section (built-in
+plugins are listed without a marketplace).
 
 ---
 
