@@ -1529,6 +1529,25 @@ scope. Each scope has the following findings.
   is advisory. The scan lists unreadable paths in a separate advisory and
   continues scanning the other paths.
 
+After the scope reports, `doctor` prints notes about the configuration files.
+Each note is advisory and does not change the exit code. The `upskill.toml` of
+the current directory is the one that counts, as for `update --notice`: it is
+read when the current directory is not the home directory, and not read with
+`--global` alone. A malformed `upskill.toml`, or a malformed global
+`config.toml` that the check of the recommendations reads, stops `doctor` with
+exit 1 and an error that names the file. The notes are:
+
+- each key of `upskill.toml` or of the global `config.toml` that this version of
+  upskill does not read, written as a dotted path such as `future` or
+  `recommend.bundles[0].ref`;
+- each recommended bundle or client plugin of `upskill.toml` that this machine
+  lacks, with the command that adds it. `doctor` runs `claude plugin list` and
+  `copilot plugin list` live for this, with a limit of 60 seconds in total, and
+  does not use the cache of the notice. A missing CLI, a failed query or a
+  timeout gives no note for that plugin;
+- each old YAML config file (`.upskill/config.yaml`,
+  `~/.config/upskill/config.yaml`) that still exists.
+
 `doctor` also prints a note for each item that the lockfiles of both scopes
 record, `note: <kind> <name> is installed in both scopes`. The note does not
 change the exit code.
@@ -1558,6 +1577,14 @@ list `support`, which holds one object for each client and kind with the keys
 `scopes`; the keys `scope` and `root` come first. `earlier_layout`,
 `unrecorded_earlier_layout` and `leftover_files` are always present. The two
 earlier layout arrays are empty for the project scope.
+
+At the top level, next to `scopes`, the document can also have these keys, each
+present only when it applies. `manifest` is an object with `unknown_keys` (the
+dotted paths) and `missing_recommendations` (objects with `id` and `command`);
+it is present when `doctor` read an `upskill.toml`. `config_unknown_keys` lists
+the unknown keys of the global `config.toml`; it is present when the list is not
+empty. `leftover_configs` lists the paths of the old YAML config files that
+still exist; it is present when the list is not empty.
 `unreadable_earlier_layout` appears when the global scan could not inspect one
 or more paths. These path fields and the paths in `pending_files` are relative
 to the scope root and use forward slashes.

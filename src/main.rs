@@ -2355,12 +2355,31 @@ fn run_doctor(global: bool, project: bool, json: bool) -> i32 {
         }
     };
 
+    let manifest_report = if global && !project {
+        None
+    } else {
+        match doctor_manifest() {
+            Ok(report) => report,
+            Err(err) => {
+                print_error_chain(&err);
+                return EXIT_ERROR;
+            }
+        }
+    };
+    let config_unknown = doctor_config_unknown_keys();
+
     match doctor_scopes(&roots) {
         Ok(report) => {
             if json {
-                print_doctor_json(&report);
+                print_doctor_json(
+                    &report,
+                    manifest_report.as_ref(),
+                    &config_unknown,
+                    &doctor_leftover_configs(&roots),
+                );
             } else {
                 print_doctor_scopes(&report);
+                print_doctor_manifest(manifest_report.as_ref(), &config_unknown);
                 print_doctor_leftover_configs(&roots);
             }
             if report.is_clean() {
@@ -2376,20 +2395,136 @@ fn run_doctor(global: bool, project: bool, json: bool) -> i32 {
     }
 }
 
-/// Advisory lines for old YAML config files that still exist. They do not
+/// What `doctor` reports about the `upskill.toml` of the project.
+struct DoctorManifest {
+    path: PathBuf,
+    unknown_keys: Vec<String>,
+    missing: Vec<upskill::recommend::Missing>,
+}
+
+/// The path of the global `config.toml` and its unknown keys, when it names
+/// any. An unreadable or malformed file gives none here; `load_config` names
+/// it in an error.
+fn doctor_config_unknown_keys() -> (PathBuf, Vec<String>) {
+    let path = scope_root(Scope::Global)
+        .map(|at| at.root.join(config::GLOBAL_CONFIG_PATH))
+        .unwrap_or_default();
+    let keys = std::fs::read_to_string(&path)
+        .map(|text| config::config_unknown_keys(&text))
+        .unwrap_or_default();
+    (path, keys)
+}
+
+/// Read the manifest of the project root of the notice, list its unknown keys
+/// and compute the recommendations that this machine lacks. The plugin CLIs
+/// run live, with a limit of 60 seconds. `Ok(None)` without a manifest; an
+/// error for a malformed manifest or config.
+fn doctor_manifest() -> anyhow::Result<Option<DoctorManifest>> {
+    use upskill::plugin::{
+        check_claude_plugin_installed_until, check_copilot_plugin_installed_until,
+    };
+    use upskill::recommend::{PluginClient, missing_bundles, missing_plugins, plugin_targets};
+    let Some(root) = recommend_project_root() else {
+        return Ok(None);
+    };
+    let Some(manifest) = upskill::manifest::load_manifest(&root)? else {
+        return Ok(None);
+    };
+    let path = root.join(upskill::manifest::MANIFEST_FILE_NAME);
+    let unknown_keys = std::fs::read_to_string(&path)
+        .map(|text| upskill::manifest::manifest_unknown_keys(&text))
+        .unwrap_or_default();
+    let global_root = scope_root(Scope::Global).ok().map(|at| at.root);
+    let config = config::load_config(global_root.as_deref(), Some(&root))?;
+    let lock = global_root
+        .as_deref()
+        .and_then(|global| upskill::lockfile::Lockfile::load(global).ok());
+    let mut missing = if global_root.is_some() && lock.is_none() {
+        Vec::new()
+    } else {
+        missing_bundles(&manifest.recommend, lock.as_ref())
+    };
+    let targets = plugin_targets(&manifest.recommend, &config.clients);
+    let limit = Instant::now() + Duration::from_secs(60);
+    missing.extend(missing_plugins(&targets, |client, name| {
+        let result = match client {
+            PluginClient::Claude => {
+                check_claude_plugin_installed_until(name, PluginScope::User, limit)
+            }
+            PluginClient::Copilot => check_copilot_plugin_installed_until(name, limit),
+        };
+        if result.is_installed() {
+            Some(true)
+        } else if result.is_not_installed() {
+            Some(false)
+        } else {
+            None
+        }
+    }));
+    Ok(Some(DoctorManifest {
+        path,
+        unknown_keys,
+        missing,
+    }))
+}
+
+/// Informational lines for the manifest and the global config. They do not
 /// change the exit code.
-fn print_doctor_leftover_configs(roots: &[ScopeRoot]) {
+fn print_doctor_manifest(manifest: Option<&DoctorManifest>, config: &(PathBuf, Vec<String>)) {
     if style::is_quiet() {
         return;
     }
+    if let Some(m) = manifest {
+        if !m.unknown_keys.is_empty() || !m.missing.is_empty() {
+            println!();
+        }
+        for key in &m.unknown_keys {
+            println!(
+                "{} {} has the unknown key `{key}`, which this upskill ignores",
+                style::dim("note:"),
+                m.path.display()
+            );
+        }
+        for item in &m.missing {
+            println!(
+                "{} {} recommends {}: run \"{}\"",
+                style::dim("note:"),
+                m.path.display(),
+                item.label,
+                item.command
+            );
+        }
+    }
+    if !config.1.is_empty() {
+        println!();
+        for key in &config.1 {
+            println!(
+                "{} {} has the unknown key `{key}`, which this upskill ignores",
+                style::dim("note:"),
+                config.0.display()
+            );
+        }
+    }
+}
+
+/// The old YAML config files that still exist.
+fn doctor_leftover_configs(roots: &[ScopeRoot]) -> Vec<PathBuf> {
     let root_of = |scope: Scope| {
         roots
             .iter()
             .find(|r| r.scope == scope)
             .map(|r| r.root.as_path())
     };
-    let leftovers =
-        config::migrate::leftover_yaml_configs(root_of(Scope::Global), root_of(Scope::Project));
+    config::migrate::leftover_yaml_configs(root_of(Scope::Global), root_of(Scope::Project))
+}
+
+/// Advisory lines for old YAML config files that still exist. They do not
+/// change the exit code.
+fn print_doctor_leftover_configs(roots: &[ScopeRoot]) {
+    if style::is_quiet() {
+        return;
+    }
+    let leftovers = doctor_leftover_configs(roots);
     if leftovers.is_empty() {
         return;
     }
@@ -2403,14 +2538,40 @@ fn print_doctor_leftover_configs(roots: &[ScopeRoot]) {
     }
 }
 
-fn print_doctor_json(report: &DoctorScopes) {
+fn print_doctor_json(
+    report: &DoctorScopes,
+    manifest: Option<&DoctorManifest>,
+    config: &(PathBuf, Vec<String>),
+    leftovers: &[PathBuf],
+) {
     if style::is_quiet() {
         return;
     }
-    // serde_json::to_string_pretty cannot fail for owned data — every
-    // field on DoctorScopes derives Serialize and contains no maps with
-    // non-string keys. unwrap is safe.
-    println!("{}", serde_json::to_string_pretty(report).unwrap());
+    // serde_json::to_value cannot fail for owned data — every field on
+    // DoctorScopes derives Serialize and contains no maps with non-string
+    // keys. unwrap is safe.
+    let mut doc = serde_json::to_value(report).unwrap();
+    let map = doc.as_object_mut().unwrap();
+    if let Some(m) = manifest {
+        map.insert(
+            "manifest".into(),
+            serde_json::json!({
+                "unknown_keys": m.unknown_keys,
+                "missing_recommendations": m
+                    .missing
+                    .iter()
+                    .map(|i| serde_json::json!({ "id": i.id, "command": i.command }))
+                    .collect::<Vec<_>>(),
+            }),
+        );
+    }
+    if !config.1.is_empty() {
+        map.insert("config_unknown_keys".into(), serde_json::json!(config.1));
+    }
+    if !leftovers.is_empty() {
+        map.insert("leftover_configs".into(), serde_json::json!(leftovers));
+    }
+    println!("{}", serde_json::to_string_pretty(&doc).unwrap());
 }
 
 fn print_doctor_scopes(report: &DoctorScopes) {

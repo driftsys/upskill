@@ -84,6 +84,82 @@ pub fn load_manifest(project_root: &Path) -> Result<Option<Manifest>> {
         .map(Some)
 }
 
+/// The dotted paths of the keys in `text` that this version does not read,
+/// such as `future` or `recommend.bundles[0].ref`. Empty on a syntax error.
+pub fn manifest_unknown_keys(text: &str) -> Vec<String> {
+    let Ok(table) = text.parse::<toml::Table>() else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    collect_unknown(
+        &table,
+        "",
+        &[
+            Level::Keys("clients"),
+            Level::Entries("registries", &["name", "source"]),
+            Level::Table(
+                "recommend",
+                &[
+                    Level::Entries("bundles", &["source", "bundle"]),
+                    Level::Entries("plugins", &["name", "marketplace", "clients"]),
+                ],
+            ),
+        ],
+        &mut out,
+    );
+    out
+}
+
+/// One known key of a table and what it holds.
+pub(crate) enum Level {
+    /// A key with a value that has no keys of its own.
+    Keys(&'static str),
+    /// A key that holds an array of tables with these keys.
+    Entries(&'static str, &'static [&'static str]),
+    /// A key that holds a table with these known keys.
+    Table(&'static str, &'static [Level]),
+}
+
+impl Level {
+    fn name(&self) -> &'static str {
+        match self {
+            Level::Keys(n) | Level::Entries(n, _) | Level::Table(n, _) => n,
+        }
+    }
+}
+
+/// Append to `out` the dotted path of each key of `table` that `known` does
+/// not list, in file order of the table's key order.
+pub(crate) fn collect_unknown(
+    table: &toml::Table,
+    prefix: &str,
+    known: &[Level],
+    out: &mut Vec<String>,
+) {
+    for (key, value) in table {
+        let path = format!("{prefix}{key}");
+        let Some(level) = known.iter().find(|l| l.name() == key) else {
+            out.push(path);
+            continue;
+        };
+        match (level, value) {
+            (Level::Entries(_, keys), toml::Value::Array(items)) => {
+                for (i, item) in items.iter().enumerate() {
+                    if let toml::Value::Table(t) = item {
+                        for k in t.keys().filter(|k| !keys.contains(&k.as_str())) {
+                            out.push(format!("{path}[{i}].{k}"));
+                        }
+                    }
+                }
+            }
+            (Level::Table(_, inner), toml::Value::Table(t)) => {
+                collect_unknown(t, &format!("{path}."), inner, out);
+            }
+            _ => {}
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -111,6 +187,22 @@ mod tests {
         let text =
             "future = 1\n\n[[recommend.bundles]]\nsource = \"a/b\"\nbundle = \"x\"\nref = \"v1\"\n";
         assert!(parse_manifest(text).is_ok());
+    }
+
+    #[test]
+    fn lists_unknown_keys() {
+        let text =
+            "future = 1\n\n[[recommend.bundles]]\nsource = \"a/b\"\nbundle = \"x\"\nref = \"v1\"\n";
+        assert_eq!(
+            manifest_unknown_keys(text),
+            vec!["future".to_string(), "recommend.bundles[0].ref".to_string()]
+        );
+    }
+
+    #[test]
+    fn unknown_keys_empty_for_known_keys_and_syntax_error() {
+        assert!(manifest_unknown_keys("clients = [\"claude\"]\n").is_empty());
+        assert!(manifest_unknown_keys("clients = [").is_empty());
     }
 
     #[test]

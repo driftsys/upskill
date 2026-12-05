@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 const BUNDLE_LINE: &str = "Run \"upskill add driftsys/metapowers delegation-policies --global\"";
+const BUNDLE_COMMAND: &str = "upskill add driftsys/metapowers delegation-policies --global";
 const CLAUDE_LINE: &str = "claude plugin marketplace add driftsys/metapowers && claude plugin install upskill@metapowers --scope user";
 
 struct Env {
@@ -339,4 +340,84 @@ fn notice_failed_plugin_check_keeps_the_cached_result() {
     let (out, _, ok) = notice(&e, &e.repo, &[]);
     assert!(ok);
     assert!(!out.contains("recommends"), "third run: {out}");
+}
+
+fn doctor(e: &Env, cwd: &Path, extra: &[&str]) -> std::process::Output {
+    common::upskill_cmd(&e.home)
+        .current_dir(cwd)
+        .env("XDG_CACHE_HOME", e.home.join("cache"))
+        .env("UPSKILL_NO_UPDATE_CHECK", "1")
+        .env("PATH", path_with(&e.bin))
+        .arg("doctor")
+        .args(extra)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn doctor_lists_missing_recommendations_exit_unchanged() {
+    let e = env();
+    write_manifest(&e.repo, &format!("{BUNDLE_MANIFEST}{CLAUDE_MANIFEST}"));
+    let marker = e.bin.join("marker");
+    write_fake_cli(&e.bin, "claude", "no plugins", &marker, "");
+    let out = doctor(&e, &e.repo, &[]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{stdout}");
+    assert!(stdout.contains("delegation-policies"), "{stdout}");
+    assert!(stdout.contains(BUNDLE_COMMAND), "{stdout}");
+    assert!(stdout.contains(CLAUDE_LINE), "{stdout}");
+}
+
+#[test]
+fn doctor_names_unknown_keys() {
+    let e = env();
+    write_manifest(&e.repo, "future = 1\n");
+    let cfg = e.home.join(".config/upskill");
+    fs::create_dir_all(&cfg).unwrap();
+    fs::write(cfg.join("config.toml"), "other = 2\n").unwrap();
+    let out = doctor(&e, &e.repo, &[]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{stdout}");
+    assert!(stdout.contains("future"), "{stdout}");
+    assert!(stdout.contains("upskill.toml"), "{stdout}");
+    assert!(stdout.contains("other"), "{stdout}");
+    assert!(stdout.contains("config.toml"), "{stdout}");
+}
+
+#[test]
+fn doctor_fails_on_malformed_manifest() {
+    let e = env();
+    write_manifest(&e.repo, "clients = [");
+    let out = doctor(&e, &e.repo, &[]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("upskill.toml"));
+}
+
+#[test]
+fn doctor_json_has_manifest_section() {
+    let e = env();
+    write_manifest(&e.repo, &format!("future = 1\n{BUNDLE_MANIFEST}"));
+    fs::create_dir_all(e.repo.join(".upskill")).unwrap();
+    fs::write(e.repo.join(".upskill/config.yaml"), "clients: [claude]\n").unwrap();
+    let out = doctor(&e, &e.repo, &["--json"]);
+    assert!(out.status.success());
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        json["manifest"]["unknown_keys"],
+        serde_json::json!(["future"])
+    );
+    let missing = &json["manifest"]["missing_recommendations"];
+    assert_eq!(missing[0]["command"], serde_json::json!(BUNDLE_COMMAND));
+    let leftovers = json["leftover_configs"].as_array().unwrap();
+    assert_eq!(leftovers.len(), 1);
+    assert!(leftovers[0].as_str().unwrap().ends_with("config.yaml"));
+}
+
+#[test]
+fn doctor_json_omits_manifest_without_file() {
+    let e = env();
+    let out = doctor(&e, &e.repo, &["--json"]);
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(json.get("manifest").is_none());
+    assert!(json.get("leftover_configs").is_none());
 }

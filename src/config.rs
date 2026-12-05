@@ -36,6 +36,26 @@ pub fn parse_config(text: &str) -> Result<Config> {
     Ok(toml::from_str(text)?)
 }
 
+/// The dotted paths of the keys in the text of a `config.toml` that this
+/// version does not read. Empty on a syntax error.
+pub fn config_unknown_keys(text: &str) -> Vec<String> {
+    use crate::manifest::{Level, collect_unknown};
+    let Ok(table) = text.parse::<toml::Table>() else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    collect_unknown(
+        &table,
+        "",
+        &[
+            Level::Keys("clients"),
+            Level::Entries("registries", &["name", "source"]),
+        ],
+        &mut out,
+    );
+    out
+}
+
 /// Merge two config layers. Project entries override global entries by name;
 /// global entries not shadowed are preserved. `clients:` does not merge
 /// element-wise: a project `clients:` replaces the global one wholesale, so a
@@ -120,6 +140,15 @@ fn read_config_file(path: &Path) -> Result<Config> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lists_unknown_config_keys() {
+        assert_eq!(
+            config_unknown_keys("other = 2\nclients = [\"claude\"]\n"),
+            vec!["other".to_string()]
+        );
+        assert!(config_unknown_keys("clients = [").is_empty());
+    }
 
     #[test]
     fn parse_config_with_registries() {
