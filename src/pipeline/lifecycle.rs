@@ -1829,7 +1829,9 @@ fn repair_missing_plugins(
 /// 4. The [`SourcePreview`] is computed from the disk and the lockfile:
 ///    the planned items through `PreparedInstall::preview`, and each
 ///    lockfile entry of the source that the source no longer contains
-///    through `plan_removal`, as a [`PreviewAction::Remove`] item; and
+///    through `plan_removal`, as a [`PreviewAction::Remove`] item;
+///    [`SourcePreview::bundle_changes`], the bundle record writes and
+///    unrecorded plugins and MCP servers of the resolved bundles; and
 ///    [`SourcePreview::vanished_bundles`], the recorded bundles that the
 ///    source no longer holds and whose records the apply drops
 ///    (`droppable_vanished`).
@@ -2796,6 +2798,7 @@ pub fn update(
                 items,
                 kept_notes: install_preview.kept_notes,
                 handshake: install_preview.handshake,
+                bundle_changes: prepared.preview_bundle_changes(&current),
                 adopted,
                 vanished_bundles: droppable_vanished(
                     &current,
@@ -4533,6 +4536,7 @@ mod tests {
             kept_notes: notes,
             handshake: Vec::new(),
             adopted: None,
+            bundle_changes: Vec::new(),
             vanished_bundles: Vec::new(),
         }
     }

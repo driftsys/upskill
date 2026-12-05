@@ -97,14 +97,15 @@ failed until `update --force`.
    matching read bit; a difference in the other permission bits is not a
    change), changes an item record of the lockfile (any field except `pending`,
    `required_by` and `commit`), completes an interrupted item, removes an item,
-   drops the record of a vanished bundle (issue #649), or creates or changes a
-   hand-shake file. `y` applies the source. `n` or any other text continues
-   without it. `q`, end of input or a read error stops the run; earlier sources
-   stay applied. Ctrl-C while the question waits exits at once with code 130 and
-   applies none of the changes shown for that source; an adoption of a
-   `schema: 1` lockfile that the run already saved stays saved. An interrupt
-   during the apply of a source stops the run before the next source is shown or
-   applied, with code 130.
+   creates or changes a bundle record (#509), drops the record of a vanished
+   bundle (#649), or creates or changes a hand-shake file. It also asks when the
+   block has a plugin or MCP server line (Decision 4). `y` applies the source.
+   `n` or any other text continues without it. `q`, end of input or a read error
+   stops the run. Earlier sources stay applied. Ctrl-C while the question waits
+   exits at once with code 130 and applies none of the changes shown for that
+   source. An adoption of a `schema: 1` lockfile that the run already saved
+   stays saved. An interrupt during the apply of a source stops the run before
+   the next source is shown or applied, with code 130.
 3. **The rule for edited files.** Without `--force`, an item whose only
    difference is a modified recorded file is not skipped. This holds when the
    source hash of the item equals the recorded hash, the item has no `pending`
@@ -117,12 +118,17 @@ failed until `update --force`.
    A skipped item of an applied source, or of a source whose preview changes
    nothing, makes the run exit with code 1; a skipped item of `--dry-run`, or of
    a source that the user declined, does not.
-4. **Hand-shake files are previewed; plugin and MCP steps are not.** A
+4. **Preview hand-shake changes and unrecorded plugins and MCP servers.** A
    `CLAUDE.md`, `opencode.json` or `.vscode/settings.json` change is listed in
-   the block and is a reason to ask. The plugin and MCP steps of a bundle source
-   run when the source is applied without a kind restriction and are not a
-   reason to ask. `update` skips both steps for a source under a kind
-   restriction.
+   the block and is a reason to ask. The plugin preview covers every client
+   declared by the resolved bundles. The MCP preview covers only the selected
+   clients. The block has a line for each plugin or MCP server without a
+   lockfile record for the same client and name (#566). Each line is a reason to
+   ask. A record with any status suppresses the corresponding line. A failed
+   install writes no record, so the line appears in the next preview if the
+   record is still absent. The plugin and MCP steps run when the source is
+   applied without a kind restriction. A kind restriction omits both steps and
+   their preview lines.
 5. **`--yes` applies every source.** With `--yes`, or when stdin is not a
    terminal, every source is applied without a question, also a source whose
    preview changes nothing. Its plugin and MCP steps run unless the source has a
@@ -140,15 +146,10 @@ failed until `update --force`.
 
 ## Consequences
 
-- A terminal run and an `update --yes` run reach the same end state when every
-  answer is `y`, with two exceptions, each for a source whose preview changes
-  nothing: its MCP step and the install of a plugin that is neither missing nor
-  skipped (a terminal run still installs again a recorded plugin that `doctor`
-  reports missing or that is recorded as skipped, ADR-0008; the plugin and MCP
-  steps and this repair are all skipped under a kind restriction), and a change
-  confined to a `bundles` record of the lockfile, except the drop of the record
-  of a bundle that left its source, which the preview announces as a change
-  (issue #649).
+- When a source has no preview changes, `update --yes` still runs its plugin and
+  MCP steps if the source has no kind restriction. A terminal run still retries
+  a recorded plugin that `doctor` reports missing or that is recorded as
+  skipped, and only for a source without a kind restriction (ADR-0008).
 - A run without a source change reports an edited file, asks to delete the files
   of a client that the flags no longer select, asks to complete an interrupted
   item, and adopts a `schema: 1` lockfile.

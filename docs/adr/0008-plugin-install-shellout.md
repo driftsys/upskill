@@ -260,6 +260,10 @@ the lockfile records for the source, with every client of each plugin. An
 `update --yes` run applies every source, so it installs a missing or skipped
 plugin through that step.
 
+For a source without a kind restriction, a plugin with no lockfile record
+appears in the preview and makes a terminal run ask for confirmation
+([ADR-0043, Decision 4](0043-per-source-update-prompts.md#decision)).
+
 A terminal run does not apply a source whose preview changes nothing. For such a
 source the repair runs instead: it installs again every plugin of the bundles
 that the lockfile records for the source, when the lockfile records the plugin

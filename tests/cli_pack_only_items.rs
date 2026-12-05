@@ -137,8 +137,13 @@ fn assert_not_installed(f: &Fixture, names: &[&str]) {
     let lock = f.consumer.join(".upskill-lock.json");
     if lock.exists() {
         let content = fs::read_to_string(lock).unwrap();
+        // Match the quoted JSON string: a short name such as `ra` can occur in
+        // a random temporary path that the lockfile records.
         for name in names {
-            assert!(!content.contains(name), "lockfile contains `{name}`");
+            assert!(
+                !content.contains(&format!("\"{name}\"")),
+                "lockfile contains `{name}`"
+            );
         }
     }
 }

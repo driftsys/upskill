@@ -415,58 +415,66 @@ source it computes a preview from the fetched content, the files on disk and the
 lockfile, just before the source is applied. A preview **changes something**
 when applying the source writes or deletes a file, changes the lockfile record
 of an item (any field except `pending`, `required_by` and `commit`), completes
-an interrupted item (a non-empty `pending` record, §4), removes an item, drops
-the record of a vanished bundle, or creates or changes a hand-shake file (§3.4;
-`CLAUDE.md` and `.vscode/settings.json` only in the project scope). A write of a
-file that already holds the planned bytes is not a change. An owned resource
-whose bytes are kept counts as a change when its executable bits (`0o111`) are
-set to the target executable bits (Unix only). The target has each executable
-bit of the source resource for which the destination has the matching read bit
-(owner, group, other). A `skip` item and a `kept modified file` note are not
-changes.
+an interrupted item (a non-empty `pending` record, §4), removes an item, creates
+or changes a bundle record, drops the record of a vanished bundle, or creates or
+changes a hand-shake file (§3.4). A plugin or MCP server line in the block also
+counts as a change. A write of a file that already holds the planned bytes is
+not a change. An owned resource whose bytes are kept counts as a change when its
+executable bits (`0o111`) are set to the target executable bits (Unix only). The
+target has each executable bit of the source resource for which the destination
+has the matching read bit (owner, group, other). A `skip` item and a
+`kept modified file` note are not changes.
 
-- **Terminal, no `--yes`.** For each source, `update` prints a block: the source
-  label; one line per item that the apply changes or skips, with the action
-  `update`, `complete`, `remove` or `skip`; one `write <path>` line per
-  hand-shake file; one `remove   bundle <name>   no longer in source (<source>)`
-  line per vanished bundle record that the apply drops; `up to date` when there
-  is none of these lines; then one `kept modified file: <path>` line per note.
-  An item line counts the files that are written or deleted (`1 file`,
-  `<n> files`) and names each kept modified file (`keeps modified <path>`), each
-  file that `--force` replaces or deletes, and for `skip` each file that causes
-  the skip. An `update` line whose item changes only in its lockfile record ends
-  with `record only`. A `remove` line says `no longer in source`. A cross-source
-  dependency that the reinstall writes has a line in the block of the source
-  that requires it. When the preview changes something, `update` asks
-  `Apply? [y/N/q]` on stderr: `y` or `yes` (any letter case) applies the source;
-  `n`, `no`, an empty line or any other text does not apply it and continues;
-  `q` or `quit` (any letter case), end of input or a read error does not apply
-  it and stops the run, and earlier sources stay applied. Ctrl-C at the question
-  exits with code 130 at once and omits the closing summary. Earlier sources
-  stay applied. Ctrl-C during the apply of a source stops the run before the
-  next source, with code 130. A source whose preview changes nothing is not
-  applied and asks nothing. The apply decides again from the disk. After an
-  applied source, `update` prints a result line with the non-zero counts of
-  `<n> updated`, `<n> moved to the current layout`, `<n> completed`,
-  `<n> removed`, `<n> skipped`, `<n> modified file(s) kept` and
-  `<n> file(s) changed`, or `applied`; the counts include a dependency from
-  another source that the apply updated, moved, completed or skipped. After the
-  last source it prints `Updated <n> of <m> item(s) from <a> of <s> source(s).`:
-  `<n>` is the number of items that the run updated, moved, completed or
-  removed, also as a dependency of another source, and `<m>` is the number of
-  items that the run covers (the lockfile entries that the run selects, which
-  are all entries or with names only the named entries, also of skipped sources
-  and of sources not examined after `q`, and the items that the plans of the
-  sources that were fetched and not skipped install). Each item, by kind and
-  installed name, is counted once in `<n>` and in `<m>`, and `<m>` does not
-  depend on where the run stops. The line is followed by
-  `<k> source(s) not applied.` when a source with changes was not applied, by
-  `<u> source(s) skipped.` when sources were skipped, for either cause, and by
-  `Stopped; <r> source(s) not examined.` or `Stopped.` when a preview stops the
-  run. This happens after `q`, end of input or a read error, or when a preview
-  detects an interrupt, including one during the preceding apply. The summary is
-  followed by `Changed <n> file(s) written or deleted` when no item was updated,
-  moved, completed or removed but files were written or deleted, followed by the
+- **Terminal, no `--yes`.** `update` starts each block with the source label. It
+  prints one line per item that applying the source changes or skips, with the
+  action `update`, `complete`, `remove` or `skip` and any removal hints. Next
+  come `skipped <name>` lines for items whose audience shares no selected
+  client, `remove   bundle <name>   no longer in source (<source>)` lines for
+  vanished bundle records, and `update   bundle <name>   lockfile record` lines
+  for new or changed bundle records. Then the block prints
+  `install plugin <name> (<client>)` and `add MCP server <name> (<client>)`
+  lines for declarations without a lockfile record for the same client and name.
+  The plugin preview covers every declared client. The MCP preview covers only
+  the selected clients. A source under a kind restriction omits the plugin and
+  MCP lines. Finally, the block prints one `write <path>` line per hand-shake
+  file. With none of these lines the block says `up to date`. The block ends
+  with one `kept modified file: <path>` line per note. An item line counts the
+  files that are written or deleted (`1 file`, `<n> files`) and names each kept
+  modified file (`keeps modified <path>`), each file that `--force` replaces or
+  deletes, and for `skip` each file that causes the skip. An `update` line whose
+  item changes only in its lockfile record ends with `record only`. A `remove`
+  line says `no longer in source`. A cross-source dependency that the reinstall
+  writes has a line in the block of the source that requires it. When the
+  preview changes something, `update` asks `Apply? [y/N/q]` on stderr: `y` or
+  `yes` (any letter case) applies the source; `n`, `no`, an empty line or any
+  other text does not apply it and continues; `q` or `quit` (any letter case),
+  end of input or a read error does not apply it and stops the run, and earlier
+  sources stay applied. Ctrl-C at the question exits with code 130 at once and
+  omits the closing summary. Earlier sources stay applied. Ctrl-C during the
+  apply of a source stops the run before the next source, with code 130. A
+  source whose preview changes nothing is not applied and asks nothing. The
+  apply decides again from the disk. After an applied source, `update` prints a
+  result line with the non-zero counts of `<n> updated`,
+  `<n> moved to the current layout`, `<n> completed`, `<n> removed`,
+  `<n> skipped`, `<n> modified file(s) kept` and `<n> file(s) changed`, or
+  `applied`; the counts include a dependency from another source that the apply
+  updated, moved, completed or skipped. After the last source it prints
+  `Updated <n> of <m> item(s) from <a> of <s> source(s).`: `<n>` is the number
+  of items that the run updated, moved, completed or removed, also as a
+  dependency of another source, and `<m>` is the number of items that the run
+  covers (the lockfile entries that the run selects, which are all entries or
+  with names only the named entries, also of skipped sources and of sources not
+  examined after `q`, and the items that the plans of the sources that were
+  fetched and not skipped install). Each item, by kind and installed name, is
+  counted once in `<n>` and in `<m>`, and `<m>` does not depend on where the run
+  stops. The line is followed by `<k> source(s) not applied.` when a source with
+  changes was not applied, by `<u> source(s) skipped.` when sources were
+  skipped, for either cause, and by `Stopped; <r> source(s) not examined.` or
+  `Stopped.` when a preview stops the run. This happens after `q`, end of input
+  or a read error, or when a preview detects an interrupt, including one during
+  the preceding apply. The summary is followed by
+  `Changed <n> file(s) written or deleted` when no item was updated, moved,
+  completed or removed but files were written or deleted, followed by the
   affected paths, one indented path per line. It prints
   `everything is up to date — nothing to do` instead when no source was applied,
   no source with changes was declined, no file was kept with a note, no item was
@@ -646,52 +654,55 @@ line as `add`, each name counted once per kind across the run, including sources
 that are not applied and runs with `--dry-run`. No skip line is printed with
 `--quiet` or for a source under a kind restriction.
 
-Known limits: the plugin and MCP steps of a bundle source run when the source is
-applied without a kind restriction. `update` skips both steps for a source under
-a kind restriction. The steps are not part of the preview and are not a reason
-to ask, so a terminal run does not repair a missing MCP registration of a source
-whose preview changes nothing (`doctor` reports it, `update --yes` repairs it
-without a kind restriction). A plugin that the lockfile records for a bundle of
-a source of the run as installed, when the check of `doctor` reports it missing,
-or as skipped, is installed again when the source is applied and also when its
-preview changes nothing, in a terminal run as well; not for a source under a
-kind restriction, not for a source that the answer did not apply, not with
-`--dry-run` and not with `--check` (ADR-0008). A change of only `required_by` in
-an item record is not shown and does not cause a question; it is saved when the
-source is applied, and also when the preview of the source changes nothing, but
-not with `--dry-run` or for a declined source. `required_by` is refreshed when
-`add` writes its install, when `update` applies a source, and when `update` does
-not apply a source whose preview changes nothing; a dry run, a declined source
-and a source at which the run stops refresh nothing. A refresh computes
-`required_by` of every lockfile entry again, and rewrites an entry only where
-the new value differs. An install by item names, or of a whole directory source,
-evaluates every item in its item closure as a requirer, including required
-items. A bundle install, and a request that also names a bundle (resolved by
-name), evaluate no requirer. An update of a directory source with recorded
-bundles evaluates every item in the merged bundle and direct-item closure,
-including bundle members even when there are no direct items. The bundle closure
-itself contributes no item-level `requires` edges. A kind restriction retains
-only items of the selected kinds in the closure; a kind-restricted `add` or
-`update` leaves `required_by` unchanged on entries it does not plan, also in
-other sources. Requirers outside the kind restriction keep their edges on
-planned entries as well, because they are not evaluated. Within the entries
-being refreshed, an evaluated requirer is removed and added back where it still
-requires the item; an excluded dependency gets no link (see below). Every other
-requirer is kept, also when it is not installed. The result does not depend on
-the order of the sources or of two `add` commands. Each lockfile records one set
-of excluded item names, for its install scope (§4). `add` and `update` skip
-every item of the set, also an excluded bundle member and an excluded
-`requires:` dependency from another source, before they link a `required_by`
-entry to it; an excluded dependency does not pull its own `requires:` items, and
-a whole-source `add` skips excluded items too. An `add` records its `--exclude`
-names in the set. The excludes of an `add` are the recorded names, minus the
-item names that it installs by name, plus its own `--exclude` names; an `update`
-uses the same rule, with the item names that are installed by name in place of
-the item names of the command line, so an exclude never removes an item that was
-installed by name. For this rule, `update` counts every item that the lockfile
-records for the source as installed by name, also a bundle member. An `update`
-never removes a name from the set. An item name given on the command line of an
-`add` is removed from the set, unless the same `add` also excludes it, so
+A failed plugin or MCP server install writes no lockfile record. If the record
+is still absent on the next run, its preview shows the line again.
+
+The plugin and MCP steps of a bundle source run when the source is applied
+without a kind restriction. A lockfile record with any status suppresses the
+preview line for that plugin or MCP server. A terminal run leaves a missing MCP
+registration alone when the preview has no changes. `doctor` reports the missing
+registration and `update --yes` repairs it for a source without a kind
+restriction. A plugin that the lockfile records for a bundle of a source of the
+run as installed, when the check of `doctor` reports it missing, or as skipped,
+is installed again when the source is applied and also when its preview changes
+nothing, in a terminal run as well; not for a source under a kind restriction,
+not for a source that the answer did not apply, not with `--dry-run` and not
+with `--check` (ADR-0008). A change of only `required_by` in an item record is
+not shown and does not cause a question; it is saved when the source is applied,
+and also when the preview of the source changes nothing, but not with
+`--dry-run` or for a declined source. `required_by` is refreshed when `add`
+writes its install, when `update` applies a source, and when `update` does not
+apply a source whose preview changes nothing; a dry run, a declined source and a
+source at which the run stops refresh nothing. A refresh computes `required_by`
+of every lockfile entry again, and rewrites an entry only where the new value
+differs. An install by item names, or of a whole directory source, evaluates
+every item in its item closure as a requirer, including required items. A bundle
+install, and a request that also names a bundle (resolved by name), evaluate no
+requirer. An update of a directory source with recorded bundles evaluates every
+item in the merged bundle and direct-item closure, including bundle members even
+when there are no direct items. The bundle closure itself contributes no
+item-level `requires` edges. A kind restriction retains only items of the
+selected kinds in the closure; a kind-restricted `add` or `update` leaves
+`required_by` unchanged on entries it does not plan, also in other sources.
+Requirers outside the kind restriction keep their edges on planned entries as
+well, because they are not evaluated. Within the entries being refreshed, an
+evaluated requirer is removed and added back where it still requires the item;
+an excluded dependency gets no link (see below). Every other requirer is kept,
+also when it is not installed. The result does not depend on the order of the
+sources or of two `add` commands. Each lockfile records one set of excluded item
+names, for its install scope (§4). `add` and `update` skip every item of the
+set, also an excluded bundle member and an excluded `requires:` dependency from
+another source, before they link a `required_by` entry to it; an excluded
+dependency does not pull its own `requires:` items, and a whole-source `add`
+skips excluded items too. An `add` records its `--exclude` names in the set. The
+excludes of an `add` are the recorded names, minus the item names that it
+installs by name, plus its own `--exclude` names; an `update` uses the same
+rule, with the item names that are installed by name in place of the item names
+of the command line, so an exclude never removes an item that was installed by
+name. For this rule, `update` counts every item that the lockfile records for
+the source as installed by name, also a bundle member. An `update` never removes
+a name from the set. An item name given on the command line of an `add` is
+removed from the set, unless the same `add` also excludes it, so
 `add <source> <name>` installs an item that an earlier `add` excluded. An `add`
 without item names and without `--exclude` keeps the set and keeps the recorded
 items out. When `add <source> --exclude <name>` names an item that is installed

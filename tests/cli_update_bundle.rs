@@ -4197,3 +4197,411 @@ fn update_accepts_a_listed_item_that_the_record_excludes_and_the_source_deleted(
     assert!(consumer.path().join(".claude/skills/a/SKILL.md").exists());
     assert!(!consumer.path().join(".claude/rules/r.md").exists());
 }
+
+#[cfg(unix)]
+const NEW_PLUGIN: &str = "plugins:\n  tool:\n    claude:\n      source: example/tools\n      marketplace: tools\n      plugin: tool\n";
+
+/// Install the bundle `top` before adding the given declaration to its manifest.
+#[cfg(unix)]
+fn install_top_then_extend_bundle(
+    declaration: &str,
+) -> (
+    tempfile::TempDir,
+    tempfile::TempDir,
+    std::ffi::OsString,
+    PathBuf,
+) {
+    use std::os::unix::fs::PermissionsExt;
+    let consumer = tempfile::tempdir().unwrap();
+    let registry = tempfile::tempdir().unwrap();
+    write_skill(registry.path(), "own");
+    write_top_bundle(registry.path(), &[]);
+    let bin = consumer.path().join("bin");
+    let log = consumer.path().join("claude.log");
+    let claude = bin.join("claude");
+    write(
+        &claude,
+        &format!(
+            "#!/bin/sh\necho \"$@\" >> '{}'\nif [ \"$1 $2\" = 'plugin list' ]; then echo tool@tools; fi\n",
+            log.display()
+        ),
+    );
+    fs::set_permissions(&claude, fs::Permissions::from_mode(0o755)).unwrap();
+    let mut paths = vec![bin];
+    paths.extend(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    ));
+    let path = std::env::join_paths(paths).unwrap();
+    add_top(consumer.path(), registry.path());
+    let top = registry.path().join("top.bundle.yaml");
+    let mut text = fs::read_to_string(&top).unwrap();
+    text.push_str(declaration);
+    write(&top, &text);
+    (consumer, registry, path, log)
+}
+
+#[cfg(unix)]
+fn update_top_in_terminal(
+    consumer: &Path,
+    path: &std::ffi::OsStr,
+    input: &str,
+) -> serde_json::Value {
+    let result = common::update_in_terminal_with_env(
+        consumer,
+        &fake_home(consumer),
+        &["--project"],
+        input,
+        &[("PATH", path.to_str().unwrap().to_string())],
+    );
+    assert_eq!(result["returncode"], 0, "{result}");
+    result
+}
+
+#[cfg(unix)]
+#[test]
+fn terminal_update_installs_a_new_bundle_plugin_after_acceptance() {
+    let (consumer, _registry, path, log) = install_top_then_extend_bundle(NEW_PLUGIN);
+    let result = update_top_in_terminal(consumer.path(), &path, "y\n");
+
+    assert!(
+        result["stdout"]
+            .as_str()
+            .unwrap()
+            .lines()
+            .any(|line| line == "  install plugin tool (claude)"),
+        "{result}"
+    );
+    assert!(
+        result["stderr"]
+            .as_str()
+            .unwrap()
+            .contains("Apply? [y/N/q]"),
+        "{result}"
+    );
+    assert!(
+        fs::read_to_string(&log)
+            .unwrap()
+            .contains("plugin install tool@tools --scope project")
+    );
+    assert_eq!(
+        read_update_lock(consumer.path())["plugins"],
+        serde_json::json!([{
+            "name": "tool", "client": "claude", "bundle": "top",
+            "identifier": "tool@tools", "scope": "project", "status": "installed"
+        }])
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn terminal_update_leaves_a_new_bundle_plugin_uninstalled_after_decline() {
+    let (consumer, _registry, path, log) = install_top_then_extend_bundle(NEW_PLUGIN);
+    let before = fs::read(consumer.path().join(".upskill-lock.json")).unwrap();
+    let result = update_top_in_terminal(consumer.path(), &path, "n\n");
+
+    assert!(
+        result["stdout"]
+            .as_str()
+            .unwrap()
+            .lines()
+            .any(|line| line == "  install plugin tool (claude)"),
+        "{result}"
+    );
+    assert!(
+        result["stderr"]
+            .as_str()
+            .unwrap()
+            .contains("Apply? [y/N/q]"),
+        "{result}"
+    );
+    assert!(!log.exists());
+    assert_eq!(
+        fs::read(consumer.path().join(".upskill-lock.json")).unwrap(),
+        before
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn dry_run_lists_a_new_bundle_plugin_without_installing_it() {
+    let (consumer, _registry, path, log) = install_top_then_extend_bundle(NEW_PLUGIN);
+    let before = fs::read(consumer.path().join(".upskill-lock.json")).unwrap();
+    let result = common::upskill_cmd(&fake_home(consumer.path()))
+        .current_dir(consumer.path())
+        .env("PATH", &path)
+        .env("NO_COLOR", "1")
+        .args(["update", "--dry-run", "--project"])
+        .assert()
+        .success();
+
+    let stdout = std::str::from_utf8(&result.get_output().stdout).unwrap();
+    assert!(
+        stdout
+            .lines()
+            .any(|line| line == "  install plugin tool (claude)"),
+        "{stdout}"
+    );
+    assert!(!log.exists());
+    assert_eq!(
+        fs::read(consumer.path().join(".upskill-lock.json")).unwrap(),
+        before
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn terminal_update_does_not_prompt_for_a_recorded_bundle_plugin() {
+    let (consumer, _registry, path, log) = install_top_then_extend_bundle(NEW_PLUGIN);
+    common::upskill_cmd(&fake_home(consumer.path()))
+        .current_dir(consumer.path())
+        .env("PATH", &path)
+        .args(["update", "--yes", "--project"])
+        .assert()
+        .success();
+    assert_eq!(
+        read_update_lock(consumer.path())["plugins"][0]["status"],
+        "installed"
+    );
+    fs::remove_file(&log).unwrap();
+
+    let result = update_top_in_terminal(consumer.path(), &path, "y\n");
+    assert!(
+        result["stdout"].as_str().unwrap().contains("  up to date"),
+        "{result}"
+    );
+    assert!(
+        !result["stderr"]
+            .as_str()
+            .unwrap()
+            .contains("Apply? [y/N/q]"),
+        "{result}"
+    );
+    assert_eq!(
+        fs::read_to_string(&log).unwrap(),
+        "plugin list --scope project\n"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn terminal_update_prompts_once_for_a_plugin_shared_by_two_bundles() {
+    let (consumer, registry, path, log) = install_top_then_extend_bundle(NEW_PLUGIN);
+    write_skill(registry.path(), "other-skill");
+    write_skill_bundle(registry.path(), "other", &["other-skill"]);
+    common::upskill_cmd(&fake_home(consumer.path()))
+        .current_dir(consumer.path())
+        .args([
+            "add",
+            registry.path().to_str().unwrap(),
+            "other",
+            "--project",
+            "--claude",
+        ])
+        .assert()
+        .success();
+    let other = registry.path().join("other.bundle.yaml");
+    let mut manifest = fs::read_to_string(&other).unwrap();
+    manifest.push_str(NEW_PLUGIN);
+    write(&other, &manifest);
+
+    let result = update_top_in_terminal(consumer.path(), &path, "y\n");
+    assert_eq!(
+        result["stderr"]
+            .as_str()
+            .unwrap()
+            .matches("Apply? [y/N/q]")
+            .count(),
+        1,
+        "{result}"
+    );
+    // The block lists the plugin once, although two bundles declare it.
+    assert_eq!(
+        result["stdout"]
+            .as_str()
+            .unwrap()
+            .matches("install plugin tool (claude)")
+            .count(),
+        1,
+        "{result}"
+    );
+    assert!(
+        fs::read_to_string(&log)
+            .unwrap()
+            .contains("plugin install tool@tools --scope project")
+    );
+    let lock = read_update_lock(consumer.path());
+    let plugins = lock["plugins"].as_array().unwrap();
+    assert_eq!(plugins.len(), 1, "{lock}");
+    assert_eq!(plugins[0]["name"], "tool");
+    assert_eq!(plugins[0]["client"], "claude");
+    assert_eq!(plugins[0]["status"], "installed");
+
+    let result = update_top_in_terminal(consumer.path(), &path, "n\n");
+    assert!(
+        !result["stderr"]
+            .as_str()
+            .unwrap()
+            .contains("Apply? [y/N/q]"),
+        "{result}"
+    );
+    assert!(
+        !result["stdout"]
+            .as_str()
+            .unwrap()
+            .contains("install plugin tool (claude)"),
+        "{result}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn terminal_update_installs_a_plugin_for_an_unselected_client() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (consumer, _registry, path, _) = install_top_then_extend_bundle(
+        "plugins:\n  tool:\n    copilot:\n      source: example/tools\n      marketplace: tools\n      plugin: tool\n",
+    );
+    let copilot = consumer.path().join("bin/copilot");
+    let log = consumer.path().join("copilot.log");
+    write(
+        &copilot,
+        &format!("#!/bin/sh\necho \"$@\" >> '{}'\n", log.display()),
+    );
+    fs::set_permissions(&copilot, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let result = update_top_in_terminal(consumer.path(), &path, "y\n");
+    assert!(
+        result["stdout"]
+            .as_str()
+            .unwrap()
+            .lines()
+            .any(|line| line == "  install plugin tool (copilot)"),
+        "{result}"
+    );
+    assert!(
+        result["stderr"]
+            .as_str()
+            .unwrap()
+            .contains("Apply? [y/N/q]"),
+        "{result}"
+    );
+    assert_eq!(
+        fs::read_to_string(&log).unwrap(),
+        "plugin marketplace add example/tools\nplugin install tool@tools\n"
+    );
+    assert_eq!(
+        read_update_lock(consumer.path())["plugins"],
+        serde_json::json!([{
+            "name": "tool", "client": "copilot", "bundle": "top",
+            "identifier": "tool@tools", "scope": "project", "status": "installed"
+        }])
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn terminal_update_adds_a_new_bundle_mcp_server_after_acceptance() {
+    let (consumer, _registry, path, log) = install_top_then_extend_bundle(
+        "mcps:\n  server:\n    local:\n      command: example-server\n",
+    );
+    let result = update_top_in_terminal(consumer.path(), &path, "y\n");
+
+    assert!(
+        result["stdout"]
+            .as_str()
+            .unwrap()
+            .lines()
+            .any(|line| line == "  add MCP server server (claude)"),
+        "{result}"
+    );
+    assert!(
+        result["stderr"]
+            .as_str()
+            .unwrap()
+            .contains("Apply? [y/N/q]"),
+        "{result}"
+    );
+    assert_eq!(
+        fs::read_to_string(&log).unwrap(),
+        "mcp add server --scope project -- example-server\n"
+    );
+    let lock = read_update_lock(consumer.path());
+    assert_eq!(lock["mcps"].as_array().unwrap().len(), 1, "{lock}");
+    assert_eq!(lock["mcps"][0]["name"], "server", "{lock}");
+    assert_eq!(lock["mcps"][0]["bundle"], "top", "{lock}");
+    assert_eq!(lock["mcps"][0]["client"], "claude", "{lock}");
+    assert_eq!(lock["mcps"][0]["status"], "installed", "{lock}");
+
+    fs::remove_file(&log).unwrap();
+    let result = update_top_in_terminal(consumer.path(), &path, "y\n");
+    assert!(
+        result["stdout"].as_str().unwrap().contains("  up to date"),
+        "{result}"
+    );
+    assert!(
+        !result["stderr"]
+            .as_str()
+            .unwrap()
+            .contains("Apply? [y/N/q]"),
+        "{result}"
+    );
+    assert!(!log.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn terminal_update_matches_yes_for_a_bundle_membership_change_only() {
+    let terminal = tempfile::tempdir().unwrap();
+    let automatic = tempfile::tempdir().unwrap();
+    let registry = tempfile::tempdir().unwrap();
+    write_skill(registry.path(), "own");
+    write_skill(registry.path(), "excluded");
+    write_top_bundle(registry.path(), &[]);
+    for consumer in [&terminal, &automatic] {
+        common::upskill_cmd(&fake_home(consumer.path()))
+            .current_dir(consumer.path())
+            .args([
+                "add",
+                registry.path().to_str().unwrap(),
+                "top",
+                "--project",
+                "--claude",
+                "--exclude",
+                "excluded",
+            ])
+            .assert()
+            .success();
+    }
+    let before = read_update_lock(terminal.path());
+    write_skill_bundle(registry.path(), "top", &["own", "excluded"]);
+    update_output(automatic.path());
+    let after = read_update_lock(automatic.path());
+    assert_eq!(before["items"], after["items"]);
+    assert_eq!(before["bundles"][0]["items"], serde_json::json!(["own"]));
+    assert_eq!(
+        after["bundles"][0]["items"],
+        serde_json::json!(["own", "excluded"])
+    );
+
+    let result = common::update_in_terminal(
+        terminal.path(),
+        &fake_home(terminal.path()),
+        &["--project"],
+        "y\n",
+    );
+    assert_eq!(result["returncode"], 0, "{result}");
+    assert!(
+        result["stdout"].as_str().unwrap().contains("bundle top"),
+        "{result}"
+    );
+    assert!(
+        result["stderr"]
+            .as_str()
+            .unwrap()
+            .contains("Apply? [y/N/q]"),
+        "{result}"
+    );
+    assert_eq!(read_update_lock(terminal.path()), after);
+    assert!(!terminal.path().join(".claude/skills/excluded").exists());
+    assert!(!automatic.path().join(".claude/skills/excluded").exists());
+}
