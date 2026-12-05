@@ -17,7 +17,11 @@ copilot plugin install upskill@metapowers
 The plugin gives you the upskill skills and a session-start hook. When the
 `upskill` CLI is missing, the hook prints the command that installs it, at most
 once a day. When the CLI is present, the hook runs `upskill update --notice`, so
-you see updates of installed content and of the CLI release.
+you see updates of installed content and of the CLI release. In a project whose
+`upskill.toml` recommends bundles or plugins, it also prints the command for
+each one that you lack (see [`update --notice`](commands.md#update---notice)).
+Install the `upskill` plugin once, as above: the manifest then keeps the other
+recommendations visible.
 
 For opencode, or when you want no plugin, install the CLI (next section) and run
 `upskill add driftsys/upskill --global --opencode`.

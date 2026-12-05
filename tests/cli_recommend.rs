@@ -1,0 +1,290 @@
+//! ATDD tests for the recommendations of `update --notice`.
+mod common;
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+const BUNDLE_LINE: &str = "Run \"upskill add driftsys/metapowers delegation-policies --global\"";
+const CLAUDE_LINE: &str = "claude plugin marketplace add driftsys/metapowers && claude plugin install upskill@metapowers --scope user";
+
+struct Env {
+    _tmp: tempfile::TempDir,
+    home: PathBuf,
+    repo: PathBuf,
+    bin: PathBuf,
+}
+
+fn env() -> Env {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let repo = tmp.path().join("repo");
+    let bin = tmp.path().join("bin");
+    for dir in [&home, &repo, &bin] {
+        fs::create_dir_all(dir).unwrap();
+    }
+    fs::create_dir_all(repo.join(".git")).unwrap();
+    Env {
+        _tmp: tmp,
+        home,
+        repo,
+        bin,
+    }
+}
+
+const BUNDLE_MANIFEST: &str =
+    "[[recommend.bundles]]\nsource = \"driftsys/metapowers\"\nbundle = \"delegation-policies\"\n";
+const CLAUDE_MANIFEST: &str = "[[recommend.plugins]]\nname = \"upskill@metapowers\"\nmarketplace = \"driftsys/metapowers\"\nclients = [\"claude\"]\n";
+
+/// A `PATH` that holds the fake CLIs and the system tools, and no other CLI.
+fn path_with(bin: &Path) -> std::ffi::OsString {
+    #[cfg(unix)]
+    {
+        let mut entries = vec![bin.to_owned()];
+        entries.extend(std::env::split_paths("/usr/bin:/bin"));
+        std::env::join_paths(entries).unwrap()
+    }
+    #[cfg(windows)]
+    {
+        let mut entries = vec![bin.to_owned()];
+        if let Some(val) = std::env::var_os("PATH") {
+            entries.extend(std::env::split_paths(&val));
+        }
+        std::env::join_paths(entries).unwrap()
+    }
+}
+
+/// A fake CLI that appends a line to `marker`, runs `extra`, and prints
+/// `output`. `extra` is a shell command on Unix and a batch command on Windows.
+fn write_fake_cli(bin: &Path, name: &str, output: &str, marker: &Path, extra: &str) {
+    #[cfg(unix)]
+    {
+        let script = bin.join(name);
+        fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\necho called >> '{}'\n{extra}\ncat <<'UPSKILLEOF'\n{output}\nUPSKILLEOF\n",
+                marker.display()
+            ),
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        let mut perms = fs::metadata(&script).unwrap().permissions();
+        perms.set_mode(0o755);
+        fs::set_permissions(&script, perms).unwrap();
+    }
+    #[cfg(windows)]
+    {
+        let script = bin.join(format!("{name}.bat"));
+        let mut content = format!(
+            "@echo off\r\necho called >> \"{}\"\r\n{extra}\r\n",
+            marker.display()
+        );
+        for line in output.lines() {
+            content.push_str(&format!("echo {line}\r\n"));
+        }
+        fs::write(&script, content).unwrap();
+    }
+}
+
+fn sleep_command(secs: u32) -> String {
+    #[cfg(unix)]
+    {
+        format!("sleep {secs}")
+    }
+    #[cfg(windows)]
+    {
+        format!("ping -n {} 127.0.0.1 > nul", secs + 1)
+    }
+}
+
+fn notice(e: &Env, cwd: &Path, extra: &[&str]) -> (String, String, bool) {
+    let out = common::upskill_cmd(&e.home)
+        .current_dir(cwd)
+        .env("XDG_CACHE_HOME", e.home.join("cache"))
+        .env("UPSKILL_NO_UPDATE_CHECK", "1")
+        .env("PATH", path_with(&e.bin))
+        .args(["update", "--notice"])
+        .args(extra)
+        .output()
+        .unwrap();
+    (
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+        out.status.success(),
+    )
+}
+
+fn write_manifest(dir: &Path, text: &str) {
+    fs::write(dir.join("upskill.toml"), text).unwrap();
+}
+
+fn write_global_lock_with_bundle(home: &Path) {
+    let lock = serde_json::json!({
+        "schema": 3,
+        "items": [],
+        "bundles": [{
+            "name": "delegation-policies",
+            "source": "github:driftsys/metapowers",
+            "items": []
+        }]
+    });
+    fs::write(home.join(".upskill-lock.json"), lock.to_string()).unwrap();
+}
+
+#[test]
+fn notice_prints_missing_bundle_command() {
+    let e = env();
+    write_manifest(&e.repo, BUNDLE_MANIFEST);
+    let (out, err, ok) = notice(&e, &e.repo, &[]);
+    assert!(ok);
+    assert!(out.contains(BUNDLE_LINE), "stdout: {out}");
+    assert!(err.is_empty(), "stderr: {err}");
+    let (out, err, ok) = notice(&e, &e.repo, &[]);
+    assert!(ok);
+    assert!(!out.contains("recommends"), "stdout: {out}");
+    assert!(err.is_empty());
+}
+
+#[test]
+fn notice_quiet_for_installed_bundle() {
+    let e = env();
+    write_manifest(&e.repo, BUNDLE_MANIFEST);
+    write_global_lock_with_bundle(&e.home);
+    let (out, _, ok) = notice(&e, &e.repo, &[]);
+    assert!(ok);
+    assert!(!out.contains("recommends"), "stdout: {out}");
+}
+
+#[test]
+fn notice_prints_missing_claude_plugin() {
+    let e = env();
+    write_manifest(&e.repo, CLAUDE_MANIFEST);
+    let marker = e.bin.join("marker");
+    write_fake_cli(&e.bin, "claude", "No plugins installed", &marker, "");
+    let (out, err, ok) = notice(&e, &e.repo, &[]);
+    assert!(ok);
+    assert!(out.contains(CLAUDE_LINE), "stdout: {out}");
+    assert!(err.is_empty(), "stderr: {err}");
+}
+
+#[test]
+fn notice_quiet_for_installed_claude_plugin() {
+    let e = env();
+    write_manifest(&e.repo, CLAUDE_MANIFEST);
+    let marker = e.bin.join("marker");
+    write_fake_cli(&e.bin, "claude", "upskill@metapowers", &marker, "");
+    let (out, _, ok) = notice(&e, &e.repo, &[]);
+    assert!(ok);
+    assert!(!out.contains("recommends"), "stdout: {out}");
+}
+
+#[test]
+fn notice_skips_plugin_cli_not_on_path() {
+    let e = env();
+    write_manifest(&e.repo, CLAUDE_MANIFEST);
+    let (out, err, ok) = notice(&e, &e.repo, &[]);
+    assert!(ok);
+    assert!(!out.contains("claude plugin"), "stdout: {out}");
+    assert!(err.is_empty());
+}
+
+#[test]
+fn notice_plugin_check_cached_for_a_day() {
+    let e = env();
+    write_manifest(&e.repo, CLAUDE_MANIFEST);
+    let marker = e.bin.join("marker");
+    write_fake_cli(&e.bin, "claude", "No plugins installed", &marker, "");
+    let (out, _, _) = notice(&e, &e.repo, &["--repeat"]);
+    assert!(out.contains(CLAUDE_LINE));
+    write_fake_cli(&e.bin, "claude", "upskill@metapowers", &marker, "");
+    let calls = fs::read_to_string(&marker).unwrap().lines().count();
+    let (out, _, ok) = notice(&e, &e.repo, &["--repeat"]);
+    assert!(ok);
+    assert!(out.contains(CLAUDE_LINE), "cached result: {out}");
+    let after = fs::read_to_string(&marker).unwrap().lines().count();
+    assert_eq!(calls, after, "the CLI must not be called again");
+}
+
+#[test]
+fn notice_repeat_prints_every_run() {
+    let e = env();
+    write_manifest(&e.repo, BUNDLE_MANIFEST);
+    for _ in 0..2 {
+        let (out, _, ok) = notice(&e, &e.repo, &["--repeat"]);
+        assert!(ok);
+        assert!(out.contains(BUNDLE_LINE), "stdout: {out}");
+    }
+}
+
+#[test]
+fn notice_quiet_flag_prints_nothing() {
+    let e = env();
+    write_manifest(&e.repo, BUNDLE_MANIFEST);
+    let (out, err, ok) = notice(&e, &e.repo, &["--quiet"]);
+    assert!(ok);
+    assert!(out.is_empty() && err.is_empty(), "{out} {err}");
+}
+
+#[test]
+fn notice_silent_on_malformed_manifest() {
+    let e = env();
+    write_manifest(&e.repo, "clients = [");
+    let (out, err, ok) = notice(&e, &e.repo, &[]);
+    assert!(ok);
+    assert!(!out.contains("recommends"), "stdout: {out}");
+    assert!(err.is_empty(), "stderr: {err}");
+}
+
+#[test]
+fn notice_kills_hanging_plugin_cli() {
+    let e = env();
+    write_manifest(&e.repo, CLAUDE_MANIFEST);
+    let marker = e.bin.join("marker");
+    write_fake_cli(&e.bin, "claude", "", &marker, &sleep_command(30));
+    let start = Instant::now();
+    let (out, err, ok) = notice(&e, &e.repo, &[]);
+    assert!(ok);
+    assert!(
+        start.elapsed() < Duration::from_secs(10),
+        "took {:?}",
+        start.elapsed()
+    );
+    assert!(!out.contains("claude plugin"), "stdout: {out}");
+    assert!(err.is_empty(), "stderr: {err}");
+}
+
+#[test]
+fn notice_without_home_lockfile_reports_all_bundles() {
+    let e = env();
+    write_manifest(
+        &e.repo,
+        &format!(
+            "{BUNDLE_MANIFEST}\n[[recommend.bundles]]\nsource = \"driftsys/metapowers\"\nbundle = \"baseline\"\n"
+        ),
+    );
+    let (out, _, ok) = notice(&e, &e.repo, &[]);
+    assert!(ok);
+    assert_eq!(out.matches("recommends").count(), 2, "stdout: {out}");
+}
+
+#[test]
+fn notice_ignores_manifest_in_home() {
+    let e = env();
+    write_manifest(&e.home, BUNDLE_MANIFEST);
+    let (out, err, ok) = notice(&e, &e.home, &[]);
+    assert!(ok);
+    assert!(!out.contains("recommends"), "stdout: {out}");
+    assert!(err.is_empty());
+}
+
+#[test]
+fn notice_ignores_subdirectory() {
+    let e = env();
+    write_manifest(&e.repo, BUNDLE_MANIFEST);
+    let sub = e.repo.join("sub");
+    fs::create_dir_all(&sub).unwrap();
+    let (out, _, ok) = notice(&e, &sub, &[]);
+    assert!(ok);
+    assert!(!out.contains("recommends"), "stdout: {out}");
+}

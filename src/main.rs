@@ -1451,8 +1451,9 @@ fn notice_lines(repeat: bool) -> Option<()> {
         .filter(|at| notice::needs_check(&cache, &at.root, now))
         .cloned()
         .collect();
+    let mut deadline: Option<Instant> = None;
     if !due.is_empty() {
-        let deadline = Instant::now() + NOTICE_TIME_LIMIT;
+        let deadline = *deadline.insert(Instant::now() + NOTICE_TIME_LIMIT);
         match check_scopes(&due, &[], deadline, &mut GitRemote) {
             Ok(checks) => {
                 for check in checks {
@@ -1479,6 +1480,12 @@ fn notice_lines(repeat: bool) -> Option<()> {
             }
         }
     }
+    let recommend_root = recommend_project_root();
+    if let Some(root) = &recommend_root {
+        for line in recommend_lines(&mut cache, root, repeat, now, &mut deadline) {
+            let _ = writeln!(std::io::stdout().lock(), "{line}");
+        }
+    }
     notice::refresh_release(&mut cache, now);
     let release_line = if style::is_quiet() {
         None
@@ -1497,11 +1504,106 @@ fn notice_lines(repeat: bool) -> Option<()> {
     let fresh = notice::NoticeCache::load(&cache_path);
     let checked: Vec<PathBuf> = due.iter().map(|at| at.root.clone()).collect();
     let mut merged = notice::merge_roots(fresh.clone(), &cache, &handled, &checked);
-    notice::prune(&mut merged, has_lockfile);
+    if let Some(root) = &recommend_root {
+        notice::merge_recommend(&mut merged, &cache, root);
+    }
+    notice::prune(&mut merged, has_lockfile, has_manifest);
     if merged != fresh {
         let _ = merged.save(&cache_path);
     }
     Some(())
+}
+
+/// The project root whose manifest the notice reads: the current directory,
+/// when it is not the home directory and holds an `upskill.toml`. It needs no
+/// lockfile, and no parent directory is searched.
+fn recommend_project_root() -> Option<PathBuf> {
+    let project = scope_root(Scope::Project).ok()?.root;
+    if let Ok(global) = scope_root(Scope::Global)
+        && same_directory(&project, &global.root)
+    {
+        return None;
+    }
+    has_manifest(&project).then_some(project)
+}
+
+/// The recommendation lines of the manifest in `root`, and the cache change
+/// that goes with them. Bundle misses come from the global lockfile at every
+/// run. The plugin checks run when due, share the notice deadline, and cache
+/// only the ids of the missing plugins. Any failure gives no line.
+fn recommend_lines(
+    cache: &mut notice::NoticeCache,
+    root: &std::path::Path,
+    repeat: bool,
+    now: u64,
+    deadline: &mut Option<Instant>,
+) -> Vec<String> {
+    use upskill::plugin::{
+        check_claude_plugin_installed_until, check_copilot_plugin_installed_until,
+    };
+    use upskill::recommend::{PluginClient, missing_bundles, missing_plugins, plugin_targets};
+    let global_root = scope_root(Scope::Global).ok().map(|at| at.root);
+    let Ok(Some(manifest)) = upskill::manifest::load_manifest(root) else {
+        return Vec::new();
+    };
+    let Ok(config) = config::load_config(global_root.as_deref(), Some(root)) else {
+        return Vec::new();
+    };
+    let lock = match &global_root {
+        Some(global) => match upskill::lockfile::Lockfile::load(global) {
+            Ok(lock) => Some(lock),
+            Err(_) => return Vec::new(),
+        },
+        None => None,
+    };
+    let mut missing = missing_bundles(&manifest.recommend, lock.as_ref());
+    let targets = plugin_targets(&manifest.recommend, &config.clients);
+    if !targets.is_empty() {
+        if notice::needs_plugin_check(cache, root, now) {
+            let limit = *deadline.get_or_insert_with(|| Instant::now() + NOTICE_TIME_LIMIT);
+            let found = missing_plugins(&targets, |client, name| {
+                let result = match client {
+                    PluginClient::Claude => {
+                        check_claude_plugin_installed_until(name, PluginScope::User, limit)
+                    }
+                    PluginClient::Copilot => check_copilot_plugin_installed_until(name, limit),
+                };
+                if result.is_installed() {
+                    Some(true)
+                } else if result.is_not_installed() {
+                    Some(false)
+                } else {
+                    None
+                }
+            });
+            notice::record_plugin_check(
+                cache,
+                root,
+                found.into_iter().map(|m| m.id).collect(),
+                now,
+            );
+        }
+        let cached = cache
+            .recommend
+            .get(&root.display().to_string())
+            .map(|state| state.missing_plugins.clone())
+            .unwrap_or_default();
+        // An id whose entry left the manifest finds no target and drops out.
+        missing.extend(
+            missing_plugins(&targets, |_, _| Some(false))
+                .into_iter()
+                .filter(|m| cached.contains(&m.id)),
+        );
+    }
+    if style::is_quiet() {
+        return Vec::new();
+    }
+    notice::decide_recommend(cache, root, &missing, repeat)
+}
+
+/// True when the directory `root` holds an `upskill.toml`.
+fn has_manifest(root: &std::path::Path) -> bool {
+    root.join(upskill::manifest::MANIFEST_FILE_NAME).is_file()
 }
 
 /// True when the directory `root` holds a lockfile.

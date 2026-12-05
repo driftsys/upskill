@@ -227,7 +227,14 @@ interruption, or removed, and the old names of applied renames. A cache failure
 there prints nothing. The notice also checks for a newer upskill release: one
 `git ls-remote --tags` of `https://github.com/driftsys/upskill` at most once in
 24 hours, with a 3-second limit, skipped when `UPSKILL_NO_UPDATE_CHECK` is
-nonempty. It fetches no content.
+nonempty. It fetches no content. When the current directory (not the home
+directory, no walk-up) holds an `upskill.toml` with `[recommend]` entries, it
+also prints, once per set, the command of each recommended bundle that the
+global lockfile lacks (computed at every run) and of each recommended plugin
+that `claude plugin list --scope user` or `copilot plugin list` does not show.
+The plugin check runs at most once in 24 hours under the 5-second limit, and
+`notice.json` caches only the missing plugin ids under `recommend`. Any failure
+prints no recommendation.
 
 ### Source format
 
