@@ -20,27 +20,34 @@ const GLOBAL_YAML_PATH: &str = ".config/upskill/config.yaml";
 pub enum Migration {
     /// The old file was converted to `to` and deleted.
     Migrated { from: PathBuf, to: PathBuf },
+    /// A dry run: the old file would be converted to `to`. Nothing was changed.
+    WouldMigrate { from: PathBuf, to: PathBuf },
     /// Both files exist. Nothing was changed.
     BothExist { old: PathBuf, new: PathBuf },
 }
 
 /// Convert each old YAML config file whose replacement does not exist. A file
-/// that cannot be parsed is an error that names it; the file is kept.
+/// that cannot be parsed is an error that names it; the file is kept. With
+/// `dry_run`, nothing is written or deleted and the result holds
+/// [`Migration::WouldMigrate`].
 pub fn migrate_yaml_configs(
     global_root: Option<&Path>,
     project_root: Option<&Path>,
+    dry_run: bool,
 ) -> Result<Vec<Migration>> {
     let mut out = Vec::new();
     if let Some(root) = global_root {
         out.extend(migrate_one(
             root.join(GLOBAL_YAML_PATH),
             root.join(GLOBAL_CONFIG_PATH),
+            dry_run,
         )?);
     }
     if let Some(root) = project_root {
         out.extend(migrate_one(
             root.join(PROJECT_YAML_PATH),
             root.join(MANIFEST_FILE_NAME),
+            dry_run,
         )?);
     }
     Ok(out)
@@ -62,21 +69,60 @@ pub fn leftover_yaml_configs(
         .collect()
 }
 
-fn migrate_one(old: PathBuf, new: PathBuf) -> Result<Option<Migration>> {
+/// The configuration of the old YAML file `old`.
+fn read_yaml(old: &Path) -> Result<Config> {
+    let text = std::fs::read_to_string(old)
+        .with_context(|| format!("failed to read {}", old.display()))?;
+    if text.trim().is_empty() {
+        return Ok(Config::default());
+    }
+    serde_yaml_ng::from_str(&text).with_context(|| format!("failed to parse {}", old.display()))
+}
+
+/// As [`super::load_config`], except that an old YAML file whose replacement
+/// does not exist is read in its place. A dry run uses it to preview the
+/// configuration that the migration would produce.
+pub fn load_config_previewing(
+    global_root: Option<&Path>,
+    project_root: Option<&Path>,
+) -> Result<Config> {
+    let pending = |old: PathBuf, new: &Path| old.exists() && !new.exists();
+    let global = match global_root {
+        Some(root) => {
+            let new = root.join(GLOBAL_CONFIG_PATH);
+            if pending(root.join(GLOBAL_YAML_PATH), &new) {
+                read_yaml(&root.join(GLOBAL_YAML_PATH))?
+            } else {
+                super::read_config_file(&new)?
+            }
+        }
+        None => Config::default(),
+    };
+    let project = match project_root {
+        Some(root) => {
+            let new = root.join(MANIFEST_FILE_NAME);
+            if pending(root.join(PROJECT_YAML_PATH), &new) {
+                read_yaml(&root.join(PROJECT_YAML_PATH))?
+            } else {
+                super::project_layer(root)?
+            }
+        }
+        None => Config::default(),
+    };
+    Ok(super::merge_configs(global, project))
+}
+
+fn migrate_one(old: PathBuf, new: PathBuf, dry_run: bool) -> Result<Option<Migration>> {
     if !old.exists() {
         return Ok(None);
     }
     if new.exists() {
         return Ok(Some(Migration::BothExist { old, new }));
     }
-    let text = std::fs::read_to_string(&old)
-        .with_context(|| format!("failed to read {}", old.display()))?;
-    let config: Config = if text.trim().is_empty() {
-        Config::default()
-    } else {
-        serde_yaml_ng::from_str(&text)
-            .with_context(|| format!("failed to parse {}", old.display()))?
-    };
+    let config = read_yaml(&old)?;
+    if dry_run {
+        return Ok(Some(Migration::WouldMigrate { from: old, to: new }));
+    }
     if let Some(parent) = new.parent() {
         std::fs::create_dir_all(parent)
             .with_context(|| format!("failed to create {}", parent.display()))?;
@@ -127,7 +173,7 @@ mod tests {
             "clients: [claude]\nregistries:\n  - name: team\n    source: t/t\n",
         )
         .unwrap();
-        let done = migrate_yaml_configs(None, Some(root)).unwrap();
+        let done = migrate_yaml_configs(None, Some(root), false).unwrap();
         assert_eq!(done.len(), 1);
         assert!(!root.join(PROJECT_YAML_PATH).exists());
         let m = crate::manifest::load_manifest(root).unwrap().unwrap();
@@ -143,7 +189,7 @@ mod tests {
         std::fs::create_dir_all(root.join(".upskill")).unwrap();
         std::fs::write(root.join(PROJECT_YAML_PATH), "clients: [claude]\n").unwrap();
         std::fs::write(root.join(MANIFEST_FILE_NAME), "").unwrap();
-        let done = migrate_yaml_configs(None, Some(root)).unwrap();
+        let done = migrate_yaml_configs(None, Some(root), false).unwrap();
         assert!(matches!(done[0], Migration::BothExist { .. }));
         assert!(root.join(PROJECT_YAML_PATH).exists());
     }
@@ -154,7 +200,10 @@ mod tests {
         let root = dir.path();
         std::fs::create_dir_all(root.join(".upskill")).unwrap();
         std::fs::write(root.join(PROJECT_YAML_PATH), "clients: [").unwrap();
-        let err = format!("{:#}", migrate_yaml_configs(None, Some(root)).unwrap_err());
+        let err = format!(
+            "{:#}",
+            migrate_yaml_configs(None, Some(root), false).unwrap_err()
+        );
         assert!(err.contains("config.yaml"), "{err}");
         assert!(root.join(PROJECT_YAML_PATH).exists());
     }
@@ -170,5 +219,19 @@ mod tests {
             leftover_yaml_configs(Some(root), Some(root)),
             vec![root.join(PROJECT_YAML_PATH)]
         );
+    }
+
+    #[test]
+    fn dry_run_changes_nothing_and_previews_the_old_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join(".upskill")).unwrap();
+        std::fs::write(root.join(PROJECT_YAML_PATH), "clients: [claude]\n").unwrap();
+        let done = migrate_yaml_configs(None, Some(root), true).unwrap();
+        assert!(matches!(done[0], Migration::WouldMigrate { .. }));
+        assert!(root.join(PROJECT_YAML_PATH).exists());
+        assert!(!root.join(MANIFEST_FILE_NAME).exists());
+        let cfg = load_config_previewing(None, Some(root)).unwrap();
+        assert_eq!(cfg.clients, vec![crate::select::SelectedClient::Claude]);
     }
 }

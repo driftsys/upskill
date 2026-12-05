@@ -293,23 +293,29 @@ fn client_flags(claude: bool, copilot: bool, vscode: bool, opencode: bool) -> Ve
 /// `project_root` is the directory whose `upskill.toml` is read as the
 /// project layer — `None` for a global-scoped operation, so a `--global`
 /// install is not steered by the unrelated project the shell happens to be in.
-/// A config file that cannot be read or parsed is an error.
+/// A config file that cannot be read or parsed is an error. With `dry_run`, an
+/// old YAML config file that a real run would migrate is read in memory.
 fn resolve_selection(
     flag_clients: &[SelectedClient],
     project_root: Option<&std::path::Path>,
+    dry_run: bool,
 ) -> anyhow::Result<ClientSelection> {
-    let config = config::load_config(home_dir().as_deref(), project_root)?;
+    let config = if dry_run {
+        config::migrate::load_config_previewing(home_dir().as_deref(), project_root)?
+    } else {
+        config::load_config(home_dir().as_deref(), project_root)?
+    };
     Ok(config::resolve_client_selection(flag_clients, &config))
 }
 
 /// Convert the old YAML config files for the scope of an `add` or `update`
 /// and print one stderr line for each file looked at. An error is printed and
 /// returned as the exit code.
-fn migrate_configs(is_global: bool) -> Result<(), i32> {
+fn migrate_configs(is_global: bool, dry_run: bool) -> Result<(), i32> {
     use config::migrate::Migration;
     let home = home_dir();
     let project_root = project_config_root(is_global);
-    let done = match config::migrate::migrate_yaml_configs(home.as_deref(), project_root) {
+    let done = match config::migrate::migrate_yaml_configs(home.as_deref(), project_root, dry_run) {
         Ok(done) => done,
         Err(err) => {
             print_error_chain(&err);
@@ -333,6 +339,9 @@ fn migrate_configs(is_global: bool) -> Result<(), i32> {
         match migration {
             Migration::Migrated { from, to } => {
                 eprintln!("migrated {} to {}", shown(&from), shown(&to));
+            }
+            Migration::WouldMigrate { from, to } => {
+                eprintln!("would migrate {} to {}", shown(&from), shown(&to));
             }
             Migration::BothExist { old, new } => {
                 eprintln!(
@@ -400,10 +409,10 @@ fn run_add(args: AddArgs) -> i32 {
 
     let is_global = at.scope == Scope::Global;
 
-    if let Err(code) = migrate_configs(is_global) {
+    if let Err(code) = migrate_configs(is_global, false) {
         return code;
     }
-    let selection = match resolve_selection(&flag_clients, project_config_root(is_global)) {
+    let selection = match resolve_selection(&flag_clients, project_config_root(is_global), false) {
         Ok(selection) => selection,
         Err(err) => {
             print_error_chain(&err);
@@ -1277,10 +1286,11 @@ fn run_update(args: UpdateArgs) -> i32 {
 
     let plugin_scope = PluginScope::of(at.scope);
     let is_global = at.scope == Scope::Global;
-    if let Err(code) = migrate_configs(is_global) {
+    if let Err(code) = migrate_configs(is_global, dry_run) {
         return code;
     }
-    let selection = match resolve_selection(&flag_clients, project_config_root(is_global)) {
+    let selection = match resolve_selection(&flag_clients, project_config_root(is_global), dry_run)
+    {
         Ok(selection) => selection,
         Err(err) => {
             print_error_chain(&err);

@@ -42,8 +42,10 @@ a rewrite.
    not kept. When both files exist, nothing is merged or deleted, and upskill
    prints `warning: <old> is no longer read; move its keys to <new>`. A YAML
    parse error stops the command with exit 1, names the old file, and keeps it.
-   `doctor` lists each old file that still exists, as a note that does not
-   change its exit code. This is a deliberate exception to the pre-1.0
+   `update --dry-run` writes and deletes nothing: it prints
+   `would migrate <old> to <new>` and uses the settings of the old file in
+   memory. `doctor` lists each old file that still exists, as a note that does
+   not change its exit code. This is a deliberate exception to the pre-1.0
    no-migration rule, because a leftover `clients:` setting would otherwise
    vanish silently and `update` would generate for every client. The code is in
    `src/config/migrate.rs` and its calls in `main.rs`, so that one deletion

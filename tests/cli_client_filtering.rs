@@ -675,3 +675,27 @@ fn doctor_lists_leftover_yaml_config() {
         ));
     assert!(project.join(".upskill/config.yaml").exists());
 }
+
+/// AC: `update --dry-run` migrates nothing, says what it would do, and
+/// previews with the old file's `clients`.
+#[test]
+fn update_dry_run_does_not_migrate() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    let project = stage_project(tmp.path());
+    fs::create_dir_all(project.join(".upskill")).unwrap();
+    fs::write(project.join(".upskill/config.yaml"), "clients: [claude]\n").unwrap();
+
+    common::upskill_cmd(&home)
+        .current_dir(&project)
+        .args(["update", "--dry-run"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains(
+            "would migrate .upskill/config.yaml to upskill.toml",
+        ));
+
+    assert!(project.join(".upskill/config.yaml").exists());
+    assert!(!project.join("upskill.toml").exists());
+}

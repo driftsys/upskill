@@ -87,16 +87,21 @@ pub fn load_config(global_root: Option<&Path>, project_root: Option<&Path>) -> R
         None => Config::default(),
     };
     let project = match project_root {
-        Some(root) => match crate::manifest::load_manifest(root)? {
-            Some(m) => Config {
-                registries: m.registries,
-                clients: m.clients,
-            },
-            None => Config::default(),
-        },
+        Some(root) => project_layer(root)?,
         None => Config::default(),
     };
     Ok(merge_configs(global, project))
+}
+
+/// The project layer: `clients` and `registries` of `<root>/upskill.toml`.
+fn project_layer(root: &Path) -> Result<Config> {
+    Ok(match crate::manifest::load_manifest(root)? {
+        Some(m) => Config {
+            registries: m.registries,
+            clients: m.clients,
+        },
+        None => Config::default(),
+    })
 }
 
 /// Path of the global config under the home directory.
