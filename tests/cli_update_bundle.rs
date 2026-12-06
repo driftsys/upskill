@@ -2442,24 +2442,68 @@ fn update_does_not_keep_removed_bundle_members_as_direct_items() {
 
 #[test]
 fn add_under_a_kind_restriction_keeps_the_provenance_of_an_unplanned_item() {
+    const REMOTE: &str = "https://example.com/fixture/registry";
     for remove_requirement in [false, true] {
         let consumer = tempfile::tempdir().unwrap();
         let registry = tempfile::tempdir().unwrap();
+        let home = fake_home(consumer.path());
+        let git_variables: Vec<_> = std::env::vars_os()
+            .map(|(key, _)| key)
+            .filter(|key| key.to_string_lossy().starts_with("GIT_"))
+            .collect();
+        let git = |args: &[&str]| {
+            let mut cmd = std::process::Command::new("git");
+            for key in &git_variables {
+                cmd.env_remove(key);
+            }
+            let output = cmd
+                .current_dir(registry.path())
+                .env("HOME", &home)
+                .env("USERPROFILE", &home)
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_CONFIG_GLOBAL", home.join("empty-gitconfig"))
+                .args(["-c", "user.name=Test", "-c", "user.email=test@example.com"])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "git {args:?}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            String::from_utf8(output.stdout).unwrap().trim().to_owned()
+        };
+        let add = || {
+            let mut cmd = common::upskill_cmd(&home);
+            for key in &git_variables {
+                cmd.env_remove(key);
+            }
+            cmd.current_dir(consumer.path())
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_CONFIG_GLOBAL", home.join("empty-gitconfig"))
+                .env("GIT_CONFIG_COUNT", "2")
+                .env(
+                    "GIT_CONFIG_KEY_0",
+                    format!("url.file://{}.insteadOf", registry.path().display()),
+                )
+                .env("GIT_CONFIG_VALUE_0", format!("{REMOTE}.git"))
+                .env("GIT_CONFIG_KEY_1", "protocol.file.allow")
+                .env("GIT_CONFIG_VALUE_1", "always")
+                .env("GIT_ALLOW_PROTOCOL", "file")
+                .env("GIT_TERMINAL_PROMPT", "0")
+                .args(["add", REMOTE, "r2", "--project", "--claude"]);
+            cmd
+        };
+        git(&["init", "--initial-branch=main"]);
         write_skill(registry.path(), "s");
         write(
             &registry.path().join("r2/RULE.md"),
             "---\nname: r2\ndescription: Dependent rule.\nrequires:\n  skills: [s]\n---\nRule body.\n",
         );
-        add_direct(consumer.path(), registry.path(), "r2");
-        assert_eq!(
-            read_update_lock(consumer.path())["items"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|item| item["name"] == "s")
-                .unwrap()["required_by"],
-            serde_json::json!(["rule:r2"])
-        );
+        git(&["add", "."]);
+        git(&["commit", "-m", "Initial registry"]);
+        let first = git(&["rev-parse", "HEAD"]);
+        add().assert().success();
         let skill_path = consumer.path().join(".claude/skills/s/SKILL.md");
         let skill_before = fs::read(&skill_path).unwrap();
         let entry_before = read_update_lock(consumer.path())["items"]
@@ -2469,6 +2513,8 @@ fn add_under_a_kind_restriction_keeps_the_provenance_of_an_unplanned_item() {
             .find(|item| item["name"] == "s")
             .unwrap()
             .clone();
+        assert_eq!(entry_before["required_by"], serde_json::json!(["rule:r2"]));
+        assert_eq!(entry_before["commit"], first);
         // A changed source makes a rewrite of `s` visible.
         write(
             &registry.path().join("s/SKILL.md"),
@@ -2477,26 +2523,16 @@ fn add_under_a_kind_restriction_keeps_the_provenance_of_an_unplanned_item() {
         if remove_requirement {
             write_rule_body(registry.path(), "r2", "No dependency remains.");
         }
-        common::upskill_cmd(&fake_home(consumer.path()))
-            .current_dir(consumer.path())
-            .args([
-                "add",
-                registry.path().to_str().unwrap(),
-                "r2",
-                "--kind",
-                "rule",
-                "--project",
-                "--claude",
-            ])
-            .assert()
-            .success();
+        git(&["add", "."]);
+        git(&["commit", "-m", "Change the source"]);
+        let second = git(&["rev-parse", "HEAD"]);
+        add().args(["--kind", "rule"]).assert().success();
         let after = read_update_lock(consumer.path());
-        let item = after["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|item| item["name"] == "s")
-            .unwrap();
+        let items = after["items"].as_array().unwrap();
+        let rule = items.iter().find(|item| item["name"] == "r2").unwrap();
+        assert_eq!(rule["commit"], second);
+        let item = items.iter().find(|item| item["name"] == "s").unwrap();
+        assert_eq!(item["commit"], first);
         assert_eq!(item["required_by"], serde_json::json!(["rule:r2"]));
         assert_eq!(fs::read(&skill_path).unwrap(), skill_before);
         assert_eq!(item["hash"], entry_before["hash"]);

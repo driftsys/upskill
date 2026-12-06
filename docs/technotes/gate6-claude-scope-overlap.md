@@ -40,7 +40,7 @@ does not itself qualify package behavior.
 
 ## Fixture and sequence
 
-The existing `scripts/qualify-plugin-rules.py` reuses the
+The former `scripts/qualify-plugin-rules.py` reused the
 [Q6 neutral marketplace fixture](gate6-claude-managed-root.md). One package owns
 a namespaced skill and a relative resource. The resource marker appears only in
 the resource; a separate activation receipt appears in the skill body. Neither

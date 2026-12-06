@@ -1,13 +1,12 @@
 # M1 Gate 6 native instruction discovery qualification
 
 Issue [#540](https://github.com/driftsys/upskill/issues/540) removed the native
-probe mode: the probe commands of this note (`--run --evidence` and the others
-that it gives) no longer run. The command
-`python3 -m unittest discover -s scripts/tests` still runs, but
-`scripts/tests/test_qualify_native_instructions.py` now tests only the process
-handling, the environment isolation and the command-line refusals of the smoke
-script; the marker, staging and OpenCode regression tests that this note
-describes were removed.
+probe mode. The probe commands in this note, including `--run --evidence`, are
+historical. The current command `python3 -m unittest discover -s scripts/tests`
+runs the smoke-script tests. `scripts/tests/test_qualify_native_instructions.py`
+covers process handling, environment isolation, command-line validation and
+invocation result states in the smoke script. Issue #540 removed the probe
+mode's marker, staging and OpenCode regression tests described below.
 
 Architecture limit (2026-10-19): these canonical instruction-file probes are
 background discovery experiments. They do not qualify the independent
@@ -24,7 +23,7 @@ activate schema 2 or the lifecycle CLI adapter.
 
 ## Method
 
-`scripts/qualify-native-instructions.py` is an opt-in native harness. It creates
+`scripts/qualify-native-instructions.py` had an opt-in probe mode that created
 separate disposable Git repositories for positive and negative controls. The
 positive contains one canonical instruction file. The negative contains only an
 extensionless `.upskill-stage-<nonce>` sibling in the same directory. Distinct
@@ -65,7 +64,7 @@ discarded. Raw evidence must be outside the repository; sanitized summaries may
 be retained as the evidence assets linked below. Fixture trees are removed by
 their exact temporary directory ownership, never by staging prefix.
 
-Reproduce with installed, authenticated clients:
+The original probe used this command with installed, authenticated clients.
 
 ```bash
 python3 scripts/qualify-native-instructions.py --run \
@@ -74,31 +73,26 @@ PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover \
   -s scripts/tests -p 'test_*.py'
 ```
 
-The evidence directory must not already exist. Native requests can incur model
-charges. Hosted CI runs only the offline fixture and classification tests,
+The probe required a new evidence directory, and native requests could incur
+model charges. Hosted CI ran the offline fixture and classification tests
 through `just lint`.
 
 ## Offline checks and delivery boundary
 
-The
-[offline regression tests](../../scripts/tests/test_qualify_native_instructions.py)
-exercise fixture-marker separation across all four clients, extensionless
-staging siblings, independent staging detection, exact response matching,
-rejection of failed controls and OpenCode text-event parsing with tool-event
-rejection. `just lint` runs these tests without invoking native clients. They
-validate harness mechanics; native discovery conclusions come only from the
-paired observations below. The current offline tests use independent literal
-canonical paths and staging parents, check distinct root commits and
-preservation of an unrelated repository's HEAD, staged index and worktree
-sentinel, and check native/version environment isolation. They also cover
-interrupt and timeout descendant cleanup, version gating and exact invocation
-failure states. Codex turn completion and event/output identity are tested
-separately for both controls. OpenCode tests cover its v2 rule shape, removal of
-all three config overrides from version and model calls, exact
-default/configured inventory and explicit mode selection. These checks describe
-current harness mechanics; they do not retroactively establish these guarantees
-for historical native runs. Every client flag and all diagnostic classification
-paths remain outside this offline coverage.
+The offline regression tests in
+`scripts/tests/test_qualify_native_instructions.py` exercised fixture-marker
+separation across all four clients, extensionless staging siblings, independent
+staging detection, exact response matching, rejection of failed controls and
+OpenCode text-event parsing with tool-event rejection. The tests used
+independent literal canonical paths and staging parents. They checked distinct
+root commits, preservation of an unrelated repository's HEAD, staged index and
+worktree sentinel, and environment isolation for native and version calls. They
+also covered descendant cleanup on interrupt and timeout, version gating and
+invocation failure states. Codex turn completion and event/output identity had
+separate tests for both controls. OpenCode tests covered its v2 rule shape,
+removal of three config overrides from version and model calls, the default and
+configured inventories, and explicit mode selection. Native discovery
+conclusions came from the paired observations below.
 
 The bounded implementation is recorded in local commit `26add38`, based on
 `26ab826`. Earlier local full-suite, Rust 1.85 and mutation-check claims have no
@@ -204,9 +198,9 @@ Code Local. Linux hosted CI does not qualify native clients.
 Gate 6 still requires native scope and client coverage, qualification of all
 current content kinds, aggregate conflict handling, an authority decision for
 external `CODEX_HOME`, and the next adapter's integration and recovery gates.
-The main CLI and lockfile remain schema 1. Debt #316 should retain these limits
-and the configured-discovery concern; this evidence alone does not close all
-Gate 6 work.
+The lockfile used schema 1 during these probes. The current CLI writes schema 3.
+Debt #316 should retain these limits and the configured-discovery concern; this
+evidence alone does not close all Gate 6 work.
 
 ## Discovery references
 

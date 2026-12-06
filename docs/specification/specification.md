@@ -808,14 +808,15 @@ a state has these fields, each defaulting to zero or empty when absent:
 
 Before reading `notice.json`, the command creates `notice.lock` in the same
 cache directory with create-only-if-absent semantics. Each run writes a unique
-ownership token to its lock. A run that finds a lock younger than 60 seconds
-exits with code 0 without output, network requests or cache changes, also with
-`--repeat`. A lock at least 60 seconds old, or dated in the future, is removed
-only if the token read from it is unchanged, then creation is retried once. If
-the token has changed, the run exits silently as for a busy lock. Other lock
-errors let the run continue without a lock. A completed run removes the lock
-only if the file still holds its own token; an interrupted or killed run can
-leave it until it expires. Install, update and removal have no writer lock.
+ownership token to its lock. A run that finds a lock dated less than 60 seconds
+before or after the current time exits with code 0 without output, network
+requests or cache changes, also with `--repeat`. A lock dated at least 60
+seconds before or after the current time is removed only if the token read from
+it is unchanged. The run then retries creation once. If the token has changed,
+the run exits silently as for a busy lock. Other lock errors let the run
+continue without a lock. A completed run removes the lock only if the file still
+holds its own token; an interrupted or killed run can leave it until it expires.
+Install, update and removal have no writer lock.
 
 Three limits remain: the token check and removal are separate operations, so a
 replacement between them can still be deleted and concurrent runs reclaiming an
@@ -1122,8 +1123,16 @@ Author commands. Run inside a source-registry working tree.
   `rule`, `skill`, `agent`, `command`, `hook`).
 - `lint [paths...] [--strict]` — validate SSOT files. `--strict` is the CI mode
   (warnings become errors).
-- `fmt [paths...]` — canonicalise YAML frontmatter only. Markdown body
-  formatting is dprint's responsibility.
+- `fmt [paths...]` — canonicalise YAML frontmatter and format Markdown bodies
+  with dprint.
+
+For directory paths, `lint` and `fmt` look for entry files in the root, in
+immediate item directories, and one category level down. The item walk includes
+hidden directories. The recursive bundle walk includes hidden bundle files such
+as `.ok.bundle.yaml` and skips hidden subdirectories. It reports an error if it
+cannot open the root directory or if iteration over an opened directory returns
+an error for an entry. It skips a subdirectory that it cannot open. The item
+walk can still report an unreadable kind or category directory.
 
 ### 2.6 Bundles
 

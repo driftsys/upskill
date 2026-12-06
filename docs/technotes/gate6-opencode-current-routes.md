@@ -18,7 +18,7 @@ The [dated campaign](gate6-plugin-profile-inventory.md) pins OpenCode 2.1.4.
 Each attempted request checks that version. Claude 2.1.308, Copilot 1.0.103 and
 Codex 0.164.0 run no controls in this packet.
 
-The existing `scripts/qualify-plugin-rules.py` now prepares Q5 without creating
+The former `scripts/qualify-plugin-rules.py` prepared Q5 without creating
 `CLAUDE.md`, `AGENTS.md` or nested equivalents. Independent empty Git roots
 separate a native instruction positive from a candidate package project.
 Unpredictable positive, rule, resource and fallback markers are distinct.

@@ -15,10 +15,10 @@ The [campaign revision](gate6-plugin-profile-inventory.md) pins Copilot CLI
 1.0.103, Claude Code 2.1.308, Codex CLI 0.164.0 and OpenCode 2.1.4 on macOS
 arm64. Only Copilot ran model requests in this packet.
 
-The existing `scripts/qualify-native-instructions.py` constructs Q1 fixtures and
-classifies reader outcomes. Every fixture is a separate disposable Git
-repository with a distinct empty root commit, hooks and signing disabled, and
-inherited `GIT_*` selectors removed. The positive has only
+The former probe mode of `scripts/qualify-native-instructions.py` constructed Q1
+fixtures and classified reader outcomes. Every fixture is a separate disposable
+Git repository with a distinct empty root commit, hooks and signing disabled,
+and inherited `GIT_*` selectors removed. The positive has only
 `.github/copilot-instructions.md`. The candidates have only
 `.claude/rules/probe.md`, separately without frontmatter and with
 `paths: "**/*.rs"`. Each has independent unpredictable instruction and absent
@@ -79,8 +79,7 @@ selections and compares both candidates and failed positives with the summary.
 The
 [full-stream audit](evidence/2026-10-24-copilot-claude-rules-reader/raw-event-gate-audit.json)
 also applies the gate to the complete private stdout, including nonselected
-events, and matches all five retained outcomes. Replay performs no model
-request:
+events, and matches all five retained outcomes. The former replay ran offline.
 
 ```bash
 python3 scripts/qualify-native-instructions.py --replay-copilot-reader \

@@ -21,8 +21,8 @@ session-start records establish the pin and parent selection for all 14 initial
 and 16 completed-retry parent sessions. Later requests additionally check the
 version before invocation. Automatic client updates are disabled.
 
-The existing `scripts/qualify-native-instructions.py` creates neutral managed
-packages with Agent Plugins 1.0 `plugin.json`, rule files under
+The former probe mode of `scripts/qualify-native-instructions.py` created
+neutral managed packages with Agent Plugins 1.0 `plugin.json`, rule files under
 `com.github.copilot/rules/`, and `probe.agent.md` under
 `com.github.copilot/agents/`. Two independent disposable Git projects have
 native `.github/copilot-instructions.md` positives, distinct markers and

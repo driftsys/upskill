@@ -8,10 +8,12 @@
 //! acquisition, run lock cleanup, and [`mark_current_in_file`] perform file I/O.
 //!
 //! Runs sharing a cache directory share a run lock. A run that finds a lock
-//! younger than 60 seconds exits without printing a notice or changing the
-//! cache, also with `--repeat` and when it handles a different repository. It can
-//! print its notice at a later session start. Locks at least 60 seconds old
-//! or dated after the current time are replaced. When the lock cannot be
+//! dated less than 60 seconds before or after the current time exits without
+//! printing a notice or changing the cache, also with `--repeat` and when it
+//! handles a different repository. It can print its notice at a later session
+//! start. Locks dated at least 60 seconds before or after the current time
+//! can be replaced. If the observed token changes or another run creates the
+//! lock before the retry, the run exits silently. When the lock cannot be
 //! acquired for another reason, a run continues without it. A completed run
 //! removes its lock only when its ownership token still matches; an interrupted
 //! run leaves the file until it expires. Checking the token and removing the
@@ -64,7 +66,8 @@ pub const CACHE_FILE_NAME: &str = "notice.json";
 
 /// The name of the run lock file in the upskill cache directory.
 pub const LOCK_FILE_NAME: &str = "notice.lock";
-/// The age in seconds at which a run lock can be replaced.
+/// The minimum difference in seconds between the current time and a lock's
+/// modification time that permits replacement.
 pub const LOCK_MAX_AGE_SECS: u64 = 60;
 
 /// Removes the lock file on drop if its ownership token still matches.
@@ -116,17 +119,18 @@ fn create_run_lock(path: &Path) -> std::io::Result<RunLock> {
 pub enum LockAttempt {
     /// This run created the lock file.
     Held(RunLock),
-    /// Another run holds a lock younger than `LOCK_MAX_AGE_SECS`, the
-    /// observed ownership token changed before removal, or another run
-    /// created a lock between the removal of a stale lock and the retry.
+    /// The lock is dated less than `LOCK_MAX_AGE_SECS` seconds from the current
+    /// time, its token changed before removal, or another run created a lock
+    /// between the removal of a stale lock and the retry.
     Busy,
     /// The lock file cannot be created for another reason.
     Unavailable,
 }
 
-/// Create a run lock, replacing an expired or future-dated lock once.
+/// Create a run lock, replacing a lock dated at least `LOCK_MAX_AGE_SECS`
+/// seconds before or after the current time once.
 ///
-/// `now` is a lower bound: the age of an existing lock uses the later of
+/// `now` is a lower bound: the comparison uses the later of
 /// `now` and a clock reading taken after the lock is observed.
 pub fn acquire_run_lock(path: &Path, now: std::time::SystemTime) -> LockAttempt {
     let dir = path.parent().unwrap_or_else(|| Path::new("."));
@@ -140,7 +144,8 @@ pub fn acquire_run_lock(path: &Path, now: std::time::SystemTime) -> LockAttempt 
     }
     #[cfg(test)]
     tests::BEFORE_LOCK_OBSERVATION.with(|hook| {
-        if let Some(hook) = hook.borrow_mut().take() {
+        let hook = hook.borrow_mut().take();
+        if let Some(hook) = hook {
             hook(path);
         }
     });
@@ -156,19 +161,19 @@ pub fn acquire_run_lock(path: &Path, now: std::time::SystemTime) -> LockAttempt 
         Ok(observed) => observed,
         Err(_) => return LockAttempt::Unavailable,
     };
-    // A run that started at the same time can create the lock after the
-    // caller read the clock. Its lock must count as young, not as dated in
-    // the future, so the age uses a clock reading taken after the observation.
+    // Another run can create the lock after the caller reads the clock.
+    // Use a clock reading taken after observing the lock to count it as young.
     let now = now.max(std::time::SystemTime::now());
-    if now
+    let difference = now
         .duration_since(modified)
-        .is_ok_and(|age| age < std::time::Duration::from_secs(LOCK_MAX_AGE_SECS))
-    {
+        .unwrap_or_else(|skew| skew.duration());
+    if difference < std::time::Duration::from_secs(LOCK_MAX_AGE_SECS) {
         return LockAttempt::Busy;
     }
     #[cfg(test)]
     tests::BEFORE_STALE_LOCK_REMOVAL.with(|hook| {
-        if let Some(hook) = hook.borrow_mut().take() {
+        let hook = hook.borrow_mut().take();
+        if let Some(hook) = hook {
             hook(path);
         }
     });
@@ -179,7 +184,8 @@ pub fn acquire_run_lock(path: &Path, now: std::time::SystemTime) -> LockAttempt 
     }
     #[cfg(test)]
     tests::AFTER_STALE_LOCK_REMOVAL.with(|hook| {
-        if let Some(hook) = hook.borrow_mut().take() {
+        let hook = hook.borrow_mut().take();
+        if let Some(hook) = hook {
             hook(path);
         }
     });
@@ -667,6 +673,118 @@ mod tests {
         assert_eq!(fs::read(&path).unwrap(), b"other run");
     }
 
+    #[test]
+    fn lock_hooks_allow_nested_acquisition() {
+        for hook in [
+            &BEFORE_LOCK_OBSERVATION,
+            &BEFORE_STALE_LOCK_REMOVAL,
+            &AFTER_STALE_LOCK_REMOVAL,
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let outer = dir.path().join("outer.lock");
+            let inner = dir.path().join("inner.lock");
+            let now = future_now();
+            for path in [&outer, &inner] {
+                fs::write(path, "expired owner").unwrap();
+                set_age(path, now, 60);
+            }
+            hook.with(|hook| {
+                *hook.borrow_mut() = Some(Box::new(move |_| {
+                    assert!(matches!(
+                        acquire_run_lock(&inner, now),
+                        LockAttempt::Held(_)
+                    ));
+                }));
+            });
+            assert!(matches!(
+                acquire_run_lock(&outer, now),
+                LockAttempt::Held(_)
+            ));
+        }
+    }
+
+    #[cfg(unix)]
+    fn read_only_lock_dir(dir: &Path) -> Option<impl Drop + '_> {
+        use std::os::unix::fs::PermissionsExt;
+
+        struct Restore<'a>(&'a Path);
+        impl Drop for Restore<'_> {
+            fn drop(&mut self) {
+                let _ = fs::set_permissions(self.0, fs::Permissions::from_mode(0o700));
+            }
+        }
+
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o500)).unwrap();
+        let restore = Restore(dir);
+        // A privileged user may still be able to write to the directory.
+        match fs::write(dir.join("probe"), "") {
+            Ok(()) => None,
+            Err(error) => {
+                assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+                Some(restore)
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn removing_a_matching_lock_returns_the_removal_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("notice.lock");
+        fs::write(&path, "owner").unwrap();
+        let Some(_restore) = read_only_lock_dir(dir.path()) else {
+            return;
+        };
+        let error = remove_lock_if_matches(&path, b"owner").unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+        assert_eq!(fs::read(&path).unwrap(), b"owner");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_initial_lock_creation_is_unavailable() {
+        let dir = tempfile::tempdir().unwrap();
+        let Some(_restore) = read_only_lock_dir(dir.path()) else {
+            return;
+        };
+        let path = dir.path().join("notice.lock");
+        let attempts_before = LOCK_CREATION_ATTEMPTS.with(|attempts| attempts.get());
+        assert!(matches!(
+            acquire_run_lock(&path, SystemTime::now()),
+            LockAttempt::Unavailable
+        ));
+        LOCK_CREATION_ATTEMPTS.with(|attempts| {
+            assert_eq!(attempts.get() - attempts_before, 1);
+        });
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn a_failed_lock_creation_after_removal_is_unavailable() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = lock_path(&dir);
+        let cache_dir = path.parent().unwrap();
+        fs::create_dir(cache_dir).unwrap();
+        fs::write(&path, "expired owner").unwrap();
+        let now = future_now();
+        set_age(&path, now, 60);
+        AFTER_STALE_LOCK_REMOVAL.with(|hook| {
+            *hook.borrow_mut() = Some(Box::new(|path| {
+                let cache_dir = path.parent().unwrap();
+                fs::remove_dir(cache_dir).unwrap();
+                fs::write(cache_dir, "no longer a directory").unwrap();
+            }));
+        });
+        let attempts_before = LOCK_CREATION_ATTEMPTS.with(|attempts| attempts.get());
+        assert!(matches!(
+            acquire_run_lock(&path, now),
+            LockAttempt::Unavailable
+        ));
+        LOCK_CREATION_ATTEMPTS.with(|attempts| {
+            assert_eq!(attempts.get() - attempts_before, 2);
+        });
+    }
+
     fn lock_path(dir: &tempfile::TempDir) -> PathBuf {
         dir.path().join("cache").join(LOCK_FILE_NAME)
     }
@@ -841,14 +959,14 @@ mod tests {
     }
 
     #[test]
-    fn a_lock_dated_after_now_is_replaced() {
+    fn a_lock_dated_60_seconds_after_now_is_replaced() {
         let dir = tempfile::tempdir().unwrap();
         let path = lock_path(&dir);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
-        let now = SystemTime::now();
+        let now = future_now();
         fs::File::create(&path)
             .unwrap()
-            .set_modified(now + Duration::from_secs(3600))
+            .set_modified(now + Duration::from_secs(60))
             .unwrap();
         let attempt = acquire_run_lock(&path, now);
         assert!(matches!(attempt, LockAttempt::Held(_)));
