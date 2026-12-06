@@ -1797,15 +1797,16 @@ overlaps the source directory of another installed item or because the recorded
 local source of an item that stays installed exists and cannot be read, not an
 `add` or an `update` that is refused for a source item that overlaps an output
 path of the run or that contains a recorded file that the check of §2.1 or §2.2
-compares, for a conflict with another source, for two items with one installed
-name, or for an installed name that is empty, `.` or `..` or that has a path
-separator, and not an `update` whose first source is a directory that resolves
-to no item and no bundle file while the lockfile records items from it) adopt a
-`schema: 1` lockfile: they keep the old bytes as `.upskill-lock.json.v1` (an
-existing `.upskill-lock.json.v1` is kept and not replaced), record the content
-hash of each existing regular file in the item's current project-layout plan for
-each client, save `schema: 3`, and print the adopted paths to stderr. Adoption
-uses the recorded source folder when available. It records only the legacy
+compares, for a conflict with another source (only `add`, because `update` does
+not refuse it), for two items with one installed name, or for an installed name
+that is empty, `.` or `..` or that has a path separator, and not an `update`
+whose first source is a directory that resolves to no item and no bundle file
+while the lockfile records items from it) adopt a `schema: 1` lockfile: they
+keep the old bytes as `.upskill-lock.json.v1` (an existing
+`.upskill-lock.json.v1` is kept and not replaced), record the content hash of
+each existing regular file in the item's current project-layout plan for each
+client, save `schema: 3`, and print the adopted paths to stderr. Adoption uses
+the recorded source folder when available. It records only the legacy
 entrypoints when the source is missing, unreadable, or has not been fetched, the
 item is missing from the source, the name does not identify a unique item, or
 planning that item fails. Files beside those outputs stay unrecorded unless the

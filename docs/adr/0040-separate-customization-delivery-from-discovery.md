@@ -166,8 +166,10 @@ blocked until their own evidence passes
 ([handoff](../archive/specs/2026-10-23-customization-delivery-implementation-spec.md#slice-order-and-required-amendment),
 [roadmap](../roadmap.md)).
 
-> [AD-0042](0042-resteer-customization-delivery.md) replaces the Step 8 bridge
-> and glob removal gate below.
+> [AD-0042](0042-resteer-customization-delivery.md), Decisions 3 and 4, replaces
+> activation gates with support levels and keeps the current OpenCode
+> generation, so the Step 8 bridge and glob removal gate below no longer
+> applies.
 
 OpenCode Q5 is deferred after failed positives at 2.1.4. Explicit paths remain
 unqualified, not disproven. Step 8 bridge/glob removal waits for Q5

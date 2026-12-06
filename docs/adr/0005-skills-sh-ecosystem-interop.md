@@ -39,6 +39,9 @@ paths), upskill follows it.
 - Full git URLs (HTTPS, SSH)
 - Local paths (`./...`, `../...`, absolute, `~/...`)
 
+> As built: upskill parses HTTPS URLs and no SSH form. An SSH remote works
+> through git configuration, for example `url.<base>.insteadOf`.
+
 Developers running both tools in the same repo see source resolution behave the
 same way.
 
@@ -67,6 +70,10 @@ well-known directories as skills.sh:
 - `.claude/{rules,skills,agents}/<name>/` (Claude Code convention)
 - `.github/{instructions,skills,agents}/` (Copilot convention)
 - `.opencode/agents/<name>.md` (opencode convention)
+
+> As built: upskill discovers items by the layout of the format specification.
+> The `.claude/`, `.github/` and `.opencode/` paths are output paths of the
+> generation, not discovery inputs.
 
 ### Bundle format is additive
 
