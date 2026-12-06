@@ -168,8 +168,8 @@ blocked until their own evidence passes
 
 > [AD-0042](0042-resteer-customization-delivery.md), Decisions 3 and 4, replaces
 > activation gates with support levels and keeps the current OpenCode
-> generation, so the Step 8 bridge and glob removal gate below no longer
-> applies.
+> generation. The glob and absolute-path bridge stay as generated, and no gate
+> governs their removal; the Step 8 sentence below is superseded.
 
 OpenCode Q5 is deferred after failed positives at 2.1.4. Explicit paths remain
 unqualified, not disproven. Step 8 bridge/glob removal waits for Q5
