@@ -409,7 +409,7 @@ fn run_command_output_until(
     args: &[&str],
     deadline: std::time::Instant,
 ) -> CommandOutput {
-    use crate::fetch::{RunError, run_until};
+    use crate::fetch::{RunError, run_until_with};
     #[cfg(windows)]
     let cmd = {
         let mut cmd = Command::new("cmd");
@@ -422,7 +422,9 @@ fn run_command_output_until(
         cmd.args(args);
         cmd
     };
-    match run_until(cmd, deadline) {
+    // On Windows the deadline kills the whole process tree: the program that
+    // `cmd /c` started would otherwise keep the output pipes open.
+    match run_until_with(cmd, deadline, true) {
         Ok(stdout) => CommandOutput::Success { stdout },
         Err(RunError::TimedOut) => CommandOutput::Failed {
             exit_code: None,

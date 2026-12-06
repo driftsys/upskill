@@ -323,15 +323,15 @@ fn migrate_configs(is_global: bool, dry_run: bool) -> Result<(), i32> {
         }
     };
     let shown = |path: &std::path::Path| -> String {
-        if let Some(root) = project_root
-            && let Ok(rel) = path.strip_prefix(root)
-        {
-            return rel.display().to_string();
+        if let Some(root) = project_root {
+            if let Ok(rel) = path.strip_prefix(root) {
+                return rel.display().to_string();
+            }
         }
-        if let Some(home) = &home
-            && let Ok(rel) = path.strip_prefix(home)
-        {
-            return format!("~/{}", rel.display());
+        if let Some(home) = &home {
+            if let Ok(rel) = path.strip_prefix(home) {
+                return format!("~/{}", rel.display());
+            }
         }
         path.display().to_string()
     };
@@ -1519,10 +1519,10 @@ fn notice_lines(repeat: bool) -> Option<()> {
 /// lockfile, and no parent directory is searched.
 fn recommend_project_root() -> Option<PathBuf> {
     let project = scope_root(Scope::Project).ok()?.root;
-    if let Ok(global) = scope_root(Scope::Global)
-        && same_directory(&project, &global.root)
-    {
-        return None;
+    if let Ok(global) = scope_root(Scope::Global) {
+        if same_directory(&project, &global.root) {
+            return None;
+        }
     }
     has_manifest(&project).then_some(project)
 }
