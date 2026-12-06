@@ -1339,7 +1339,10 @@ const NOTICE_TIME_LIMIT: Duration = Duration::from_secs(5);
 /// [`install_notice_signal_handler`]). A failed step prints nothing and writes
 /// nothing to stderr. Under `--quiet`, the checks and the cache update run,
 /// and no line is printed or marked as reported.
-/// A run exits without output when another run holds a lock younger than 60 seconds.
+/// A run exits without output if it finds a lock dated less than 60 seconds
+/// before or after the current time. For a lock dated at least 60 seconds
+/// before or after the current time, it checks the observed token before
+/// removing the lock, then retries creation once.
 fn run_update_notice(repeat: bool) -> i32 {
     let _ = notice_lines(repeat);
     EXIT_SUCCESS

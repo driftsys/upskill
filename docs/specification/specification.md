@@ -1130,8 +1130,9 @@ For directory paths, `lint` and `fmt` look for entry files in the root, in
 immediate item directories, and one category level down. The item walk includes
 hidden directories. The recursive bundle walk includes hidden bundle files such
 as `.ok.bundle.yaml` and skips hidden subdirectories. It reports an error if it
-cannot open the root directory or if iteration over an opened directory returns
-an error for an entry. It skips a subdirectory that it cannot open. The item
+cannot open the root directory, if iteration over an opened directory returns an
+error for an entry, if it cannot read the file type of an entry, or if a
+subdirectory walk fails. It skips a subdirectory that it cannot open. The item
 walk can still report an unreadable kind or category directory.
 
 ### 2.6 Bundles

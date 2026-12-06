@@ -35,7 +35,24 @@ mod script {
     use sha2::{Digest, Sha256};
 
     const TOKEN: &str = "bootstrap-test-token";
-    const HEADER: &str = "Authorization: Bearer bootstrap-test-token";
+    const ACCEPTED_TOKEN_CALLS: &[&str] = &[
+        "git-std lookup|Authorization: Bearer bootstrap-test-token",
+        "git-std download|",
+        "git-std download|",
+        "prim lookup|Authorization: Bearer bootstrap-test-token",
+        "prim download|",
+        "prim download|",
+    ];
+    const REFUSED_TOKEN_CALLS: &[&str] = &[
+        "git-std lookup|Authorization: Bearer bootstrap-test-token",
+        "git-std lookup|",
+        "git-std download|",
+        "git-std download|",
+        "prim lookup|Authorization: Bearer bootstrap-test-token",
+        "prim lookup|",
+        "prim download|",
+        "prim download|",
+    ];
 
     const CURL: &str = r#"#!/bin/sh
 set -eu
@@ -92,7 +109,7 @@ esac
         fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
     }
 
-    fn run_bootstrap(token: Option<&str>, refuse_token: bool, calls: &[&str]) {
+    fn run_bootstrap(token: Option<&str>, refuse_token: bool, trace: bool, calls: &[&str]) {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
         let bin = root.join("bin");
@@ -124,6 +141,9 @@ esac
         }
 
         let mut command = Command::new("/bin/bash");
+        if trace {
+            command.arg("-x");
+        }
         command
             .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("bootstrap"))
             .current_dir(root)
@@ -145,19 +165,25 @@ esac
         assert!(!stderr.contains(TOKEN), "token in stderr");
         assert!(!arguments.contains(TOKEN), "token in curl arguments");
         assert!(output.status.success(), "{stderr}");
+        if trace {
+            assert!(stderr.contains("+ exec git std bootstrap"), "trace stopped");
+        }
         assert!(install.join("git-std").is_file());
         assert!(install.join("prim").is_file());
         let recorded = fs::read_to_string(root.join("calls")).unwrap();
         assert_eq!(recorded.lines().collect::<Vec<_>>(), calls);
+        let lines: Vec<_> = stderr
+            .lines()
+            .filter(|line| !trace || !line.starts_with('+'))
+            .collect();
         if refuse_token {
-            let lines: Vec<_> = stderr.lines().collect();
             assert_eq!(lines.len(), 2, "one retry message per lookup");
             for line in lines {
                 assert!(line.contains("with GITHUB_TOKEN failed"), "{line}");
                 assert!(line.contains("retried without it"), "{line}");
             }
         } else {
-            assert!(stderr.is_empty(), "{stderr}");
+            assert!(lines.is_empty(), "{stderr}");
         }
     }
 
@@ -166,6 +192,7 @@ esac
         for token in [None, Some("")] {
             run_bootstrap(
                 token,
+                false,
                 false,
                 &[
                     "git-std lookup|",
@@ -181,35 +208,21 @@ esac
 
     #[test]
     fn token_is_passed_on_stdin_only_for_release_lookups() {
-        run_bootstrap(
-            Some(TOKEN),
-            false,
-            &[
-                &format!("git-std lookup|{HEADER}"),
-                "git-std download|",
-                "git-std download|",
-                &format!("prim lookup|{HEADER}"),
-                "prim download|",
-                "prim download|",
-            ],
-        );
+        run_bootstrap(Some(TOKEN), false, false, ACCEPTED_TOKEN_CALLS);
     }
 
     #[test]
     fn a_refused_token_retries_each_lookup_once_without_the_header() {
-        run_bootstrap(
-            Some(TOKEN),
-            true,
-            &[
-                &format!("git-std lookup|{HEADER}"),
-                "git-std lookup|",
-                "git-std download|",
-                "git-std download|",
-                &format!("prim lookup|{HEADER}"),
-                "prim lookup|",
-                "prim download|",
-                "prim download|",
-            ],
-        );
+        run_bootstrap(Some(TOKEN), true, false, REFUSED_TOKEN_CALLS);
+    }
+
+    #[test]
+    fn tracing_hides_an_accepted_token() {
+        run_bootstrap(Some(TOKEN), false, true, ACCEPTED_TOKEN_CALLS);
+    }
+
+    #[test]
+    fn tracing_hides_a_refused_token() {
+        run_bootstrap(Some(TOKEN), true, true, REFUSED_TOKEN_CALLS);
     }
 }

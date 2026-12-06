@@ -208,22 +208,22 @@ the updates found and the printed set in `<cache>/upskill/notice.json`
 (`$XDG_CACHE_HOME` when absolute, else `~/.cache`). Before reading the cache, it
 creates `notice.lock` in the same directory. A lock dated less than 60 seconds
 before or after the current time makes another run exit silently. A lock dated
-at least 60 seconds before or after the current time is replaced after checking
-that its ownership token still matches the observed file. A changed token makes
-the run exit silently, as for a busy lock. Each run writes a unique token and
-removes the lock on completion only if that token still matches. An interrupted
-run can leave its lock to expire. The token check and removal are separate
-operations, so simultaneous replacements can still race. Other lock errors allow
-the run to continue without a lock. It prints a set once; with `--repeat` (valid
-only with `--notice`) it prints at every run that can proceed past the run lock
-while cached updates remain. An applied `update` removes from the cached updates
-of its scope root the items that it reports as updated, moved to the current
-layout, up to date, completed after an interruption, or removed, and the old
-names of applied renames. A cache failure there prints nothing. The notice also
-checks for a newer upskill release: one `git ls-remote --tags` of
-`https://github.com/driftsys/upskill` at most once in 24 hours, with a 3-second
-limit, skipped when `UPSKILL_NO_UPDATE_CHECK` is nonempty. It fetches no
-content.
+at least 60 seconds before or after the current time is removed only if the
+observed ownership token still matches. The run then retries creation once. A
+changed token makes the run exit silently, as for a busy lock. Each run writes a
+unique token and removes the lock on completion only if that token still
+matches. An interrupted run can leave its lock to expire. The token check and
+removal are separate operations, so simultaneous replacements can still race.
+Other lock errors allow the run to continue without a lock. It prints a set
+once; with `--repeat` (valid only with `--notice`) it prints at every run that
+can proceed past the run lock while cached updates remain. An applied `update`
+removes from the cached updates of its scope root the items that it reports as
+updated, moved to the current layout, up to date, completed after an
+interruption, or removed, and the old names of applied renames. A cache failure
+there prints nothing. The notice also checks for a newer upskill release: one
+`git ls-remote --tags` of `https://github.com/driftsys/upskill` at most once in
+24 hours, with a 3-second limit, skipped when `UPSKILL_NO_UPDATE_CHECK` is
+nonempty. It fetches no content.
 
 ### Source format
 

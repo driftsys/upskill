@@ -653,10 +653,9 @@ fn is_kind_dir(path: &Path) -> bool {
         .is_some_and(|n| ["skills", "rules", "agents"].iter().any(|k| n == *k))
 }
 
-/// Return `(name, dir)` for items directly below `kind_root` or one category
-/// level below it, including hidden directories.
-/// Returns an empty iterator when the kind root does not exist (treating
-/// "no items of this kind" as a non-error). A kind directory under
+/// Return a list of `(name, dir)` pairs for items directly below `kind_root`
+/// or one category level below it, including hidden directories, or an empty
+/// list if `kind_root` does not exist. A kind directory under
 /// `kind_root` that cannot be listed is an error, and so is a category
 /// directory that cannot be listed when `kind_root` is a kind directory
 /// (see [`is_kind_dir`]); other unreadable directories are skipped.
@@ -707,7 +706,7 @@ fn walk_item_dirs(kind_root: &Path, strict: bool) -> Result<Vec<(String, PathBuf
             out.push((name, path));
         } else {
             // Category subdir: kind_root/<category>/<item>/ENTRY.md
-            // Descend one category level, as described in the tool specification §2.5.
+            // Descend one category level, as described in specification.md §2.5.
             let Some(sub_entries) = read_category_dir(&path, kind_root, strict)? else {
                 continue;
             };

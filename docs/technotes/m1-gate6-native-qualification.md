@@ -2,11 +2,12 @@
 
 Issue [#540](https://github.com/driftsys/upskill/issues/540) removed the native
 probe mode. The probe commands in this note, including `--run --evidence`, are
-historical. The current command `python3 -m unittest discover -s scripts/tests`
-runs the smoke-script tests. `scripts/tests/test_qualify_native_instructions.py`
-covers process handling, environment isolation, command-line validation and
-invocation result states in the smoke script. Issue #540 removed the probe
-mode's marker, staging and OpenCode regression tests described below.
+historical. The current command
+`python3 -B -m unittest discover -s scripts/tests` runs the smoke-script tests.
+`scripts/tests/test_qualify_native_instructions.py` covers process handling,
+environment isolation, command-line validation and invocation result states in
+the smoke script. Issue #540 removed the probe mode's marker, staging and
+OpenCode regression tests described below.
 
 Architecture limit (2026-10-19): these canonical instruction-file probes are
 background discovery experiments. They do not qualify the independent

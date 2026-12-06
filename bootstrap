@@ -67,15 +67,19 @@ release_version() {
 ensure_tool() (
   local tool="$1" repo="$2"
   local target base download_url latest_version tmp_dir
-  local version=""
+  local version
   # An authenticated request avoids the shared unauthenticated rate limit
   # on CI runners. Without GITHUB_TOKEN, the request stays unauthenticated.
-  if [ -n "${GITHUB_TOKEN:-}" ]; then
-    if ! version="$(printf 'Authorization: Bearer %s\n' "$GITHUB_TOKEN" \
-      | release_version "$repo" -H @- 2>/dev/null)"; then
-      printf 'The release lookup of %s with GITHUB_TOKEN failed. It was retried without it.\n' "$repo" >&2
+  version="$(
+    # Keep the header out of the trace without changing the outer shell.
+    set +x
+    if [ -n "${GITHUB_TOKEN:-}" ]; then
+      if ! printf 'Authorization: Bearer %s\n' "$GITHUB_TOKEN" \
+        | release_version "$repo" -H @- 2>/dev/null; then
+        printf 'The release lookup of %s with GITHUB_TOKEN failed. It was retried without it.\n' "$repo" >&2
+      fi
     fi
-  fi
+  )"
   if [ -z "$version" ]; then
     version="$(release_version "$repo")" || die "could not determine latest release of $repo"
   fi

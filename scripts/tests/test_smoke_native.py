@@ -364,18 +364,34 @@ class SmokeRunTest(unittest.TestCase):
         self.assertEqual(result['stderr'], 'error: not in lockfile: X\n')
 
     def test_smoke_does_not_print_client_stdout_or_stderr(self):
-        def answer(command):
-            if command[0] == 'claude' and '--version' not in command:
-                return {'state': 'failure', 'stdout': 'private stdout sample',
-                        'stderr': 'private stderr sample'}
-
-        stdout, stderr = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
-            q.smoke_main(smoke_args(kinds=['rule']), FakeRunner(answer))
-        self.assertIn('claude rule project fail 1.2.3', stdout.getvalue())
-        output = stdout.getvalue() + stderr.getvalue()
-        self.assertNotIn('private stdout sample', output)
-        self.assertNotIn('private stderr sample', output)
+        with tempfile.TemporaryDirectory() as tmp:
+            client = Path(tmp) / 'claude'
+            client.write_text(r'''#!/bin/sh
+if [ "$1" = --version ]; then
+    printf '1.2.3\n'
+    exit 0
+fi
+printf 'private stdout sample\n'
+printf 'private stderr sample\n' >&2
+grep -oE 'SMOKE_RULE_[0-9a-f]{24}' ../source/rules/*/RULE.md || exit 2
+exit "$STUB_CLIENT_EXIT"
+''')
+            client.chmod(0o755)
+            upskill = Path(tmp) / 'upskill'
+            upskill.write_text('#!/bin/sh\nexit 0\n')
+            upskill.chmod(0o755)
+            command = [sys.executable, '-B', q.__file__, '--smoke', '--run',
+                       '--upskill', str(upskill), '--clients', 'claude', '--kinds', 'rule',
+                       '--scopes', 'project', '--timeout', '5']
+            env = dict(os.environ, PATH=tmp + os.pathsep + os.environ['PATH'])
+            for exit_code, expected in (('0', 'pass'), ('1', 'fail')):
+                with self.subTest(exit_code=exit_code):
+                    result = subprocess.run(command, env=dict(env, STUB_CLIENT_EXIT=exit_code),
+                                            capture_output=True, text=True, check=True, timeout=15)
+                    output = result.stdout + result.stderr
+                    self.assertNotIn('private stdout sample', output)
+                    self.assertNotIn('private stderr sample', output)
+                    self.assertIn('claude rule project ' + expected + ' 1.2.3', result.stdout)
 
     def test_an_authentication_failure_is_unavailable(self):
         def answer(command):

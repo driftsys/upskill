@@ -448,7 +448,10 @@ does not. Every entry of that source whose kind is outside the restriction stays
 unchanged; reinstall it explicitly to update it.
 
 The embedded notice hook calls `update --notice`. Runs sharing a cache use
-`notice.lock`: a lock younger than 60 seconds makes another run exit silently. A
-session in another repository may therefore get no notice until its next session
-start. Concurrent reclamation of an expired lock can still duplicate a notice.
-This lock does not protect install, update or removal.
+`notice.lock`. A run that finds a lock dated less than 60 seconds before or
+after the current time exits silently. A lock dated at least 60 seconds before
+or after the current time is removed only if the observed token still matches.
+The run then retries creation once. A session in another repository may
+therefore get no notice until its next session start. Concurrent reclamation of
+an expired lock can still duplicate a notice. This lock does not protect
+install, update or removal.
