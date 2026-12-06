@@ -36,6 +36,15 @@
 //!   notice run writes its own state of the root, so the removed entries come
 //!   back until the next check in which every source of the scope answers.
 //!
+//! The recommendations of a project (`upskill.toml`) have their own state in
+//! the `recommend` map, keyed by project root like `scopes`: the time of the
+//! last plugin presence check, the plugin ids that check found missing, and the
+//! ids that the last printed recommendation reported. [`merge_recommend`]
+//! applies that state of a root on save: the plugin check fields come from the
+//! later check, `reported` from the saving run. A saving run whose state lacks
+//! the root removes the root's entry, which can erase the entry that another
+//! run just wrote; the next run recomputes it.
+//!
 //! Besides the per-root checks, a run looks up the latest upskill release (see
 //! [`refresh_release`]): one `git ls-remote --tags` of the upskill repository
 //! at most once in 24 hours, limited to 3 seconds, skipped when
@@ -234,7 +243,9 @@ pub struct RecommendState {
     pub reported: Vec<String>,
 }
 
-/// The cache file: scope root path to state, and the release check state.
+/// The cache file: scope root path to state, the recommendation state by
+/// project root (the `recommend` map; [`merge_recommend`] merges it on save),
+/// and the release check state.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct NoticeCache {
@@ -566,6 +577,15 @@ pub fn needs_plugin_check(cache: &NoticeCache, root: &Path, now: u64) -> bool {
             state.plugins_checked_at > now || now - state.plugins_checked_at >= NETWORK_PERIOD_SECS
         }
     }
+}
+
+/// The plugin ids that the last plugin check of `root` found missing.
+pub fn cached_missing_plugins(cache: &NoticeCache, root: &Path) -> Vec<String> {
+    cache
+        .recommend
+        .get(&key(root))
+        .map(|state| state.missing_plugins.clone())
+        .unwrap_or_default()
 }
 
 /// Store the result of a plugin check: the time and the missing ids, sorted.
@@ -1759,6 +1779,62 @@ mod tests {
         record_release(&mut tie, ver(0, 9, 6), 2_000);
         let merged = merge_roots(fresh, &tie, &[], &[]);
         assert_eq!(merged.release.latest.as_deref(), Some("0.9.6"));
+    }
+
+    fn recommend_state(checked_at: u64, missing: &[&str], reported: &[&str]) -> RecommendState {
+        RecommendState {
+            plugins_checked_at: checked_at,
+            missing_plugins: set(missing),
+            reported: set(reported),
+        }
+    }
+
+    fn cache_with(state: Option<RecommendState>) -> NoticeCache {
+        let mut cache = NoticeCache::default();
+        if let Some(state) = state {
+            cache.recommend.insert(key(&root()), state);
+        }
+        cache
+    }
+
+    #[test]
+    fn merge_recommend_keeps_the_later_plugin_check_and_my_reported() {
+        let mut fresh = cache_with(Some(recommend_state(200, &["plugin:claude:b"], &["old"])));
+        let mine = cache_with(Some(recommend_state(100, &["plugin:claude:a"], &["mine"])));
+        merge_recommend(&mut fresh, &mine, &root());
+        assert_eq!(
+            fresh.recommend[&key(&root())],
+            recommend_state(200, &["plugin:claude:b"], &["mine"])
+        );
+    }
+
+    #[test]
+    fn merge_recommend_takes_my_state_when_my_check_is_not_older() {
+        let mut fresh = cache_with(Some(recommend_state(100, &["plugin:claude:b"], &["old"])));
+        let mine = cache_with(Some(recommend_state(100, &["plugin:claude:a"], &["mine"])));
+        merge_recommend(&mut fresh, &mine, &root());
+        assert_eq!(
+            fresh.recommend[&key(&root())],
+            recommend_state(100, &["plugin:claude:a"], &["mine"])
+        );
+    }
+
+    #[test]
+    fn merge_recommend_inserts_into_a_cache_without_the_root() {
+        let mut fresh = cache_with(None);
+        let mine = cache_with(Some(recommend_state(100, &[], &["mine"])));
+        merge_recommend(&mut fresh, &mine, &root());
+        assert_eq!(
+            fresh.recommend[&key(&root())],
+            recommend_state(100, &[], &["mine"])
+        );
+    }
+
+    #[test]
+    fn merge_recommend_removes_the_root_that_mine_lacks() {
+        let mut fresh = cache_with(Some(recommend_state(100, &[], &["old"])));
+        merge_recommend(&mut fresh, &cache_with(None), &root());
+        assert!(fresh.recommend.is_empty());
     }
 
     fn missing(id: &str) -> Missing {

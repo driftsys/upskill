@@ -130,6 +130,10 @@ fn migrate_one(old: PathBuf, new: PathBuf, dry_run: bool) -> Result<Option<Migra
     std::fs::write(&new, to_toml(&config))
         .with_context(|| format!("failed to write {}", new.display()))?;
     std::fs::remove_file(&old).with_context(|| format!("failed to remove {}", old.display()))?;
+    // `remove_dir` removes the directory only when it is empty.
+    if let Some(parent) = old.parent() {
+        let _ = std::fs::remove_dir(parent);
+    }
     Ok(Some(Migration::Migrated { from: old, to: new }))
 }
 

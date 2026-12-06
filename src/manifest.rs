@@ -1,9 +1,11 @@
 //! The project manifest `upskill.toml`, at the project root.
 //!
-//! This version holds the two project settings that `.upskill/config.yaml`
-//! held (`clients`, `registries`) and the `[recommend]` table, which a later
-//! change fills. An unknown key is ignored, so that an older upskill can read
-//! a manifest that uses keys added later (ADR-0048).
+//! The manifest holds the two project settings that `.upskill/config.yaml`
+//! held (`clients`, `registries`) and the `[recommend]` table: the global
+//! bundles and client plugins that the project recommends. `update --notice`
+//! prints the command for each missing entry and `doctor` reports them
+//! (see [`crate::recommend`], ADR-0048). An unknown key is ignored, so that an
+//! older upskill can read a manifest that uses keys added later.
 
 use std::path::Path;
 
@@ -196,6 +198,18 @@ mod tests {
         assert_eq!(
             manifest_unknown_keys(text),
             vec!["future".to_string(), "recommend.bundles[0].ref".to_string()]
+        );
+    }
+
+    #[test]
+    fn lists_unknown_keys_nested_in_the_recommend_table() {
+        let text = "[recommend]\nfuture = 1\n\n[[recommend.plugins]]\nname = \"p@m\"\nmarketplace = \"a/b\"\npin = \"v1\"\n";
+        assert_eq!(
+            manifest_unknown_keys(text),
+            vec![
+                "recommend.future".to_string(),
+                "recommend.plugins[0].pin".to_string()
+            ]
         );
     }
 

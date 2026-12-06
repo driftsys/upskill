@@ -543,6 +543,10 @@ fn add_migrates_project_yaml_config() {
     assert!(manifest.contains("name = \"team\""), "{manifest}");
     assert!(manifest.contains("https://git.example.com/team/skills"));
     assert!(!project.join(".upskill/config.yaml").exists());
+    assert!(
+        !project.join(".upskill").exists(),
+        "an empty .upskill directory is removed"
+    );
     assert!(skill_claude(&project, "code-review").exists());
     assert!(!skill_copilot(&project, "code-review").exists());
 }
@@ -564,7 +568,10 @@ fn update_migrates_global_yaml_config() {
         .current_dir(&project)
         .args(["update", "--global"])
         .assert()
-        .success();
+        .success()
+        .stderr(predicate::str::contains(
+            "migrated ~/.config/upskill/config.yaml to ~/.config/upskill/config.toml",
+        ));
 
     let migrated = fs::read_to_string(home.join(".config/upskill/config.toml")).unwrap();
     assert!(migrated.contains("clients = [\"opencode\"]"), "{migrated}");
@@ -652,6 +659,44 @@ fn malformed_upskill_toml_fails_add() {
     assert!(!skill_claude(&project, "code-review").exists());
     assert!(!skill_copilot(&project, "code-review").exists());
     assert!(!project.join(".upskill-lock.json").exists());
+}
+
+/// AC: a malformed `upskill.toml` stops `update` with exit 1 and names the
+/// file.
+#[test]
+fn malformed_upskill_toml_fails_update() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    let project = stage_project(tmp.path());
+    fs::write(project.join("upskill.toml"), "clients = [").unwrap();
+
+    common::upskill_cmd(&home)
+        .current_dir(&project)
+        .args(["update"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("upskill.toml"));
+}
+
+/// AC: a malformed global `config.toml` stops `update`, `search` and `index`
+/// with exit 1 and names the file.
+#[test]
+fn malformed_global_config_toml_fails_update_search_and_index() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    fs::create_dir_all(home.join(".config/upskill")).unwrap();
+    fs::write(home.join(".config/upskill/config.toml"), "clients = [").unwrap();
+    let project = stage_project(tmp.path());
+
+    for args in [vec!["update"], vec!["search", "rust"], vec!["index"]] {
+        common::upskill_cmd(&home)
+            .current_dir(&project)
+            .args(&args)
+            .assert()
+            .code(1)
+            .stderr(predicate::str::contains("config.toml"));
+    }
 }
 
 /// AC: `doctor` lists an old YAML config file that still exists and keeps its

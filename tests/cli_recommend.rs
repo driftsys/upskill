@@ -269,6 +269,26 @@ fn notice_without_home_lockfile_reports_all_bundles() {
     assert_eq!(out.matches("recommends").count(), 2, "stdout: {out}");
 }
 
+#[cfg(unix)]
+#[test]
+fn notice_without_home_reports_all_bundles() {
+    let e = env();
+    write_manifest(&e.repo, BUNDLE_MANIFEST);
+    let out = common::upskill_cmd(&e.home)
+        .current_dir(&e.repo)
+        .env_remove("HOME")
+        .env("XDG_CACHE_HOME", e.home.join("cache"))
+        .env("UPSKILL_NO_UPDATE_CHECK", "1")
+        .env("PATH", path_with(&e.bin))
+        .args(["update", "--notice"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    assert!(out.stderr.is_empty());
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains(BUNDLE_LINE), "stdout: {stdout}");
+}
+
 #[test]
 fn notice_ignores_manifest_in_home() {
     let e = env();
@@ -378,10 +398,27 @@ fn doctor_names_unknown_keys() {
     let out = doctor(&e, &e.repo, &[]);
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(out.status.success(), "{stdout}");
-    assert!(stdout.contains("future"), "{stdout}");
-    assert!(stdout.contains("upskill.toml"), "{stdout}");
-    assert!(stdout.contains("other"), "{stdout}");
-    assert!(stdout.contains("config.toml"), "{stdout}");
+    // The temporary directory path can differ in spelling (a symbolic link on
+    // macOS), so each note is matched by its text and the file name.
+    let has_note = |file: &str, key: &str| {
+        let tail = format!("has the unknown key `{key}`, which this upskill ignores");
+        stdout
+            .lines()
+            .any(|line| line.starts_with("note: ") && line.contains(file) && line.ends_with(&tail))
+    };
+    assert!(has_note("upskill.toml", "future"), "{stdout}");
+    assert!(has_note("config.toml", "other"), "{stdout}");
+}
+
+#[test]
+fn doctor_fails_on_malformed_global_config_without_a_manifest() {
+    let e = env();
+    let cfg = e.home.join(".config/upskill");
+    fs::create_dir_all(&cfg).unwrap();
+    fs::write(cfg.join("config.toml"), "clients = [").unwrap();
+    let out = doctor(&e, &e.repo, &[]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("config.toml"));
 }
 
 #[test]

@@ -689,7 +689,7 @@ mod tests {
     }
 
     #[test]
-    fn claude_check_until_returns_not_found_past_deadline() {
+    fn claude_check_until_is_not_installed_past_deadline() {
         let past = std::time::Instant::now() - std::time::Duration::from_secs(1);
         let result =
             check_claude_plugin_installed_until("upskill@metapowers", PluginScope::User, past);

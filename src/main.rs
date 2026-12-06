@@ -1598,11 +1598,7 @@ fn recommend_lines(
                     (plugin_id(*client, plugin), probe)
                 })
                 .collect();
-            let previous = cache
-                .recommend
-                .get(&root.display().to_string())
-                .map(|state| state.missing_plugins.clone())
-                .unwrap_or_default();
+            let previous = notice::cached_missing_plugins(cache, root);
             notice::record_plugin_check(
                 cache,
                 root,
@@ -1610,11 +1606,7 @@ fn recommend_lines(
                 now,
             );
         }
-        let cached = cache
-            .recommend
-            .get(&root.display().to_string())
-            .map(|state| state.missing_plugins.clone())
-            .unwrap_or_default();
+        let cached = notice::cached_missing_plugins(cache, root);
         // An id whose entry left the manifest finds no target and drops out.
         missing.extend(
             missing_plugins(&targets, |_, _| Some(false))
@@ -2366,6 +2358,14 @@ fn run_doctor(global: bool, project: bool, json: bool) -> i32 {
             }
         }
     };
+    // A malformed global `config.toml` fails here as it fails `add`, `update`,
+    // `search` and `index`.
+    if let Some(global) = scope_root(Scope::Global).ok().map(|at| at.root) {
+        if let Err(err) = config::load_config(Some(&global), None) {
+            print_error_chain(&err);
+            return EXIT_ERROR;
+        }
+    }
     let config_unknown = doctor_config_unknown_keys();
 
     match doctor_scopes(&roots) {
