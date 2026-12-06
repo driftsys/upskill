@@ -231,6 +231,22 @@ mod tests {
     }
 
     #[test]
+    fn plugin_targets_of_an_empty_client_list_are_empty() {
+        let rec = plugin_rec(Some(Vec::new()));
+        assert!(plugin_targets(&rec, &[]).is_empty());
+        assert!(plugin_targets(&rec, &[SelectedClient::Claude]).is_empty());
+    }
+
+    #[test]
+    fn plugin_targets_of_no_client_list_follow_the_selected_clients() {
+        let rec = plugin_rec(None);
+        assert_eq!(
+            clients_of(&plugin_targets(&rec, &[SelectedClient::Copilot])),
+            vec![PluginClient::Copilot]
+        );
+    }
+
+    #[test]
     fn plugin_targets_use_entry_clients() {
         let rec = plugin_rec(Some(vec![PluginClient::Claude]));
         assert_eq!(

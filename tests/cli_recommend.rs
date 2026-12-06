@@ -510,3 +510,26 @@ fn update_succeeds_with_an_unknown_plugin_client() {
         String::from_utf8_lossy(&out.stderr)
     );
 }
+
+#[test]
+fn doctor_reports_entry_without_clients_but_not_entry_with_only_unknown_clients() {
+    let e = env();
+    let manifest = format!(
+        "{CODEX_MANIFEST}\n[[recommend.plugins]]\nname = \"control@metapowers\"\nmarketplace = \"driftsys/metapowers\"\n"
+    )
+    .replace("upskill@metapowers", "codex-only@metapowers");
+    write_manifest(&e.repo, &manifest);
+    let marker = e.bin.join("marker");
+    write_fake_cli(&e.bin, "claude", "no plugins", &marker, "");
+    let out = doctor(&e, &e.repo, &[]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{stdout}");
+    assert!(
+        stdout.contains("claude plugin install control@metapowers"),
+        "{stdout}"
+    );
+    assert!(
+        !stdout.contains("claude plugin install codex-only@metapowers"),
+        "{stdout}"
+    );
+}
