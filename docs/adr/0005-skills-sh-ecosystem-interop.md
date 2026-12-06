@@ -1,6 +1,6 @@
 # skills.sh ecosystem interop
 
-**Status**: Proposed (2026-05-01)
+**Status**: Accepted (2026-05-01)
 
 ## Context
 

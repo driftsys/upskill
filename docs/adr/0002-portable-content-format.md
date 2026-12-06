@@ -1,6 +1,6 @@
 # Portable content format for AI-assistance items and bundles
 
-**Status**: Proposed (2026-05-01)
+**Status**: Accepted (2026-05-01)
 
 ## Context
 
@@ -22,9 +22,8 @@ This ADR is one of four child ADRs of
 contract; [ADR-0003](0003-generation-pipeline.md) owns how that SSOT becomes
 per-client output.
 
-The authoritative specification lives at
-[`docs/format-spec.md`](https://github.com/driftsys/upskill/blob/main/docs/topics/0001-content-format.md).
-This ADR records the design decisions; the spec records the contract.
+The authoritative format contract is in
+[`docs/topics/0001-content-format.md`](../topics/0001-content-format.md).
 
 ## Decision
 
@@ -111,10 +110,9 @@ driftsys/metapowers used them. Directives and `audience` cover the same cases.
 
 ### Bundle as pure manifest
 
-A bundle is a single `<name>.bundle.md` file listing items by their `name` slug.
-Items live in separate item-source repos; bundles reference them, never contain
-them. Bundles compose cleanly (installing multiple bundles produces their union)
-and avoid content duplication.
+A bundle is a single `<name>.bundle.yaml` file that references items by name.
+Items live in source registries. Installing multiple bundles can reuse the same
+items without duplicating their source files.
 
 ### Schema versioning
 

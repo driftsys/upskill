@@ -1,6 +1,6 @@
 # upskill CLI surface
 
-**Status**: Proposed (2026-05-01)
+**Status**: Accepted (2026-05-01)
 
 ## Context
 

@@ -1,6 +1,6 @@
 # Coupling tiers and directed dependencies
 
-**Status**: Proposed (2026-06-03). Amends [ADR-0006](0006-flat-item-layout.md).
+**Status**: Accepted (2026-06-03). Amends [ADR-0006](0006-flat-item-layout.md).
 
 ## Context
 

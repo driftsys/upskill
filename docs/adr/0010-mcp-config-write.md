@@ -278,9 +278,9 @@ array (serde `default`).
 **Negative / limits.**
 
 - A single bundle `mcps:` entry now fans out to four targets, so one server
-  yields four `LockedMcp` rows and may write up to four config files. There is
-  not yet a consumer-side switch to narrow the target set (tracked by #238); a
-  per-target consumer selection should honour the same filtering when it lands.
+  yields four `LockedMcp` rows and may write up to four config files by default.
+  The consumer-side client flags narrow the MCP target set as described in
+  [ADR-0012](0012-consumer-client-filtering.md) (PR #243).
 - Determinism loss: install outcome depends on whether each target CLI is on
   PATH. Integration tests that exercise a CLI path must shim it on PATH; tests
   that exercise config-write must clear PATH or point to an absent binary.

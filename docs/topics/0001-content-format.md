@@ -1566,8 +1566,9 @@ Current version: **1**.
   implementation supports.
 - MUST produce a clear error message identifying the required specification
   version and suggesting an upgrade of the implementing tool.
-- MUST accept files with `schema` equal to or less than the highest supported
-  version.
+- MUST accept `schema` values from `1` through the highest supported version,
+  inclusive. `schema: 0` is invalid and MUST be rejected. The current upskill
+  implementation accepts only `schema: 1`.
 - MUST read an item (rule, skill, agent, command, or hook) without a `schema`
   field as `schema: 1`. Bundle discovery skips a bundle file without `schema`;
   an explicit-path load or lint of that file fails with a parse error (§2.2).
