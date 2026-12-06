@@ -1236,7 +1236,7 @@ fn a_completed_notice_run_leaves_no_lock_file() {
 }
 
 #[test]
-fn notice_with_a_lock_file_dated_in_the_future_prints_the_notice() {
+fn notice_with_a_lock_file_dated_far_in_the_future_prints_the_notice() {
     let e = env();
     run(&e, &e.repo, &["add", REMOTE, "--claude"]);
     advance(&e, "skills/alpha/SKILL.md", CHANGED_ALPHA);
@@ -1250,6 +1250,35 @@ fn notice_with_a_lock_file_dated_in_the_future_prints_the_notice() {
     assert_eq!(out.status.code(), Some(0));
     assert_eq!(stdout(&out), PROJECT_LINE);
     assert_eq!(stderr(&out), "");
+    assert!(!lock.exists());
+}
+
+#[test]
+fn notice_with_a_lock_dated_slightly_in_the_future_is_silent() {
+    let e = env();
+    assert!(
+        run(&e, &e.repo, &["add", REMOTE, "--claude"])
+            .status
+            .success()
+    );
+    advance(&e, "skills/alpha/SKILL.md", CHANGED_ALPHA);
+    let cache = cache_path(&e);
+    let lock = cache.with_file_name("notice.lock");
+    fs::create_dir_all(lock.parent().unwrap()).unwrap();
+    fs::write(&lock, "other run").unwrap();
+    // Windows needs write access to set the modification time.
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&lock)
+        .unwrap()
+        .set_modified(SystemTime::now() + Duration::from_secs(30))
+        .unwrap();
+    let out = run(&e, &e.repo, &["update", "--notice"]);
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(stderr(&out), "");
+    assert_eq!(fs::read_to_string(lock).unwrap(), "other run");
+    assert!(!cache.exists());
 }
 
 #[test]

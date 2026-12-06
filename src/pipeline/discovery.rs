@@ -653,9 +653,9 @@ fn is_kind_dir(path: &Path) -> bool {
         .is_some_and(|n| ["skills", "rules", "agents"].iter().any(|k| n == *k))
 }
 
-/// Iterate `(name, dir)` for every immediate subdirectory of `kind_root`.
-/// Returns an empty iterator when the kind root does not exist (treating
-/// "no items of this kind" as a non-error). A kind directory under
+/// Return a list of `(name, dir)` pairs for items directly below `kind_root`
+/// or one category level below it, including hidden directories, or an empty
+/// list if `kind_root` does not exist. A kind directory under
 /// `kind_root` that cannot be listed is an error, and so is a category
 /// directory that cannot be listed when `kind_root` is a kind directory
 /// (see [`is_kind_dir`]); other unreadable directories are skipped.
@@ -663,8 +663,8 @@ pub(crate) fn iter_item_dirs(kind_root: &Path) -> Result<Vec<(String, PathBuf)>>
     walk_item_dirs(kind_root, false)
 }
 
-/// The same traversal as [`iter_item_dirs`], hidden directories included,
-/// with a fallible check of every directory, child and entrypoint: every
+/// The same traversal as [`iter_item_dirs`], with a fallible check of every
+/// directory, child and entrypoint: every
 /// error except not-found is returned. `update` runs it before it decides
 /// that a recorded item is no longer in its source, so that a directory that
 /// the lenient walk cannot inspect never makes an item look absent.
@@ -706,7 +706,7 @@ fn walk_item_dirs(kind_root: &Path, strict: bool) -> Result<Vec<(String, PathBuf
             out.push((name, path));
         } else {
             // Category subdir: kind_root/<category>/<item>/ENTRY.md
-            // Descend one level to find items in subdirectories (format-spec §2.2).
+            // Descend one category level, as described in specification.md §2.5.
             let Some(sub_entries) = read_category_dir(&path, kind_root, strict)? else {
                 continue;
             };
