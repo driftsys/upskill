@@ -2,7 +2,7 @@
 
 Status: **accepted**. Date: 2026-12-05. Amends
 [AD-0012](0012-consumer-client-filtering.md). The design is
-[the project recommendations design](../wip/specs/2026-12-04-project-recommendations-design.md).
+[the project recommendations design](../archive/specs/2026-12-04-project-recommendations-design.md).
 
 ## Context
 
@@ -94,7 +94,10 @@ a rewrite.
    the exit code, because a CI runner has no global bundles or client plugins.
    `doctor` runs the plugin CLIs live, with a limit of 60 seconds in total, and
    does not use the notice cache. A malformed `upskill.toml` or `config.toml`
-   stops `doctor` with exit 1.
+   stops `doctor` with exit 1, also when no `upskill.toml` exists.
+9. **Plugin CLI deadline.** A plugin CLI that reaches its deadline is stopped.
+   On Windows the whole process tree is stopped (`taskkill /T /F`), because the
+   CLI is a wrapper that starts other processes.
 
 ## Consequences
 
@@ -103,6 +106,12 @@ a rewrite.
   generates for every client.
 - The release binary grows by 133,440 bytes.
 - upskill uses TOML for configuration and YAML for content, as Cargo does.
+- Open debt: #727 (remove the migration code), #737 (one exact plugin list per
+  client), #738 (normalise bundle sources before the lockfile comparison), #740
+  (`search` and `index` do not migrate and print no message for an old YAML
+  config file), #741 (the notice cache can drop an entry when two runs proceed
+  without the lock), #742 (`doctor` prints no note for an unreadable global
+  lockfile).
 - A repository with a broken `upskill.toml` or `config.toml` fails `add`,
   `update`, `search` and `index` instead of ignoring the file.
 - A recorded trial found `copilot plugin list` reliable for the Copilot check
