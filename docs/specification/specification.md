@@ -861,6 +861,26 @@ rules, in order:
    notice run lock does not cover applying `update` or notice runs that proceed
    without a lock.
 
+Recommendations. Besides the scope roots, the command reads the `upskill.toml`
+of the current directory when that directory is not the home directory and the
+file exists; the root needs no lockfile, and no parent directory is searched.
+For each `[[recommend.bundles]]` entry that the global lockfile does not record,
+and each `[[recommend.plugins]]` entry that the client CLI does not list at user
+scope, it prints `upskill: this project recommends <entry>. Run "<command>".`
+once for each set (at every run with `--repeat`), and prints nothing for a
+malformed manifest, config or lockfile. The cache file has a second top-level
+object, `"recommend": {<project root path>: <state>}`, with the fields
+`plugins_checked_at` (Unix time in seconds of the last plugin check; the check
+is due after 86 400 seconds, as for rule 1, and uses the 5-second limit of the
+run), `missing_plugins` (the plugin ids that check found missing) and `reported`
+(the ids that the last printed line reported). A plugin check that fails or
+times out keeps the cached state of that id. The state of a project root whose
+directory holds no `upskill.toml` is removed. On save, the plugin check fields
+come from the later check and `reported` from the saving run; a saving run that
+holds no state for the root removes the entry another run wrote, which the next
+run recomputes. The rule 3 statement that the state of a root without a lockfile
+is removed applies to `scopes` only.
+
 Every failure after argument parsing gives exit code 0; nothing is written to
 stderr. An interrupt (SIGINT) ends the command at once with exit code 0. During
 the lookups it prints nothing and writes no cache file. After the line was

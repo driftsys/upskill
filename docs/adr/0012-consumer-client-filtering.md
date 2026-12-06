@@ -1,6 +1,9 @@
 # Consumer-side client filtering — per-invocation flags and config
 
-**Status**: Accepted (2026-07-01)
+**Status**: Accepted (2026-07-01); amended by
+[AD-0048](0048-project-manifest.md): the project `clients` and `registries`
+settings moved from `.upskill/config.yaml` to `upskill.toml`, and the global
+ones to `config.toml`
 
 ## Context
 

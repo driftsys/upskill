@@ -19,8 +19,9 @@ a rewrite.
 
 1. **One root manifest.** `upskill.toml` at the project root holds the project
    settings `clients` and `registries`. It replaces `.upskill/config.yaml`. The
-   file is meant to grow into a declarative manifest like `Cargo.toml`; later
-   changes add the `[recommend]` table.
+   file is meant to grow into a declarative manifest like `Cargo.toml`. It also
+   holds the `[recommend]` table (decision 6). Nothing in upskill writes the
+   file.
 2. **TOML for configuration.** The global config moves to
    `~/.config/upskill/config.toml`, with the keys of the old `config.yaml`.
    Configuration has one format. Content formats (bundles, frontmatter,
@@ -28,8 +29,10 @@ a rewrite.
 3. **One new dependency, `toml` 1.** It belongs to the toml-rs family, whose
    `toml_edit` crate edits a file and keeps its comments and order. This
    decision uses only `toml`. Release binary, `opt-level = "z"`, measured with
-   `cargo build --release` on commit `4c93f18` and on this change: 3,782,272
-   bytes before and 3,882,256 bytes after, an increase of 99,984 bytes (2.6 %).
+   `cargo build --release` on commit `4c93f18` and on the complete change:
+   3,782,272 bytes before and 3,915,712 bytes after, an increase of 133,440
+   bytes (3.5 %). The increase covers the `toml` dependency and all code of this
+   change.
 4. **Errors.** A TOML syntax error, or a known key with a wrong type, stops
    every command that reads the file with exit 1 and a message that names the
    file. This removes the silent fallback of `resolve_selection`, which ignored
@@ -51,19 +54,60 @@ a rewrite.
    generate for every client. The code is in `src/config/migrate.rs` and its
    calls in `main.rs`, so that one deletion removes it; debt issue #727 tracks
    that.
+6. **Recommendations.** The `[recommend]` table lists what the project wants
+   each person to have, in two arrays. `[[recommend.bundles]]` has `source` (a
+   source that `upskill add` accepts, without `@ref`) and `bundle`; the scope is
+   always global. `[[recommend.plugins]]` has `name` (`<plugin>@<marketplace>`),
+   `marketplace` (the argument of `<cli> plugin marketplace add`) and an
+   optional `clients` list (`claude`, `copilot`); without it, the entry applies
+   to the clients of the merged config, limited to those two. An unknown value
+   in `clients` is an error (decision 4). There are no pins: a global install is
+   shared by every repository on the machine, so two repositories that pin
+   different refs would conflict. `upskill` installs nothing from the table; it
+   prints the command for each missing entry.
+7. **The recommendation check.** `update --notice` reads the `upskill.toml` of
+   the current directory when that directory is not the home directory. The
+   directory counts as a root without a lockfile, and no parent directory is
+   searched. A bundle is present when the global lockfile records a bundle of
+   that name from the same source (compared as lockfile source labels, whatever
+   the recorded ref); this is checked at every run and reads only a file. A
+   plugin is present for a client when `claude plugin list --scope user` or
+   `copilot plugin list` lists it. This check runs at most once in 24 hours for
+   each project root, under the 5-second limit that the notice shares for all
+   its lookups, and only a client whose CLI is on `PATH` is checked. The cache
+   `notice.json` keeps, under `recommend`, the time of the check and only the
+   ids found missing. A set of missing ids prints once and prints again when the
+   set changes; with `--repeat` it prints at every run. A failed or timed-out
+   check keeps the earlier cached result of that id, and an absent CLI drops it.
+   A malformed manifest, config or lockfile prints nothing, so the contract of
+   the notice (exit 0, nothing on stderr, no fetch) holds. A plugin installed
+   after the check can stay reported for up to 24 hours.
+8. **`doctor` and recommendations.** `doctor` names each unknown key of
+   `upskill.toml` and of the global `config.toml`, and each missing
+   recommendation, as notes. The notes do not change the exit code, because a CI
+   runner has no global bundles or client plugins. `doctor` runs the plugin CLIs
+   live, with a limit of 60 seconds in total, and does not use the notice cache.
+   A malformed `upskill.toml` or `config.toml` stops `doctor` with exit 1.
 
 ## Consequences
 
 - Upgrade the whole team before committing a migrated `upskill.toml`. An older
   upskill reads only `.upskill/config.yaml`; without it, an older upskill
   generates for every client.
-- The release binary grows by 99,984 bytes.
+- The release binary grows by 133,440 bytes.
 - upskill uses TOML for configuration and YAML for content, as Cargo does.
 - A repository with a broken `upskill.toml` or `config.toml` fails `add`,
   `update`, `search` and `index` instead of ignoring the file.
-- Task 1 of the plan found the Copilot CLI check `copilot plugin list` reliable
-  (Copilot CLI 1.0.121). The recommendation check that uses it is a later
-  change.
+- A recorded trial found `copilot plugin list` reliable for the Copilot check
+  (Copilot CLI 1.0.121): its `Installed plugins:` section lists each
+  `<plugin>@<marketplace>`, and the check matches the exact first token of a
+  line in that section. The Claude Code check matches the plugin name as a
+  substring of a line of `claude plugin list --scope user`, so a longer name
+  that contains it also counts as present.
+- The session notice recommends only through the `upskill` plugin hook (or a
+  packed bundle plugin that has rules, ADR-0047). A person without that plugin
+  sees no recommendation; the documentation names installing it as the one
+  manual step per machine.
 
 ## Alternatives considered
 
