@@ -1266,7 +1266,10 @@ fn notice_with_a_lock_dated_slightly_in_the_future_is_silent() {
     let lock = cache.with_file_name("notice.lock");
     fs::create_dir_all(lock.parent().unwrap()).unwrap();
     fs::write(&lock, "other run").unwrap();
-    fs::File::open(&lock)
+    // Windows needs write access to set the modification time.
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&lock)
         .unwrap()
         .set_modified(SystemTime::now() + Duration::from_secs(30))
         .unwrap();
