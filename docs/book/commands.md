@@ -1540,6 +1540,10 @@ an error that names the file, before the scope reports. The notes are:
 - each key of `upskill.toml` or of the global `config.toml` that this version of
   upskill does not read, written as a dotted path such as `future` or
   `recommend.bundles[0].ref`;
+- each value in the `clients` list of a `[[recommend.plugins]]` entry that this
+  version does not know (only `claude` and `copilot` are known), with the name
+  of the plugin. upskill ignores the value: an entry whose list has no known
+  client applies to no client;
 - each recommended bundle or client plugin of `upskill.toml` that this machine
   lacks, with the command that adds it. `doctor` runs `claude plugin list` and
   `copilot plugin list` live for this, with a limit of 60 seconds in total, and
@@ -1584,11 +1588,12 @@ to the scope root and use forward slashes.
 
 At the top level, next to `scopes`, the document can also have these keys, each
 present only when it applies. `manifest` is an object with `unknown_keys` (the
-dotted paths) and `missing_recommendations` (objects with `id` and `command`);
-it is present when `doctor` read an `upskill.toml`. `config_unknown_keys` lists
-the unknown keys of the global `config.toml`; it is present when the list is not
-empty. `leftover_configs` lists the paths of the old YAML config files that
-still exist; it is present when the list is not empty.
+dotted paths), `unknown_plugin_clients` (objects with `plugin` and `client`) and
+`missing_recommendations` (objects with `id` and `command`); it is present when
+`doctor` read an `upskill.toml`. `config_unknown_keys` lists the unknown keys of
+the global `config.toml`; it is present when the list is not empty.
+`leftover_configs` lists the paths of the old YAML config files that still
+exist; it is present when the list is not empty.
 
 ```json
 {

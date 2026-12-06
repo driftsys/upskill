@@ -37,7 +37,8 @@ a rewrite.
    every command that reads the file with exit 1 and a message that names the
    file. This removes the silent fallback of `resolve_selection`, which ignored
    a broken config. An unknown key is ignored, so that an older upskill can read
-   a manifest that uses later keys.
+   a manifest that uses later keys. An unknown value in the `clients` list of a
+   plugin entry is ignored for the same reason (decision 6).
 5. **Migration.** `add` and `update` (not `update --notice`) convert an old YAML
    file whose replacement does not exist: they write `upskill.toml` or
    `config.toml` with the same `clients` and `registries`, delete the old file,
@@ -61,7 +62,11 @@ a rewrite.
    `marketplace` (the argument of `<cli> plugin marketplace add`) and an
    optional `clients` list (`claude`, `copilot`); without it, the entry applies
    to the clients of the merged config, limited to those two. An unknown value
-   in `clients` is an error (decision 4). There are no pins: a global install is
+   in `clients`, such as `codex`, is dropped, so that an older upskill can read
+   a manifest written for a later upskill; `add` and `update` do not fail on it.
+   An entry whose list has values but no known one applies to no client; it does
+   not fall back to the clients of the merged config. A value that is not a
+   string is still an error (decision 4). There are no pins: a global install is
    shared by every repository on the machine, so two repositories that pin
    different refs would conflict. `upskill` installs nothing from the table; it
    prints the command for each missing entry.
@@ -83,11 +88,13 @@ a rewrite.
    the notice (exit 0, nothing on stderr, no fetch) holds. A plugin installed
    after the check can stay reported for up to 24 hours.
 8. **`doctor` and recommendations.** `doctor` names each unknown key of
-   `upskill.toml` and of the global `config.toml`, and each missing
-   recommendation, as notes. The notes do not change the exit code, because a CI
-   runner has no global bundles or client plugins. `doctor` runs the plugin CLIs
-   live, with a limit of 60 seconds in total, and does not use the notice cache.
-   A malformed `upskill.toml` or `config.toml` stops `doctor` with exit 1.
+   `upskill.toml` and of the global `config.toml`, each unknown value in a
+   plugin `clients` list (with the plugin name; `unknown_plugin_clients` in
+   `--json`), and each missing recommendation, as notes. The notes do not change
+   the exit code, because a CI runner has no global bundles or client plugins.
+   `doctor` runs the plugin CLIs live, with a limit of 60 seconds in total, and
+   does not use the notice cache. A malformed `upskill.toml` or `config.toml`
+   stops `doctor` with exit 1.
 
 ## Consequences
 

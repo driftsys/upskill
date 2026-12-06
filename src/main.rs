@@ -2399,6 +2399,8 @@ fn run_doctor(global: bool, project: bool, json: bool) -> i32 {
 struct DoctorManifest {
     path: PathBuf,
     unknown_keys: Vec<String>,
+    /// (plugin name, value) of each unknown value in a plugin `clients` list.
+    unknown_plugin_clients: Vec<(String, String)>,
     missing: Vec<upskill::recommend::Missing>,
 }
 
@@ -2431,9 +2433,9 @@ fn doctor_manifest() -> anyhow::Result<Option<DoctorManifest>> {
         return Ok(None);
     };
     let path = root.join(upskill::manifest::MANIFEST_FILE_NAME);
-    let unknown_keys = std::fs::read_to_string(&path)
-        .map(|text| upskill::manifest::manifest_unknown_keys(&text))
-        .unwrap_or_default();
+    let text = std::fs::read_to_string(&path).unwrap_or_default();
+    let unknown_keys = upskill::manifest::manifest_unknown_keys(&text);
+    let unknown_plugin_clients = upskill::manifest::manifest_unknown_plugin_clients(&text);
     let global_root = scope_root(Scope::Global).ok().map(|at| at.root);
     let config = config::load_config(global_root.as_deref(), Some(&root))?;
     let lock = global_root
@@ -2464,6 +2466,7 @@ fn doctor_manifest() -> anyhow::Result<Option<DoctorManifest>> {
     Ok(Some(DoctorManifest {
         path,
         unknown_keys,
+        unknown_plugin_clients,
         missing,
     }))
 }
@@ -2475,12 +2478,22 @@ fn print_doctor_manifest(manifest: Option<&DoctorManifest>, config: &(PathBuf, V
         return;
     }
     if let Some(m) = manifest {
-        if !m.unknown_keys.is_empty() || !m.missing.is_empty() {
+        if !m.unknown_keys.is_empty()
+            || !m.unknown_plugin_clients.is_empty()
+            || !m.missing.is_empty()
+        {
             println!();
         }
         for key in &m.unknown_keys {
             println!(
                 "{} {} has the unknown key `{key}`, which this upskill ignores",
+                style::dim("note:"),
+                m.path.display()
+            );
+        }
+        for (plugin, client) in &m.unknown_plugin_clients {
+            println!(
+                "{} {} has the unknown client `{client}` for the plugin `{plugin}`, which this upskill ignores",
                 style::dim("note:"),
                 m.path.display()
             );
@@ -2557,6 +2570,11 @@ fn print_doctor_json(
             "manifest".into(),
             serde_json::json!({
                 "unknown_keys": m.unknown_keys,
+                "unknown_plugin_clients": m
+                    .unknown_plugin_clients
+                    .iter()
+                    .map(|(plugin, client)| serde_json::json!({ "plugin": plugin, "client": client }))
+                    .collect::<Vec<_>>(),
                 "missing_recommendations": m
                     .missing
                     .iter()

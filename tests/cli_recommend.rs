@@ -458,3 +458,55 @@ fn doctor_json_omits_manifest_without_file() {
     assert!(json.get("manifest").is_none());
     assert!(json.get("leftover_configs").is_none());
 }
+
+const CODEX_MANIFEST: &str = "[[recommend.plugins]]\nname = \"upskill@metapowers\"\nmarketplace = \"driftsys/metapowers\"\nclients = [\"codex\"]\n";
+
+#[test]
+fn doctor_notes_unknown_plugin_client_exit_unchanged() {
+    let e = env();
+    write_manifest(&e.repo, CODEX_MANIFEST);
+    let out = doctor(&e, &e.repo, &[]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{stdout}");
+    let tail = "has the unknown client `codex` for the plugin `upskill@metapowers`, which this upskill ignores";
+    assert!(
+        stdout.lines().any(|line| line.starts_with("note: ")
+            && line.contains("upskill.toml")
+            && line.ends_with(tail)),
+        "{stdout}"
+    );
+    // The entry applies to no client, so it is not reported as missing.
+    assert!(!stdout.contains("recommends"), "{stdout}");
+}
+
+#[test]
+fn doctor_json_lists_unknown_plugin_clients() {
+    let e = env();
+    write_manifest(&e.repo, CODEX_MANIFEST);
+    let out = doctor(&e, &e.repo, &["--json"]);
+    assert!(out.status.success());
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        json["manifest"]["unknown_plugin_clients"],
+        serde_json::json!([{ "plugin": "upskill@metapowers", "client": "codex" }])
+    );
+}
+
+#[test]
+fn update_succeeds_with_an_unknown_plugin_client() {
+    let e = env();
+    write_manifest(&e.repo, CODEX_MANIFEST);
+    let out = common::upskill_cmd(&e.home)
+        .current_dir(&e.repo)
+        .env("XDG_CACHE_HOME", e.home.join("cache"))
+        .env("UPSKILL_NO_UPDATE_CHECK", "1")
+        .env("PATH", path_with(&e.bin))
+        .args(["update", "--yes"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}

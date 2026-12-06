@@ -5,7 +5,9 @@
 //! bundles and client plugins that the project recommends. `update --notice`
 //! prints the command for each missing entry and `doctor` reports them
 //! (see [`crate::recommend`], ADR-0048). An unknown key is ignored, so that an
-//! older upskill can read a manifest that uses keys added later.
+//! older upskill can read a manifest that uses keys added later. An unknown
+//! client in a plugin entry's `clients` list is ignored for the same reason
+//! (see [`manifest_unknown_plugin_clients`]).
 
 use std::path::Path;
 
@@ -54,17 +56,42 @@ pub struct RecommendedPlugin {
     /// The source passed to `<cli> plugin marketplace add`.
     pub marketplace: String,
     /// The clients that the entry applies to. `None`: the clients that the
-    /// merged config selects, limited to Claude Code and Copilot CLI.
-    #[serde(default)]
+    /// merged config selects, limited to Claude Code and Copilot CLI. A list
+    /// holds only the known clients: an unknown value is dropped, so a list
+    /// with no known client is empty and applies to no client.
+    #[serde(default, deserialize_with = "known_plugin_clients")]
     pub clients: Option<Vec<PluginClient>>,
 }
 
 /// A client that has plugins and can be named in a recommendation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PluginClient {
     Claude,
     Copilot,
+}
+
+impl PluginClient {
+    fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "claude" => Some(Self::Claude),
+            "copilot" => Some(Self::Copilot),
+            _ => None,
+        }
+    }
+}
+
+/// Read a `clients` list of strings and keep the known clients. A value that
+/// is not a string is an error.
+fn known_plugin_clients<'de, D>(de: D) -> Result<Option<Vec<PluginClient>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let names = Option::<Vec<String>>::deserialize(de)?;
+    Ok(names.map(|list| {
+        list.iter()
+            .filter_map(|name| PluginClient::from_name(name))
+            .collect()
+    }))
 }
 
 /// Parse the text of an `upskill.toml`. Empty input yields the default.
@@ -109,6 +136,37 @@ pub fn manifest_unknown_keys(text: &str) -> Vec<String> {
         ],
         &mut out,
     );
+    out
+}
+
+/// The unknown values in the `clients` lists of the `[[recommend.plugins]]`
+/// entries of `text`, as (plugin name, value) pairs in file order. An entry
+/// without a string `name` is named by its position, such as
+/// `recommend.plugins[1]`. Empty on a syntax error.
+pub fn manifest_unknown_plugin_clients(text: &str) -> Vec<(String, String)> {
+    let Ok(table) = text.parse::<toml::Table>() else {
+        return Vec::new();
+    };
+    let Some(plugins) = table
+        .get("recommend")
+        .and_then(|r| r.get("plugins"))
+        .and_then(|p| p.as_array())
+    else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for (i, plugin) in plugins.iter().enumerate() {
+        let name = plugin
+            .get("name")
+            .and_then(|n| n.as_str())
+            .map_or_else(|| format!("recommend.plugins[{i}]"), str::to_string);
+        let values = plugin.get("clients").and_then(|c| c.as_array());
+        for value in values.into_iter().flatten().filter_map(|v| v.as_str()) {
+            if PluginClient::from_name(value).is_none() {
+                out.push((name.clone(), value.to_string()));
+            }
+        }
+    }
     out
 }
 
@@ -254,10 +312,42 @@ clients = ["claude"]
         );
     }
 
+    fn plugin_clients(clients: &str) -> Option<Vec<PluginClient>> {
+        let text = format!(
+            "[[recommend.plugins]]\nname = \"a@b\"\nmarketplace = \"o/b\"\nclients = {clients}\n"
+        );
+        parse_manifest(&text).unwrap().recommend.plugins[0]
+            .clients
+            .clone()
+    }
+
     #[test]
-    fn rejects_unknown_plugin_client() {
-        let text = "[[recommend.plugins]]\nname = \"a@b\"\nmarketplace = \"o/b\"\nclients = [\"opencode\"]\n";
+    fn drops_unknown_plugin_clients_from_a_mixed_list() {
+        assert_eq!(
+            plugin_clients("[\"claude\", \"codex\", \"copilot\"]"),
+            Some(vec![PluginClient::Claude, PluginClient::Copilot])
+        );
+    }
+
+    #[test]
+    fn a_list_of_only_unknown_plugin_clients_is_empty_not_absent() {
+        assert_eq!(plugin_clients("[\"codex\"]"), Some(Vec::new()));
+    }
+
+    #[test]
+    fn rejects_non_string_plugin_client() {
+        let text = "[[recommend.plugins]]\nname = \"a@b\"\nmarketplace = \"o/b\"\nclients = [1]\n";
         assert!(parse_manifest(text).is_err());
+    }
+
+    #[test]
+    fn lists_unknown_plugin_clients() {
+        let text = "[[recommend.plugins]]\nname = \"a@b\"\nmarketplace = \"o/b\"\nclients = [\"claude\", \"codex\"]\n\n[[recommend.plugins]]\nname = \"c@d\"\nmarketplace = \"o/d\"\n";
+        assert_eq!(
+            manifest_unknown_plugin_clients(text),
+            vec![("a@b".to_string(), "codex".to_string())]
+        );
+        assert!(manifest_unknown_plugin_clients("clients = [").is_empty());
     }
 
     #[test]
