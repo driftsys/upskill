@@ -25,7 +25,7 @@ on a case-by-case basis — see ADR-0001 §3 (dependency philosophy relaxed for
   edition 2024).
 - **Crate**: `upskill` is both library (`lib.rs`) and binary (`main.rs`).
 - **Dependencies**: `clap` 4 (derive), `anyhow` 1, `thiserror` 2, `serde` 1,
-  `serde_json` 1, `serde_yaml_ng` 0.10, `pulldown-cmark` 0.11,
+  `serde_json` 1, `serde_yaml_ng` 0.10, `toml` 1, `pulldown-cmark` 0.11,
   `dprint-plugin-markdown` `=0.21.1` (exact pin — see
   [ADR-0003](docs/adr/0003-generation-pipeline.md)), `sha2` 0.11, `ureq` 2,
   `ctrlc` 3.
@@ -82,6 +82,9 @@ src/
 ├── search.rs            skills.sh API search
 ├── index.rs             Registry index: scan, cache, HEAD-based freshness check
 ├── config.rs            User and project configuration loading and merging
+│                        (global `config.toml`, project layer from `upskill.toml`)
+├── config/migrate.rs    One-time conversion of the retired YAML config files
+├── manifest.rs          The project manifest `upskill.toml`
 ├── scope.rs             The two install scopes (project, global) and their roots
 ├── select.rs            Consumer-side client selection (`--claude`, `--copilot`, ...)
 ├── target.rs            Stable identities for client configuration surfaces
@@ -90,6 +93,8 @@ src/
 ├── catalog.rs           Marketplace files of pack --catalog
 ├── pack/hooks.rs        Hook file, context files and command-hook resources
 ├── plugin.rs            Client CLI shell-out for plugin installation
+├── recommend.rs         Recommended bundles and plugins of the project manifest:
+│                        which are missing, and the command that adds each
 ├── mcp.rs               Client-native MCP server configuration
 ├── style.rs             Output styling and the color disable chain
 │
@@ -223,7 +228,18 @@ interruption, or removed, and the old names of applied renames. A cache failure
 there prints nothing. The notice also checks for a newer upskill release: one
 `git ls-remote --tags` of `https://github.com/driftsys/upskill` at most once in
 24 hours, with a 3-second limit, skipped when `UPSKILL_NO_UPDATE_CHECK` is
-nonempty. It fetches no content.
+nonempty. It fetches no content. When the current directory (not the home
+directory, no walk-up) holds an `upskill.toml` with `[recommend]` entries, it
+also prints, once per set, the command of each recommended bundle that the
+global lockfile lacks (computed at every run) and of each recommended plugin
+that `claude plugin list --scope user` or `copilot plugin list` does not show.
+The plugin check runs at most once in 24 hours under the 5-second limit (a check
+with no answer is not recorded and runs again at the next notice), and
+`notice.json` caches only the missing plugin ids under `recommend`. A malformed
+manifest or config, or an unreadable lockfile, prints no recommendation. A
+failed or timed-out plugin CLI keeps the earlier result of that plugin, and a
+CLI that is not installed drops it (on Unix only; on Windows it counts as a
+failed check, debt #737); bundle lines still print.
 
 ### Source format
 
@@ -296,9 +312,9 @@ the way you would for any manual `git clone`.
     `cli_list`, `cli_lockfile_schema`, `cli_mangen`, `cli_mcp`, `cli_misc`,
     `cli_new`, `cli_opencode_plugins`, `cli_opencode_rules`, `cli_ownership`,
     `cli_pack`, `cli_pack_only_items`, `cli_plugin_smoke_fixture`, `cli_quiet`,
-    `cli_recorded_path_guard`, `cli_relaxed_naming`, `cli_remove`,
-    `cli_repeatable`, `cli_requires`, `cli_resources`, `cli_scope`,
-    `cli_search`, `cli_smoke_source`, `cli_stdio_discipline`,
+    `cli_recommend`, `cli_recorded_path_guard`, `cli_relaxed_naming`,
+    `cli_remove`, `cli_repeatable`, `cli_requires`, `cli_resources`,
+    `cli_scope`, `cli_search`, `cli_smoke_source`, `cli_stdio_discipline`,
     `cli_support_levels`, `cli_update`, `cli_update_bundle`, `cli_update_check`,
     `cli_update_excludes`, `cli_update_notice`, `cli_update_prompt`,
     `cli_update_rename`, `cli_update_source_overlap`,

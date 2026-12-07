@@ -176,18 +176,34 @@ upskill add owner/repo --copilot --vscode     # only .github/** (+ VS Code MCP)
 reads Copilot's tree: `.github/**` in the project scope, `.copilot/**` in the
 global scope) plus VS Code's own MCP config; `--copilot --vscode` writes the
 Copilot tree once and forks only the MCP config. To persist a selection across
-runs, set `clients:` in config (`.upskill/config.yaml` for the project,
-`~/.config/upskill/config.yaml` globally):
+runs, set `clients` in config (the project manifest `upskill.toml` at the
+project root for the project, `~/.config/upskill/config.toml` globally):
 
-```yaml
-clients: [claude, opencode]
+```toml
+clients = ["claude", "opencode"]
 ```
+
+A value that upskill does not know, such as `codex`, is ignored, so that an
+older upskill can read a file written for a later one; `doctor` prints a note
+for it. A list in which no value is known is empty, as `clients = []` is: the
+project list then yields to the global list, and with both empty every client is
+selected. A value that is not a string, or a syntax error, stops the command
+with exit 1.
+
+An older `.upskill/config.yaml` or `~/.config/upskill/config.yaml` is converted
+by the next `add` or `update` (it prints `migrated <file> to <file>` on stderr)
+and then deleted. `update --dry-run` changes no file: it prints
+`would migrate <file> to <file>` and previews with the settings of the old file.
+When the new file exists too, upskill leaves both files and prints a warning.
+Upgrade every team member before you commit a migrated `upskill.toml`: an older
+upskill reads only `.upskill/config.yaml` and, without it, generates for every
+client.
 
 The selection also limits the plugins of a bundle: `add` installs a plugin only
 for the selected clients that the plugin declares, and records the selection in
 the `clients` array of the bundle's lockfile record. A bare `update` installs
-the plugins of the bundle for the recorded clients; a flag or `clients:` on
-`update` replaces them.
+the plugins of the bundle for the recorded clients; a flag or the `clients`
+setting on `update` replaces them.
 
 Precedence is **flag > project config > global config > all clients**. A
 per-invocation flag scopes that run only and never rewrites config. An item
@@ -458,12 +474,12 @@ The empty client root and kind directories that remain, for example
 `$HOME/.github/skills`, are kept.
 
 `update` honours the same [client-selection](#upskill-add-source-items) flags
-and `clients:` config as `add` (`--claude`, `--copilot`, `--vscode`,
+and `clients` config as `add` (`--claude`, `--copilot`, `--vscode`,
 `--opencode`). With no flag and no config, `update` **preserves the recorded
 selection of each item** — a bare `update` of a `--claude`-only install stays
 Claude-only rather than re-expanding to all clients, and an item recorded for
 other clients than its neighbours in the same source keeps its own clients. Pass
-a flag (or set `clients:`) to change the selection on update. The files that a
+a flag (or set `clients`) to change the selection on update. The files that a
 narrower selection no longer writes are deleted when they are unchanged; a
 modified one is kept, stays in the record, and is reported as described below
 (when the item is skipped, nothing of it changes, except its `required_by`).
@@ -1129,6 +1145,31 @@ The command is quiet by design:
   lookup that reaches some sources but not all adds the updates it found and
   keeps every earlier stored update whose item (kind and name) it did not find
   again; it cannot tell which source an earlier update came from.
+- It also prints one line for each bundle or plugin that the `upskill.toml` of
+  the current directory recommends (`[[recommend.bundles]]`,
+  `[[recommend.plugins]]`) and that this machine lacks. The current directory
+  counts as the project root without a lockfile; no parent directory is
+  searched, and a manifest in the home directory is ignored. A bundle is missing
+  when the global lockfile records no bundle of that name from that source; the
+  lockfile is read at every run. A plugin is missing when
+  `claude plugin list --scope user` or `copilot plugin list` does not list it;
+  the check runs at most once in 24 hours, under the same 5-second limit as the
+  source lookups, and the result is cached in `notice.json` under `recommend`. A
+  malformed or unreadable manifest, config or lockfile prints no recommendation.
+  A failed or timed-out plugin check keeps the earlier result of that plugin
+  (reported missing stays missing, otherwise nothing is reported). A check in
+  which no plugin gave an answer is not recorded, so the next run asks again. A
+  CLI that is not on `PATH` reports nothing for its plugins; bundle lines still
+  print. The line reads
+  `upskill: this project recommends <entry>. Run "<command>".`, where the
+  command is `upskill add <source> <bundle> --global` for a bundle and the
+  marketplace add and plugin install commands of the client for a plugin. Each
+  value of the manifest in the command (`source`, `bundle`, `name`,
+  `marketplace`) is quoted for a POSIX shell when it needs it. An entry in which
+  a value holds a control character (a newline, a carriage return, a tab, any
+  other character below U+0020, or DEL) is invalid and is skipped without
+  output. A set is printed once, and with `--repeat` at every run, as for
+  updates.
 - It also checks for a newer upskill release. At most once in 24 hours, it runs
   one `git ls-remote --tags` against `https://github.com/driftsys/upskill` with
   a time limit of 3 seconds, separate from the limit of the source lookups, and
@@ -1154,27 +1195,30 @@ The command is quiet by design:
   parsed. Only a scope that is due has its lockfile read: when that lockfile
   cannot be parsed, the command prints nothing for either scope, also not the
   cached line of the other scope, and changes no cache entry of a scope that has
-  a lockfile. In both cases the release check below still runs and can print its
-  line. A source that is not reachable adds no update, but the updates stored
-  from earlier lookups stay and are counted and printed as described above. A
-  cache file that cannot be read or written does not stop the command: an
-  invalid cache file is treated as an empty one, and a failed write is ignored.
-  When the cache directory cannot be written, nothing is stored, so the check
-  runs and the line is printed at every session start.
+  a lockfile. In both cases the recommendation lines above and the release check
+  below still run and can print their lines. A source that is not reachable adds
+  no update, but the updates stored from earlier lookups stay and are counted
+  and printed as described above. A cache file that cannot be read or written
+  does not stop the command: an invalid cache file is treated as an empty one,
+  and a failed write is ignored. When the cache directory cannot be written,
+  nothing is stored, so the check runs and the line is printed at every session
+  start.
 - It changes no lockfile and no installed file. It keeps the cache file
   `notice.json` in the upskill cache directory (it writes it through a temporary
   file `notice.json.<pid>.tmp` and a rename), which is `$XDG_CACHE_HOME/upskill`
   when `XDG_CACHE_HOME` is an absolute path (an empty or relative value is
   ignored) and `~/.cache/upskill` otherwise. The file records for each scope
   root the time of the last lookup, the updates found and the set that was
-  printed. The entry of a root that has no lockfile is removed. Before the
-  command saves the file, it reads the file again and applies only the entries
-  of its own roots, preserving entries saved before that read. An applying
-  `update`, or another notice run that proceeds without a lock, can still lose
-  its save when it saves between that read and the save of the command. A lost
-  check is made again at the next session start; a lost removal by `update`
-  stays lost until the next check in which every source of the scope answers.
-  When neither directory is known, the command uses no cache and prints nothing.
+  printed. The entry of a root that has no lockfile is removed; the `recommend`
+  entry of a project root (the recommendation state, see above) is removed when
+  that directory holds no `upskill.toml`. Before the command saves the file, it
+  reads the file again and applies only the entries of its own roots, preserving
+  entries saved before that read. An applying `update`, or another notice run
+  that proceeds without a lock, can still lose its save when it saves between
+  that read and the save of the command. A lost check is made again at the next
+  session start; a lost removal by `update` stays lost until the next check in
+  which every source of the scope answers. When neither directory is known, the
+  command uses no cache and prints nothing.
 - With `--quiet` it prints no line. The lookups and the cache update still run,
   and the set stays unreported, so a later run without `--quiet` prints it.
 
@@ -1524,6 +1568,38 @@ scope. Each scope has the following findings.
   is advisory. The scan lists unreadable paths in a separate advisory and
   continues scanning the other paths.
 
+After the scope reports and the `Support levels:` section, `doctor` prints notes
+about the configuration files. The notes are advisory and do not change the exit
+code. The `upskill.toml` of the current directory is the one that counts, as for
+`update --notice`: it is read when the current directory is not the home
+directory, and not read with `--global` alone. A malformed `upskill.toml` or a
+malformed global `config.toml` is not a note: it stops `doctor` with exit 1 and
+an error that names the file, before the scope reports. The notes are:
+
+- each key of `upskill.toml` or of the global `config.toml` that this version of
+  upskill does not read, written as a dotted path such as `future` or
+  `recommend.bundles[0].ref`;
+- each value in the top-level `clients` list of `upskill.toml` or of the global
+  `config.toml` that this version does not know (only `claude`, `copilot`,
+  `vscode` and `opencode` are known). upskill ignores the value, and a list with
+  no known value is empty, as `clients = []` is;
+- each value in the `clients` list of a `[[recommend.plugins]]` entry that this
+  version does not know (only `claude` and `copilot` are known), with the name
+  of the plugin. upskill ignores the value: an entry whose list has no known
+  client applies to no client;
+- each recommended bundle or client plugin of `upskill.toml` that this machine
+  lacks, with the command that adds it. `doctor` runs `claude plugin list` and
+  `copilot plugin list` live for this, with a limit of 60 seconds in total, and
+  does not use the cache of the notice. A missing CLI, a failed query or a
+  timeout gives no note for that plugin;
+- each `[[recommend.bundles]]` or `[[recommend.plugins]]` entry of
+  `upskill.toml` with a value that holds a control character, written as
+  `recommend.bundles[0]`. upskill skips such an entry, and `doctor` prints no
+  recommendation for it;
+- each old YAML config file that still exists in a reported scope:
+  `.upskill/config.yaml` in the project scope and
+  `~/.config/upskill/config.yaml` in the global scope.
+
 `doctor` also prints a note for each item that the lockfiles of both scopes
 record, `note: <kind> <name> is installed in both scopes`. The note does not
 change the exit code.
@@ -1556,6 +1632,18 @@ earlier layout arrays are empty for the project scope.
 `unreadable_earlier_layout` appears when the global scan could not inspect one
 or more paths. These path fields and the paths in `pending_files` are relative
 to the scope root and use forward slashes.
+
+At the top level, next to `scopes`, the document can also have these keys, each
+present only when it applies, in this order after `support`. `manifest` is an
+object with the keys `unknown_keys` (the dotted paths), `unknown_clients` (the
+unknown values of the top-level `clients` list), `unknown_plugin_clients`
+(objects with `plugin` and `client`), `invalid_entries` (such as
+`recommend.bundles[0]`) and `missing_recommendations` (objects with `id` and
+`command`), in this order; it is present when `doctor` read an `upskill.toml`.
+`config_unknown_keys` lists the unknown keys of the global `config.toml` and
+`config_unknown_clients` its unknown `clients` values; each is present when its
+list is not empty. `leftover_configs` lists the paths of the old YAML config
+files that still exist; it is present when the list is not empty.
 
 ```json
 {

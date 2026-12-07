@@ -884,6 +884,30 @@ rules, in order:
    notice run lock does not cover applying `update` or notice runs that proceed
    without a lock.
 
+Recommendations. Besides the scope roots, the command reads the `upskill.toml`
+of the current directory when that directory is not the home directory and the
+file exists; the root needs no lockfile, and no parent directory is searched.
+For each `[[recommend.bundles]]` entry that the global lockfile does not record,
+and each `[[recommend.plugins]]` entry that the client CLI does not list at user
+scope, it prints `upskill: this project recommends <entry>. Run "<command>".`
+once for each set (at every run with `--repeat`), and prints nothing for a
+malformed manifest, config or lockfile. Each value of the entry in the command
+is quoted for a POSIX shell when it needs it, and an entry in which a value
+holds a control character is skipped without output. Besides `scopes` and
+`release`, the cache file has the top-level object
+`"recommend": {<project root path>: <state>}`, with the fields
+`plugins_checked_at` (Unix time in seconds of the last plugin check; the check
+is due after 86 400 seconds, as for rule 1, and uses the 5-second limit of the
+run), `missing_plugins` (the plugin ids that check found missing) and `reported`
+(the ids that the last printed line reported). A plugin check that fails or
+times out keeps the cached state of that id, and a check in which no plugin gave
+an answer is not recorded. The state of a project root whose directory holds no
+`upskill.toml` is removed. On save, the plugin check fields come from the later
+check and `reported` from the saving run; a saving run that holds no state for
+the root removes the entry another run wrote, which the next run recomputes. The
+rule 3 statement that the state of a root without a lockfile is removed applies
+to `scopes` only.
+
 Every failure after argument parsing gives exit code 0; nothing is written to
 stderr. An interrupt (SIGINT) ends the command at once with exit code 0. During
 the lookups it prints nothing and writes no cache file. After the line was
@@ -892,17 +916,17 @@ next session. A temporary file `notice.json.<pid>.tmp` can remain in the cache
 directory. A failed installation of the signal handler is ignored. When no cache
 directory is known (neither an absolute `XDG_CACHE_HOME` nor the home
 directory), the command prints nothing. When the scope roots cannot be
-determined or a lockfile cannot be parsed, it prints no line for any root and
-changes no entry of a root that has a lockfile; the release check still runs,
-can print its line and saves its state. Only a root that is due has its lockfile
-read; when that lockfile cannot be parsed, the command prints no line for any
-root, also not the cached line of a root that is not due. A source that is not
-reachable adds no update, but the entries that earlier checks stored stay in
-`updates` (rule 1) and rule 2 counts them; a failed read or write of the cache
-file is ignored. When the cache directory cannot be written, nothing is stored,
-so the check runs and the line is printed at every session start. With
-`--quiet`, rule 1 and rule 3 apply, and rule 2 prints nothing and leaves
-`reported` unchanged.
+determined or a lockfile cannot be parsed, it prints no update line for any root
+and changes no entry of a root that has a lockfile; the recommendation lines and
+the release check still run, can print their lines and save their state. Only a
+root that is due has its lockfile read; when that lockfile cannot be parsed, the
+command prints no line for any root, also not the cached line of a root that is
+not due. A source that is not reachable adds no update, but the entries that
+earlier checks stored stay in `updates` (rule 1) and rule 2 counts them; a
+failed read or write of the cache file is ignored. When the cache directory
+cannot be written, nothing is stored, so the check runs and the line is printed
+at every session start. With `--quiet`, rule 1 and rule 3 apply, and rule 2
+prints nothing and leaves `reported` unchanged.
 
 An `update` that applies (not `--dry-run`, `--check` or `--notice`) and returns
 its report, with exit code 0, 1 or 130 (an interrupt), removes from `updates`
@@ -1197,14 +1221,14 @@ behaviour:
 - **Plugin clients.** The plugin step installs each plugin of a bundle only for
   the declared clients that the plugin selection selects (#743). For `add`, the
   plugin selection is the client selection: the client flags (`--claude`,
-  `--copilot`, `--vscode`, `--opencode`) or the `clients:` configuration, and
-  every client without either. `update` with a client flag or the `clients:`
-  configuration uses that selection. A bare `update` uses, for each bundle, the
-  `clients` of its own lockfile record, and every client when the record has
-  none. A bundle without a record, for example one that a new `requires:`
-  reaches, gets the union of the `clients` of the source's bundle records, or
-  every client when one of them has none. The same selection limits the plugin
-  preview of `update` and its repair of a missing or skipped plugin (ADR-0008).
+  `--copilot`, `--vscode`, `--opencode`) or the `clients` setting, and every
+  client without either. `update` with a client flag or the `clients` setting
+  uses that selection. A bare `update` uses, for each bundle, the `clients` of
+  its own lockfile record, and every client when the record has none. A bundle
+  without a record, for example one that a new `requires:` reaches, gets the
+  union of the `clients` of the source's bundle records, or every client when
+  one of them has none. The same selection limits the plugin preview of `update`
+  and its repair of a missing or skipped plugin (ADR-0008).
 - **opencode plugins.** For a `module` plugin, opencode 2.1.4 writes the exact
   argument to the `plugins` array of the global config in both scopes, including
   any `@version` suffix. The file is `$XDG_CONFIG_HOME/opencode/opencode.json`
@@ -1746,9 +1770,9 @@ bundle source schema.
 
 Bundle entries also have an optional `clients` array, for example
 `"clients": ["claude"]`, recording the plugin selection of the install (§2.6):
-the client flags or the `clients:` configuration. Absent or empty means every
-client; an empty list is omitted on write. Each run that installs the bundle
-writes it; a bare `update` writes the selection that it read from the record.
+the client flags or the `clients` setting. Absent or empty means every client;
+an empty list is omitted on write. Each run that installs the bundle writes it;
+a bare `update` writes the selection that it read from the record.
 
 `.upskill-lock.json` records what was installed, from where, at what resolved
 git ref, with what content hashes. Both locations use the same schema. A save

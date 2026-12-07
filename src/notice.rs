@@ -38,6 +38,15 @@
 //!   notice run writes its own state of the root, so the removed entries come
 //!   back until the next check in which every source of the scope answers.
 //!
+//! The recommendations of a project (`upskill.toml`) have their own state in
+//! the `recommend` map, keyed by project root like `scopes`: the time of the
+//! last plugin presence check, the plugin ids that check found missing, and the
+//! ids that the last printed recommendation reported. [`merge_recommend`]
+//! applies that state of a root on save: the plugin check fields come from the
+//! later check, `reported` from the saving run. A saving run whose state lacks
+//! the root removes the root's entry, which can erase the entry that another
+//! run just wrote; the next run recomputes it.
+//!
 //! Besides the per-root checks, a run looks up the latest upskill release (see
 //! [`refresh_release`]): one `git ls-remote --tags` of the upskill repository
 //! at most once in 24 hours, limited to 3 seconds, skipped when
@@ -56,6 +65,7 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::pipeline::{ScopedCheck, SourceStatus, UpdateReport, UpdateStatus};
+use crate::recommend::Missing;
 use crate::release::Version;
 use crate::scope::Scope;
 
@@ -225,11 +235,29 @@ pub struct ReleaseState {
     pub reported: Option<String>,
 }
 
-/// The cache file: scope root path to state, and the release check state.
+/// State of the recommendations of one project root in the cache file.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RecommendState {
+    /// Unix time in seconds of the last plugin presence check.
+    pub plugins_checked_at: u64,
+    /// The ids (`plugin:<client>:<name>`) that the last plugin check found
+    /// missing, sorted. Bundle misses are not cached: they are computed at
+    /// every run.
+    pub missing_plugins: Vec<String>,
+    /// The ids that the last printed recommendation reported, sorted.
+    pub reported: Vec<String>,
+}
+
+/// The cache file: scope root path to state, the recommendation state by
+/// project root (the `recommend` map; [`merge_recommend`] merges it on save),
+/// and the release check state.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct NoticeCache {
     pub scopes: BTreeMap<String, ScopeState>,
+    /// Recommendation state by project root, keyed like `scopes`.
+    pub recommend: BTreeMap<String, RecommendState>,
     pub release: ReleaseState,
 }
 
@@ -533,9 +561,143 @@ pub fn mark_current_in_file(path: &Path, root: &Path, current: &[String]) {
     }
 }
 
-/// Remove each state whose root path `has_lockfile` rejects.
-pub fn prune(cache: &mut NoticeCache, has_lockfile: impl Fn(&Path) -> bool) {
+/// Remove each scope state whose root path `has_lockfile` rejects, and each
+/// recommendation state whose root path `has_manifest` rejects.
+pub fn prune(
+    cache: &mut NoticeCache,
+    has_lockfile: impl Fn(&Path) -> bool,
+    has_manifest: impl Fn(&Path) -> bool,
+) {
     cache.scopes.retain(|root, _| has_lockfile(Path::new(root)));
+    cache
+        .recommend
+        .retain(|root, _| has_manifest(Path::new(root)));
+}
+
+/// True when the plugin presence check of `root` is due: no state, the period
+/// has passed, or the clock is earlier than the recorded time.
+pub fn needs_plugin_check(cache: &NoticeCache, root: &Path, now: u64) -> bool {
+    match cache.recommend.get(&key(root)) {
+        None => true,
+        Some(state) => {
+            state.plugins_checked_at > now || now - state.plugins_checked_at >= NETWORK_PERIOD_SECS
+        }
+    }
+}
+
+/// The plugin ids that the last plugin check of `root` found missing.
+pub fn cached_missing_plugins(cache: &NoticeCache, root: &Path) -> Vec<String> {
+    cache
+        .recommend
+        .get(&key(root))
+        .map(|state| state.missing_plugins.clone())
+        .unwrap_or_default()
+}
+
+/// Store the result of a plugin check: the time and the missing ids, sorted.
+pub fn record_plugin_check(
+    cache: &mut NoticeCache,
+    root: &Path,
+    mut missing_ids: Vec<String>,
+    now: u64,
+) {
+    missing_ids.sort();
+    missing_ids.dedup();
+    let state = cache.recommend.entry(key(root)).or_default();
+    state.plugins_checked_at = now;
+    state.missing_plugins = missing_ids;
+}
+
+/// The result of one plugin presence check.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PluginProbe {
+    Present,
+    Missing,
+    /// The CLI failed or timed out: the answer is unknown.
+    Unknown,
+    /// The client CLI is not installed.
+    CliNotFound,
+}
+
+/// True when at least one result of a plugin check is an answer: a check
+/// whose results are all `Unknown` (the deadline passed, or every CLI failed)
+/// did not run, and is not recorded, so the next run tries again.
+pub fn plugin_check_answered(results: &[(String, PluginProbe)]) -> bool {
+    results
+        .iter()
+        .any(|(_, probe)| *probe != PluginProbe::Unknown)
+}
+
+/// The ids to cache after a plugin check, from the previously cached ids and
+/// the result for each target id. `Missing` is cached. `Unknown` keeps the
+/// previous state of the id (cached if it was, absent if it was not).
+/// `Present` and `CliNotFound` drop the id, as does an id without a result.
+pub fn plugin_ids_after_check(
+    previous: &[String],
+    results: &[(String, PluginProbe)],
+) -> Vec<String> {
+    results
+        .iter()
+        .filter(|(id, probe)| match probe {
+            PluginProbe::Missing => true,
+            PluginProbe::Unknown => previous.contains(id),
+            PluginProbe::Present | PluginProbe::CliNotFound => false,
+        })
+        .map(|(id, _)| id.clone())
+        .collect()
+}
+
+/// Apply the recommendation state of `root` in `mine` to `fresh`. The plugin
+/// check fields come from the state with the later check, `mine` when equal;
+/// `reported` comes from `mine`. A `mine` without the root removes it.
+pub fn merge_recommend(fresh: &mut NoticeCache, mine: &NoticeCache, root: &Path) {
+    let Some(state) = mine.recommend.get(&key(root)) else {
+        fresh.recommend.remove(&key(root));
+        return;
+    };
+    let merged = match fresh.recommend.get(&key(root)) {
+        Some(current) if current.plugins_checked_at > state.plugins_checked_at => RecommendState {
+            reported: state.reported.clone(),
+            ..current.clone()
+        },
+        _ => state.clone(),
+    };
+    fresh.recommend.insert(key(root), merged);
+}
+
+/// The lines to print for the missing recommended entries of `root`. Returns
+/// no line when `missing` is empty (and clears `reported`), and when the
+/// sorted ids equal `reported` and `repeat` is false. Otherwise sets
+/// `reported` and returns one line for each entry.
+pub fn decide_recommend(
+    cache: &mut NoticeCache,
+    root: &Path,
+    missing: &[Missing],
+    repeat: bool,
+) -> Vec<String> {
+    if missing.is_empty() {
+        if let Some(state) = cache.recommend.get_mut(&key(root)) {
+            state.reported.clear();
+        }
+        return Vec::new();
+    }
+    let mut ids: Vec<String> = missing.iter().map(|m| m.id.clone()).collect();
+    ids.sort();
+    ids.dedup();
+    let state = cache.recommend.entry(key(root)).or_default();
+    if state.reported == ids && !repeat {
+        return Vec::new();
+    }
+    state.reported = ids;
+    missing
+        .iter()
+        .map(|m| {
+            format!(
+                "upskill: this project recommends {}. Run \"{}\".",
+                m.label, m.command
+            )
+        })
+        .collect()
 }
 
 /// Remove from `updates` and `reported` of `root` each entry whose
@@ -1502,7 +1664,7 @@ mod tests {
     #[test]
     fn prune_drops_the_roots_that_the_predicate_rejects() {
         let mut cache = cache_of(&[(&root(), &["skill:a@c1"]), (&other_root(), &[])]);
-        prune(&mut cache, |r| r == other_root());
+        prune(&mut cache, |r| r == other_root(), |_| false);
         assert_eq!(cache, cache_of(&[(&other_root(), &[])]));
     }
 
@@ -1744,5 +1906,184 @@ mod tests {
         record_release(&mut tie, ver(0, 9, 6), 2_000);
         let merged = merge_roots(fresh, &tie, &[], &[]);
         assert_eq!(merged.release.latest.as_deref(), Some("0.9.6"));
+    }
+
+    fn recommend_state(checked_at: u64, missing: &[&str], reported: &[&str]) -> RecommendState {
+        RecommendState {
+            plugins_checked_at: checked_at,
+            missing_plugins: set(missing),
+            reported: set(reported),
+        }
+    }
+
+    fn cache_with(state: Option<RecommendState>) -> NoticeCache {
+        let mut cache = NoticeCache::default();
+        if let Some(state) = state {
+            cache.recommend.insert(key(&root()), state);
+        }
+        cache
+    }
+
+    #[test]
+    fn merge_recommend_keeps_the_later_plugin_check_and_my_reported() {
+        let mut fresh = cache_with(Some(recommend_state(200, &["plugin:claude:b"], &["old"])));
+        let mine = cache_with(Some(recommend_state(100, &["plugin:claude:a"], &["mine"])));
+        merge_recommend(&mut fresh, &mine, &root());
+        assert_eq!(
+            fresh.recommend[&key(&root())],
+            recommend_state(200, &["plugin:claude:b"], &["mine"])
+        );
+    }
+
+    #[test]
+    fn merge_recommend_takes_my_state_when_my_check_is_not_older() {
+        let mut fresh = cache_with(Some(recommend_state(100, &["plugin:claude:b"], &["old"])));
+        let mine = cache_with(Some(recommend_state(100, &["plugin:claude:a"], &["mine"])));
+        merge_recommend(&mut fresh, &mine, &root());
+        assert_eq!(
+            fresh.recommend[&key(&root())],
+            recommend_state(100, &["plugin:claude:a"], &["mine"])
+        );
+    }
+
+    #[test]
+    fn merge_recommend_inserts_into_a_cache_without_the_root() {
+        let mut fresh = cache_with(None);
+        let mine = cache_with(Some(recommend_state(100, &[], &["mine"])));
+        merge_recommend(&mut fresh, &mine, &root());
+        assert_eq!(
+            fresh.recommend[&key(&root())],
+            recommend_state(100, &[], &["mine"])
+        );
+    }
+
+    #[test]
+    fn merge_recommend_removes_the_root_that_mine_lacks() {
+        let mut fresh = cache_with(Some(recommend_state(100, &[], &["old"])));
+        merge_recommend(&mut fresh, &cache_with(None), &root());
+        assert!(fresh.recommend.is_empty());
+    }
+
+    fn missing(id: &str) -> Missing {
+        Missing {
+            id: id.into(),
+            label: format!("label {id}"),
+            command: format!("cmd {id}"),
+        }
+    }
+
+    #[test]
+    fn recommend_prints_once() {
+        let mut cache = NoticeCache::default();
+        let m = [missing("bundle:a#b")];
+        let lines = decide_recommend(&mut cache, &root(), &m, false);
+        assert_eq!(
+            lines,
+            vec!["upskill: this project recommends label bundle:a#b. Run \"cmd bundle:a#b\"."]
+        );
+        assert!(decide_recommend(&mut cache, &root(), &m, false).is_empty());
+    }
+
+    #[test]
+    fn recommend_prints_again_when_set_changes() {
+        let mut cache = NoticeCache::default();
+        decide_recommend(&mut cache, &root(), &[missing("a")], false);
+        let lines = decide_recommend(&mut cache, &root(), &[missing("a"), missing("b")], false);
+        assert_eq!(
+            lines,
+            vec![
+                "upskill: this project recommends label a. Run \"cmd a\".",
+                "upskill: this project recommends label b. Run \"cmd b\"."
+            ]
+        );
+    }
+
+    #[test]
+    fn recommend_repeat_prints_every_time() {
+        let mut cache = NoticeCache::default();
+        let m = [missing("a")];
+        let line = "upskill: this project recommends label a. Run \"cmd a\".";
+        assert_eq!(decide_recommend(&mut cache, &root(), &m, true), vec![line]);
+        assert_eq!(decide_recommend(&mut cache, &root(), &m, true), vec![line]);
+    }
+
+    #[test]
+    fn recommend_empty_clears_reported() {
+        let mut cache = NoticeCache::default();
+        let m = [missing("a")];
+        decide_recommend(&mut cache, &root(), &m, false);
+        assert!(decide_recommend(&mut cache, &root(), &[], false).is_empty());
+        assert!(cache.recommend[&key(&root())].reported.is_empty());
+        assert_eq!(
+            decide_recommend(&mut cache, &root(), &m, false),
+            vec!["upskill: this project recommends label a. Run \"cmd a\"."]
+        );
+    }
+
+    #[test]
+    fn plugin_check_due_after_period_or_clock_back() {
+        let mut cache = NoticeCache::default();
+        assert!(needs_plugin_check(&cache, &root(), 1000));
+        record_plugin_check(&mut cache, &root(), vec!["b".into(), "a".into()], 1000);
+        assert_eq!(cache.recommend[&key(&root())].missing_plugins, ["a", "b"]);
+        assert!(!needs_plugin_check(
+            &cache,
+            &root(),
+            1000 + NETWORK_PERIOD_SECS - 1
+        ));
+        assert!(needs_plugin_check(
+            &cache,
+            &root(),
+            1000 + NETWORK_PERIOD_SECS
+        ));
+        assert!(needs_plugin_check(&cache, &root(), 999));
+    }
+
+    #[test]
+    fn prune_removes_recommend_roots_without_a_manifest() {
+        let mut cache = NoticeCache::default();
+        record_plugin_check(&mut cache, &root(), vec![], 1);
+        prune(&mut cache, |_| true, |_| false);
+        assert!(cache.recommend.is_empty());
+    }
+
+    #[test]
+    fn a_plugin_check_with_only_unknown_results_is_not_an_answer() {
+        let unknown = ("plugin:claude:a".to_string(), PluginProbe::Unknown);
+        assert!(!plugin_check_answered(&[]));
+        assert!(!plugin_check_answered(&[unknown.clone(), unknown.clone()]));
+        for probe in [
+            PluginProbe::Present,
+            PluginProbe::Missing,
+            PluginProbe::CliNotFound,
+        ] {
+            assert!(plugin_check_answered(&[
+                unknown.clone(),
+                ("plugin:claude:b".to_string(), probe)
+            ]));
+            assert!(plugin_check_answered(&[
+                ("plugin:claude:b".to_string(), probe),
+                unknown.clone()
+            ]));
+        }
+    }
+
+    #[test]
+    fn failed_plugin_check_keeps_cached_id_and_not_found_drops_it() {
+        let previous = vec![
+            "plugin:claude:a".to_string(),
+            "plugin:copilot:a".to_string(),
+        ];
+        let results = vec![
+            ("plugin:claude:a".to_string(), PluginProbe::Unknown),
+            ("plugin:copilot:a".to_string(), PluginProbe::CliNotFound),
+            ("plugin:claude:b".to_string(), PluginProbe::Unknown),
+            ("plugin:claude:c".to_string(), PluginProbe::Missing),
+            ("plugin:claude:d".to_string(), PluginProbe::Present),
+        ];
+        assert_eq!(
+            plugin_ids_after_check(&previous, &results),
+            ["plugin:claude:a", "plugin:claude:c"]
+        );
     }
 }

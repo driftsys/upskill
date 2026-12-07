@@ -291,15 +291,70 @@ fn client_flags(claude: bool, copilot: bool, vscode: bool, opencode: bool) -> Ve
 /// Resolve the effective client selection from per-invocation flags and the
 /// merged (global + project) config. Precedence: flags > config > all.
 ///
-/// `project_root` is the directory whose `.upskill/config.yaml` is read as the
+/// `project_root` is the directory whose `upskill.toml` is read as the
 /// project layer — `None` for a global-scoped operation, so a `--global`
 /// install is not steered by the unrelated project the shell happens to be in.
+/// A config file that cannot be read or parsed is an error. With `dry_run`, an
+/// old YAML config file that a real run would migrate is read in memory.
 fn resolve_selection(
     flag_clients: &[SelectedClient],
     project_root: Option<&std::path::Path>,
-) -> ClientSelection {
-    let config = config::load_config(home_dir().as_deref(), project_root).unwrap_or_default();
-    config::resolve_client_selection(flag_clients, &config)
+    dry_run: bool,
+) -> anyhow::Result<ClientSelection> {
+    let config = if dry_run {
+        config::migrate::load_config_previewing(home_dir().as_deref(), project_root)?
+    } else {
+        config::load_config(home_dir().as_deref(), project_root)?
+    };
+    Ok(config::resolve_client_selection(flag_clients, &config))
+}
+
+/// Convert the old YAML config files for the scope of an `add` or `update`
+/// and print one stderr line for each file looked at. An error is printed and
+/// returned as the exit code.
+fn migrate_configs(is_global: bool, dry_run: bool) -> Result<(), i32> {
+    use config::migrate::Migration;
+    let home = home_dir();
+    let project_root = project_config_root(is_global);
+    let done = match config::migrate::migrate_yaml_configs(home.as_deref(), project_root, dry_run) {
+        Ok(done) => done,
+        Err(err) => {
+            print_error_chain(&err);
+            return Err(EXIT_ERROR);
+        }
+    };
+    let shown = |path: &std::path::Path| -> String {
+        if let Some(root) = project_root {
+            if let Ok(rel) = path.strip_prefix(root) {
+                return rel.display().to_string();
+            }
+        }
+        if let Some(home) = &home {
+            if let Ok(rel) = path.strip_prefix(home) {
+                return format!("~/{}", rel.display());
+            }
+        }
+        path.display().to_string()
+    };
+    for migration in done {
+        match migration {
+            Migration::Migrated { from, to } => {
+                eprintln!("migrated {} to {}", shown(&from), shown(&to));
+            }
+            Migration::WouldMigrate { from, to } => {
+                eprintln!("would migrate {} to {}", shown(&from), shown(&to));
+            }
+            Migration::BothExist { old, new } => {
+                eprintln!(
+                    "{} {} is no longer read; move its keys to {}",
+                    style::warn("warning:"),
+                    shown(&old),
+                    shown(&new)
+                );
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The project-config root for a scope: the current directory unless the
@@ -355,7 +410,17 @@ fn run_add(args: AddArgs) -> i32 {
 
     let is_global = at.scope == Scope::Global;
 
-    let selection = resolve_selection(&flag_clients, project_config_root(is_global));
+    if let Err(code) = migrate_configs(is_global, false) {
+        return code;
+    }
+    let selection = match resolve_selection(&flag_clients, project_config_root(is_global), false) {
+        Ok(selection) => selection,
+        Err(err) => {
+            print_error_chain(&err);
+            return EXIT_ERROR;
+        }
+    };
+
     let options = upskill::pipeline::AddOptions {
         force,
         overwrite: force,
@@ -1224,7 +1289,17 @@ fn run_update(args: UpdateArgs) -> i32 {
 
     let plugin_scope = PluginScope::of(at.scope);
     let is_global = at.scope == Scope::Global;
-    let selection = resolve_selection(&flag_clients, project_config_root(is_global));
+    if let Err(code) = migrate_configs(is_global, dry_run) {
+        return code;
+    }
+    let selection = match resolve_selection(&flag_clients, project_config_root(is_global), dry_run)
+    {
+        Ok(selection) => selection,
+        Err(err) => {
+            print_error_chain(&err);
+            return EXIT_ERROR;
+        }
+    };
 
     print_scope_line(&at);
 
@@ -1382,8 +1457,9 @@ fn notice_lines(repeat: bool) -> Option<()> {
         .filter(|at| notice::needs_check(&cache, &at.root, now))
         .cloned()
         .collect();
+    let mut deadline: Option<Instant> = None;
     if !due.is_empty() {
-        let deadline = Instant::now() + NOTICE_TIME_LIMIT;
+        let deadline = *deadline.insert(Instant::now() + NOTICE_TIME_LIMIT);
         match check_scopes(&due, &[], deadline, &mut GitRemote) {
             Ok(checks) => {
                 for check in checks {
@@ -1410,6 +1486,12 @@ fn notice_lines(repeat: bool) -> Option<()> {
             }
         }
     }
+    let recommend_root = recommend_project_root();
+    if let Some(root) = &recommend_root {
+        for line in recommend_lines(&mut cache, root, repeat, now, &mut deadline) {
+            let _ = writeln!(std::io::stdout().lock(), "{line}");
+        }
+    }
     notice::refresh_release(&mut cache, now);
     let release_line = if style::is_quiet() {
         None
@@ -1428,11 +1510,118 @@ fn notice_lines(repeat: bool) -> Option<()> {
     let fresh = notice::NoticeCache::load(&cache_path);
     let checked: Vec<PathBuf> = due.iter().map(|at| at.root.clone()).collect();
     let mut merged = notice::merge_roots(fresh.clone(), &cache, &handled, &checked);
-    notice::prune(&mut merged, has_lockfile);
+    if let Some(root) = &recommend_root {
+        notice::merge_recommend(&mut merged, &cache, root);
+    }
+    notice::prune(&mut merged, has_lockfile, has_manifest);
     if merged != fresh {
         let _ = merged.save(&cache_path);
     }
     Some(())
+}
+
+/// The project root whose manifest the notice reads: the current directory,
+/// when it is not the home directory and holds an `upskill.toml`. It needs no
+/// lockfile, and no parent directory is searched.
+fn recommend_project_root() -> Option<PathBuf> {
+    let project = scope_root(Scope::Project).ok()?.root;
+    if let Ok(global) = scope_root(Scope::Global) {
+        if same_directory(&project, &global.root) {
+            return None;
+        }
+    }
+    has_manifest(&project).then_some(project)
+}
+
+/// The recommendation lines of the manifest in `root`, and the cache change
+/// that goes with them. Bundle misses come from the global lockfile at every
+/// run. The plugin checks run when due, share the notice deadline, and cache
+/// only the ids of the missing plugins; a failed or timed-out check keeps the
+/// earlier result of that plugin, and a check that gave no answer at all is not
+/// recorded, so that the next run tries again. A malformed manifest or config, or an
+/// unreadable lockfile, gives no line.
+fn recommend_lines(
+    cache: &mut notice::NoticeCache,
+    root: &std::path::Path,
+    repeat: bool,
+    now: u64,
+    deadline: &mut Option<Instant>,
+) -> Vec<String> {
+    use upskill::plugin::{
+        check_claude_plugin_installed_until, check_copilot_plugin_installed_until,
+    };
+    use upskill::recommend::{PluginClient, missing_bundles, missing_plugins, plugin_targets};
+    let global_root = scope_root(Scope::Global).ok().map(|at| at.root);
+    let Ok(Some(manifest)) = upskill::manifest::load_manifest(root) else {
+        return Vec::new();
+    };
+    let Ok(config) = config::load_config(global_root.as_deref(), Some(root)) else {
+        return Vec::new();
+    };
+    let lock = match &global_root {
+        Some(global) => match upskill::lockfile::Lockfile::load(global) {
+            Ok(lock) => Some(lock),
+            Err(_) => return Vec::new(),
+        },
+        None => None,
+    };
+    let mut missing = missing_bundles(&manifest.recommend, lock.as_ref());
+    let targets = plugin_targets(&manifest.recommend, &config.clients);
+    if !targets.is_empty() {
+        if notice::needs_plugin_check(cache, root, now) {
+            let limit = *deadline.get_or_insert_with(|| Instant::now() + NOTICE_TIME_LIMIT);
+            let results: Vec<(String, notice::PluginProbe)> = targets
+                .iter()
+                .map(|(client, plugin)| {
+                    let result = match client {
+                        PluginClient::Claude => check_claude_plugin_installed_until(
+                            &plugin.name,
+                            PluginScope::User,
+                            limit,
+                        ),
+                        PluginClient::Copilot => {
+                            check_copilot_plugin_installed_until(&plugin.name, limit)
+                        }
+                    };
+                    let probe = if result.is_installed() {
+                        notice::PluginProbe::Present
+                    } else if result.is_not_installed() {
+                        notice::PluginProbe::Missing
+                    } else if result.is_cli_not_found() {
+                        notice::PluginProbe::CliNotFound
+                    } else {
+                        notice::PluginProbe::Unknown
+                    };
+                    (upskill::recommend::plugin_id(*client, plugin), probe)
+                })
+                .collect();
+            if notice::plugin_check_answered(&results) {
+                let previous = notice::cached_missing_plugins(cache, root);
+                notice::record_plugin_check(
+                    cache,
+                    root,
+                    notice::plugin_ids_after_check(&previous, &results),
+                    now,
+                );
+            }
+        }
+        let cached = notice::cached_missing_plugins(cache, root);
+        // An id whose entry left the manifest finds no target and drops out.
+        missing.extend(
+            missing_plugins(&targets, |_, _| Some(false))
+                .into_iter()
+                .filter(|m| cached.contains(&m.id)),
+        );
+    }
+    if style::is_quiet() {
+        return Vec::new();
+    }
+    notice::decide_recommend(cache, root, &missing, repeat)
+}
+
+/// True when the directory `root` holds an `upskill.toml`.
+fn has_manifest(root: &std::path::Path) -> bool {
+    root.join(upskill::manifest::MANIFEST_FILE_NAME).is_file()
 }
 
 /// True when the directory `root` holds a lockfile.
@@ -2172,12 +2361,40 @@ fn run_doctor(global: bool, project: bool, json: bool) -> i32 {
         }
     };
 
+    let manifest_report = if global && !project {
+        None
+    } else {
+        match doctor_manifest() {
+            Ok(report) => report,
+            Err(err) => {
+                print_error_chain(&err);
+                return EXIT_ERROR;
+            }
+        }
+    };
+    // A malformed global `config.toml` fails here as it fails `add`, `update`,
+    // `search` and `index`.
+    if let Some(global) = scope_root(Scope::Global).ok().map(|at| at.root) {
+        if let Err(err) = config::load_config(Some(&global), None) {
+            print_error_chain(&err);
+            return EXIT_ERROR;
+        }
+    }
+    let config_report = doctor_config();
+
     match doctor_scopes(&roots) {
         Ok(report) => {
             if json {
-                print_doctor_json(&report);
+                print_doctor_json(
+                    &report,
+                    manifest_report.as_ref(),
+                    &config_report,
+                    &doctor_leftover_configs(&roots),
+                );
             } else {
                 print_doctor_scopes(&report);
+                print_doctor_manifest(manifest_report.as_ref(), &config_report);
+                print_doctor_leftover_configs(&roots);
             }
             if report.is_clean() {
                 EXIT_SUCCESS
@@ -2192,14 +2409,275 @@ fn run_doctor(global: bool, project: bool, json: bool) -> i32 {
     }
 }
 
-fn print_doctor_json(report: &DoctorScopes) {
+/// What `doctor` reports about the `upskill.toml` of the project.
+struct DoctorManifest {
+    path: PathBuf,
+    unknown_keys: Vec<String>,
+    /// The unknown values of the top-level `clients` list.
+    unknown_clients: Vec<String>,
+    /// (plugin name, value) of each unknown value in a plugin `clients` list.
+    unknown_plugin_clients: Vec<(String, String)>,
+    /// The entries that upskill skips because a value holds a control
+    /// character, such as `recommend.bundles[0]`.
+    invalid_entries: Vec<String>,
+    missing: Vec<upskill::recommend::Missing>,
+}
+
+/// What `doctor` reports about the global `config.toml`.
+struct DoctorConfig {
+    path: PathBuf,
+    unknown_keys: Vec<String>,
+    unknown_clients: Vec<String>,
+}
+
+/// The path of the global `config.toml` with its unknown keys and unknown
+/// `clients` values. An unreadable or malformed file gives none here;
+/// `load_config` names it in an error.
+fn doctor_config() -> DoctorConfig {
+    let path = scope_root(Scope::Global)
+        .map(|at| at.root.join(config::GLOBAL_CONFIG_PATH))
+        .unwrap_or_default();
+    let text = std::fs::read_to_string(&path).unwrap_or_default();
+    DoctorConfig {
+        unknown_keys: config::config_unknown_keys(&text),
+        unknown_clients: upskill::manifest::manifest_unknown_clients(&text),
+        path,
+    }
+}
+
+/// Read the manifest of the project root of the notice, list its unknown keys
+/// and compute the recommendations that this machine lacks. The plugin CLIs
+/// run live, with a limit of 60 seconds. `Ok(None)` without a manifest; an
+/// error for a malformed manifest or config.
+fn doctor_manifest() -> anyhow::Result<Option<DoctorManifest>> {
+    use upskill::plugin::{
+        check_claude_plugin_installed_until, check_copilot_plugin_installed_until,
+    };
+    use upskill::recommend::{PluginClient, missing_bundles, missing_plugins, plugin_targets};
+    let Some(root) = recommend_project_root() else {
+        return Ok(None);
+    };
+    let Some(manifest) = upskill::manifest::load_manifest(&root)? else {
+        return Ok(None);
+    };
+    let path = root.join(upskill::manifest::MANIFEST_FILE_NAME);
+    let text = std::fs::read_to_string(&path).unwrap_or_default();
+    let unknown_keys = upskill::manifest::manifest_unknown_keys(&text);
+    let unknown_clients = upskill::manifest::manifest_unknown_clients(&text);
+    let unknown_plugin_clients = upskill::manifest::manifest_unknown_plugin_clients(&text);
+    let global_root = scope_root(Scope::Global).ok().map(|at| at.root);
+    let config = config::load_config(global_root.as_deref(), Some(&root))?;
+    let lock = global_root
+        .as_deref()
+        .and_then(|global| upskill::lockfile::Lockfile::load(global).ok());
+    let mut missing = if global_root.is_some() && lock.is_none() {
+        Vec::new()
+    } else {
+        missing_bundles(&manifest.recommend, lock.as_ref())
+    };
+    let targets = plugin_targets(&manifest.recommend, &config.clients);
+    let limit = Instant::now() + Duration::from_secs(60);
+    missing.extend(missing_plugins(&targets, |client, name| {
+        let result = match client {
+            PluginClient::Claude => {
+                check_claude_plugin_installed_until(name, PluginScope::User, limit)
+            }
+            PluginClient::Copilot => check_copilot_plugin_installed_until(name, limit),
+        };
+        if result.is_installed() {
+            Some(true)
+        } else if result.is_not_installed() {
+            Some(false)
+        } else {
+            None
+        }
+    }));
+    Ok(Some(DoctorManifest {
+        path,
+        unknown_keys,
+        unknown_clients,
+        unknown_plugin_clients,
+        invalid_entries: upskill::recommend::invalid_entries(&manifest.recommend),
+        missing,
+    }))
+}
+
+/// Informational lines for the manifest and the global config. They do not
+/// change the exit code.
+fn print_doctor_manifest(manifest: Option<&DoctorManifest>, config: &DoctorConfig) {
     if style::is_quiet() {
         return;
     }
-    // serde_json::to_string_pretty cannot fail for owned data — every
-    // field on DoctorScopes derives Serialize and contains no maps with
-    // non-string keys. unwrap is safe.
-    println!("{}", serde_json::to_string_pretty(report).unwrap());
+    if let Some(m) = manifest {
+        if !m.unknown_keys.is_empty()
+            || !m.unknown_clients.is_empty()
+            || !m.unknown_plugin_clients.is_empty()
+            || !m.invalid_entries.is_empty()
+            || !m.missing.is_empty()
+        {
+            println!();
+        }
+        for key in &m.unknown_keys {
+            println!(
+                "{} {} has the unknown key `{key}`, which this upskill ignores",
+                style::dim("note:"),
+                m.path.display()
+            );
+        }
+        for client in &m.unknown_clients {
+            println!(
+                "{} {} has the unknown client `{client}` in `clients`, which this upskill ignores",
+                style::dim("note:"),
+                m.path.display()
+            );
+        }
+        for (plugin, client) in &m.unknown_plugin_clients {
+            println!(
+                "{} {} has the unknown client `{client}` for the plugin `{plugin}`, which this upskill ignores",
+                style::dim("note:"),
+                m.path.display()
+            );
+        }
+        for entry in &m.invalid_entries {
+            println!(
+                "{} {} has an invalid entry `{entry}`: a value holds a control character, so this upskill skips the entry",
+                style::dim("note:"),
+                m.path.display()
+            );
+        }
+        for item in &m.missing {
+            println!(
+                "{} {} recommends {}: run \"{}\"",
+                style::dim("note:"),
+                m.path.display(),
+                item.label,
+                item.command
+            );
+        }
+    }
+    if !config.unknown_keys.is_empty() || !config.unknown_clients.is_empty() {
+        println!();
+        for key in &config.unknown_keys {
+            println!(
+                "{} {} has the unknown key `{key}`, which this upskill ignores",
+                style::dim("note:"),
+                config.path.display()
+            );
+        }
+        for client in &config.unknown_clients {
+            println!(
+                "{} {} has the unknown client `{client}` in `clients`, which this upskill ignores",
+                style::dim("note:"),
+                config.path.display()
+            );
+        }
+    }
+}
+
+/// The old YAML config files that still exist.
+fn doctor_leftover_configs(roots: &[ScopeRoot]) -> Vec<PathBuf> {
+    let root_of = |scope: Scope| {
+        roots
+            .iter()
+            .find(|r| r.scope == scope)
+            .map(|r| r.root.as_path())
+    };
+    config::migrate::leftover_yaml_configs(root_of(Scope::Global), root_of(Scope::Project))
+}
+
+/// Advisory lines for old YAML config files that still exist. They do not
+/// change the exit code.
+fn print_doctor_leftover_configs(roots: &[ScopeRoot]) {
+    if style::is_quiet() {
+        return;
+    }
+    let leftovers = doctor_leftover_configs(roots);
+    if leftovers.is_empty() {
+        return;
+    }
+    println!();
+    for path in leftovers {
+        println!(
+            "{} {} is no longer read; `upskill update` migrates it, or delete it when its replacement exists",
+            style::dim("note:"),
+            path.display()
+        );
+    }
+}
+
+/// The `doctor --json` document: the scope report with the optional notes
+/// after it. The keys follow the field order, which commands.md documents.
+#[derive(serde::Serialize)]
+struct DoctorJson<'a> {
+    #[serde(flatten)]
+    report: &'a DoctorScopes,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    manifest: Option<ManifestJson<'a>>,
+    #[serde(skip_serializing_if = "<[String]>::is_empty")]
+    config_unknown_keys: &'a [String],
+    #[serde(skip_serializing_if = "<[String]>::is_empty")]
+    config_unknown_clients: &'a [String],
+    #[serde(skip_serializing_if = "<[PathBuf]>::is_empty")]
+    leftover_configs: &'a [PathBuf],
+}
+
+#[derive(serde::Serialize)]
+struct ManifestJson<'a> {
+    unknown_keys: &'a [String],
+    unknown_clients: &'a [String],
+    unknown_plugin_clients: Vec<UnknownPluginClientJson<'a>>,
+    invalid_entries: &'a [String],
+    missing_recommendations: Vec<MissingJson<'a>>,
+}
+
+#[derive(serde::Serialize)]
+struct UnknownPluginClientJson<'a> {
+    plugin: &'a str,
+    client: &'a str,
+}
+
+#[derive(serde::Serialize)]
+struct MissingJson<'a> {
+    id: &'a str,
+    command: &'a str,
+}
+
+fn print_doctor_json(
+    report: &DoctorScopes,
+    manifest: Option<&DoctorManifest>,
+    config: &DoctorConfig,
+    leftovers: &[PathBuf],
+) {
+    if style::is_quiet() {
+        return;
+    }
+    let doc = DoctorJson {
+        report,
+        manifest: manifest.map(|m| ManifestJson {
+            unknown_keys: &m.unknown_keys,
+            unknown_clients: &m.unknown_clients,
+            unknown_plugin_clients: m
+                .unknown_plugin_clients
+                .iter()
+                .map(|(plugin, client)| UnknownPluginClientJson { plugin, client })
+                .collect(),
+            invalid_entries: &m.invalid_entries,
+            missing_recommendations: m
+                .missing
+                .iter()
+                .map(|i| MissingJson {
+                    id: &i.id,
+                    command: &i.command,
+                })
+                .collect(),
+        }),
+        config_unknown_keys: &config.unknown_keys,
+        config_unknown_clients: &config.unknown_clients,
+        leftover_configs: leftovers,
+    };
+    // serde_json::to_string_pretty cannot fail for these types: every key is
+    // a string and every value serializes without error. unwrap is safe.
+    println!("{}", serde_json::to_string_pretty(&doc).unwrap());
 }
 
 fn print_doctor_scopes(report: &DoctorScopes) {
@@ -3097,7 +3575,7 @@ fn run_search(query: &str, limit: usize, registry: Option<&str>, kind: Option<&s
     let cfg = match config::load_config(home_dir().as_deref(), Some(std::path::Path::new("."))) {
         Ok(c) => c,
         Err(err) => {
-            print_error(&err);
+            print_error_chain(&err);
             return EXIT_ERROR;
         }
     };
@@ -3352,7 +3830,7 @@ fn run_index(registry: Option<&str>, clear: bool) -> i32 {
     let cfg = match config::load_config(home_dir().as_deref(), Some(std::path::Path::new("."))) {
         Ok(c) => c,
         Err(err) => {
-            print_error(&err);
+            print_error_chain(&err);
             return EXIT_ERROR;
         }
     };

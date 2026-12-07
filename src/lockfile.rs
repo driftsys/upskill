@@ -177,7 +177,7 @@ pub struct LockedBundle {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub kinds: Vec<ItemKind>,
     /// The clients that the install selected (`--claude`, `--copilot`,
-    /// `--vscode`, `--opencode` or the `clients:` configuration), to which
+    /// `--vscode`, `--opencode` or the `clients` setting), to which
     /// the plugin step limits the plugins of this bundle (#743). Empty: every
     /// client. A bare `update` keeps them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

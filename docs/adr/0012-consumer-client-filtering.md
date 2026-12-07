@@ -1,6 +1,9 @@
 # Consumer-side client filtering — per-invocation flags and config
 
-**Status**: Accepted (2026-07-01)
+**Status**: Accepted (2026-07-01); amended by
+[AD-0048](0048-project-manifest.md): the project `clients` and `registries`
+settings moved from `.upskill/config.yaml` to `upskill.toml`, and the global
+ones to `config.toml`
 
 ## Context
 
@@ -89,12 +92,15 @@ targets instead of `McpTarget::ALL`.
 ### Persistent selection in config, with precedence
 
 The existing user config ([config.rs](../../src/config.rs);
-`~/.config/upskill/config.yaml` global, `.upskill/config.yaml` project) gains a
-`clients:` list:
+`~/.config/upskill/config.yaml` global, `.upskill/config.yaml` project; since
+[AD-0048](0048-project-manifest.md), `config.toml` and the project
+`upskill.toml`) gains a `clients` list:
 
-```yaml
-clients: [claude, opencode]
+```toml
+clients = ["claude", "opencode"]
 ```
+
+Before AD-0048 the list was YAML: `clients: [claude, opencode]`.
 
 Precedence, highest first:
 
