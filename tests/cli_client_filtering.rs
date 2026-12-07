@@ -870,6 +870,34 @@ fn only_unknown_client_values_select_the_default() {
     assert!(skill_opencode(&project, "code-review").exists());
 }
 
+/// AC: a project `clients` list with no known value yields to the global
+/// `config.toml` list.
+#[test]
+fn only_unknown_project_clients_yield_to_the_global_list() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    fs::create_dir_all(home.join(".config/upskill")).unwrap();
+    fs::write(
+        home.join(".config/upskill/config.toml"),
+        "clients = [\"copilot\"]\n",
+    )
+    .unwrap();
+    let registry = tmp.path().join("registry");
+    stage_skill_registry(&registry, "code-review");
+    let project = stage_project(tmp.path());
+    fs::write(project.join("upskill.toml"), "clients = [\"codex\"]\n").unwrap();
+
+    common::upskill_cmd(&home)
+        .current_dir(&project)
+        .args(["add", registry.to_str().unwrap()])
+        .assert()
+        .success();
+
+    assert!(skill_copilot(&project, "code-review").exists());
+    assert!(!skill_claude(&project, "code-review").exists());
+    assert!(!skill_opencode(&project, "code-review").exists());
+}
+
 /// AC: a `clients` value that is not a string is still an error.
 #[test]
 fn non_string_client_value_fails() {

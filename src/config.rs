@@ -236,6 +236,12 @@ mod tests {
     }
 
     #[test]
+    fn parse_config_keeps_vscode_as_a_known_client() {
+        let cfg = parse_config("clients = [\"codex\", \"vscode\"]\n").unwrap();
+        assert_eq!(cfg.clients, vec![SelectedClient::VsCode]);
+    }
+
+    #[test]
     fn parse_config_rejects_a_non_string_client() {
         assert!(parse_config("clients = [1]\n").is_err());
     }

@@ -1943,6 +1943,10 @@ mod tests {
                 unknown.clone(),
                 ("plugin:claude:b".to_string(), probe)
             ]));
+            assert!(plugin_check_answered(&[
+                ("plugin:claude:b".to_string(), probe),
+                unknown.clone()
+            ]));
         }
     }
 

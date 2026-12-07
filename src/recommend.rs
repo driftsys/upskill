@@ -290,6 +290,29 @@ mod tests {
     }
 
     #[test]
+    fn commands_quote_an_embedded_single_quote() {
+        let missing = missing_bundles(&bundle_with("o'brien/x", "it's"), None);
+        assert_eq!(
+            missing[0].command,
+            "upskill add 'o'\\''brien/x' 'it'\\''s' --global"
+        );
+        let rec = Recommend {
+            bundles: vec![],
+            plugins: vec![RecommendedPlugin {
+                name: "it's@m".into(),
+                marketplace: "o'b/m".into(),
+                clients: Some(vec![PluginClient::Claude]),
+            }],
+        };
+        let targets = plugin_targets(&rec, &[]);
+        let missing = missing_plugins(&targets, |_, _| Some(false));
+        assert_eq!(
+            missing[0].command,
+            "claude plugin marketplace add 'o'\\''b/m' && claude plugin install 'it'\\''s@m' --scope user"
+        );
+    }
+
+    #[test]
     fn an_entry_with_a_control_character_is_invalid_and_skipped() {
         for bad in ["a\nb", "a\rb", "a\tb", "a\u{1b}b", "a\u{7f}b"] {
             let rec = Recommend {

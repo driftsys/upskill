@@ -253,6 +253,16 @@ fn notice_silent_on_malformed_global_config() {
 }
 
 #[test]
+fn notice_prints_recommendations_with_an_unparseable_project_lockfile() {
+    let e = env();
+    write_manifest(&e.repo, BUNDLE_MANIFEST);
+    fs::write(e.repo.join(".upskill-lock.json"), "{ not json").unwrap();
+    let (out, _, ok) = notice(&e, &e.repo, &[]);
+    assert!(ok);
+    assert!(out.contains(BUNDLE_LINE), "stdout: {out}");
+}
+
+#[test]
 fn notice_silent_on_unparseable_global_lockfile() {
     let e = env();
     write_manifest(&e.repo, BUNDLE_MANIFEST);
@@ -489,6 +499,8 @@ fn doctor_json_omits_manifest_without_file() {
     let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert!(json.get("manifest").is_none());
     assert!(json.get("leftover_configs").is_none());
+    assert!(json.get("config_unknown_keys").is_none());
+    assert!(json.get("config_unknown_clients").is_none());
 }
 
 const CODEX_MANIFEST: &str = "[[recommend.plugins]]\nname = \"upskill@metapowers\"\nmarketplace = \"driftsys/metapowers\"\nclients = [\"codex\"]\n";
@@ -697,10 +709,13 @@ fn notice_installed_plugin_loses_its_cached_missing_id() {
     let (out, _, ok) = notice(&e, &e.repo, &["--repeat"]);
     assert!(ok);
     assert!(out.is_empty(), "the plugin is installed now: {out}");
-    // The result is cached: it holds without the CLI.
-    fs::remove_file(e.bin.join("claude")).ok();
+    // The result is cached: a CLI that now reports the plugin as missing is
+    // not asked again, so no line appears and the CLI is not called.
+    write_fake_cli(&e.bin, "claude", "No plugins installed", &marker, "");
+    let calls = fs::read_to_string(&marker).unwrap().lines().count();
     let (out, _, _) = notice(&e, &e.repo, &["--repeat"]);
     assert!(out.is_empty(), "third run: {out}");
+    assert_eq!(fs::read_to_string(&marker).unwrap().lines().count(), calls);
 }
 
 #[test]
@@ -734,6 +749,21 @@ fn notice_unanswered_plugin_check_is_tried_again_at_the_next_run() {
     let (out, _, ok) = notice(&e, &e.repo, &[]);
     assert!(ok);
     assert!(out.contains(CLAUDE_LINE), "second run: {out}");
+}
+
+#[test]
+fn notice_quotes_an_embedded_single_quote_in_the_command() {
+    let e = env();
+    write_manifest(
+        &e.repo,
+        "[[recommend.bundles]]\nsource = \"o/it's\"\nbundle = \"delegation-policies\"\n",
+    );
+    let (out, _, ok) = notice(&e, &e.repo, &[]);
+    assert!(ok);
+    assert!(
+        out.contains("Run \"upskill add 'o/it'\\''s' delegation-policies --global\""),
+        "stdout: {out}"
+    );
 }
 
 #[test]
@@ -772,6 +802,10 @@ fn notice_skips_an_entry_with_a_control_character() {
 fn doctor_notes_an_entry_with_a_control_character_exit_unchanged() {
     let e = env();
     write_manifest(&e.repo, FORGED_MANIFEST);
+    // With the CLI present, a plugin target built without the validity filter
+    // would show as a missing recommendation.
+    let marker = e.bin.join("marker");
+    write_fake_cli(&e.bin, "claude", "No plugins installed", &marker, "");
     let out = doctor(&e, &e.repo, &[]);
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(out.status.success(), "{stdout}");
