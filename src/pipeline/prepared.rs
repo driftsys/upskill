@@ -1860,7 +1860,9 @@ fn preview_items(
         let write: Vec<PathBuf> = item
             .files
             .iter()
-            .filter(|file| apply::changes_file(target, file, &changes.unchanged))
+            .filter(|file| {
+                apply::changes_file(target, file, &changes.unchanged, &changes.keep_mode)
+            })
             .map(|file| file.rel.clone())
             .collect();
         let delete: Vec<PathBuf> = changes

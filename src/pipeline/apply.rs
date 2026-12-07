@@ -108,7 +108,8 @@ pub(super) struct ItemChanges {
     pub files: Vec<OwnedFile>,
     /// Stale files to delete.
     pub delete: Vec<PathBuf>,
-    /// Planned destinations and their on-disk spellings to delete first.
+    /// Planned destinations and their on-disk spellings, to rename first, or
+    /// to delete when the rename is not possible. See [`respell`].
     case_replacements: BTreeMap<PathBuf, PathBuf>,
     /// Records transferred from other entries after this item is written.
     pub takeovers: Vec<(ItemKind, String, String)>,
@@ -119,6 +120,10 @@ pub(super) struct ItemChanges {
     /// `Owned` destinations that are not rewritten: see the rule in the
     /// rustdoc of [`decide_plan`].
     pub unchanged: BTreeSet<PathBuf>,
+    /// The `unchanged` destinations that only an interrupted run wrote: the
+    /// content matches the `pending` record and not the `files` record. That
+    /// run kept their mode, so this run keeps it too.
+    pub keep_mode: BTreeSet<PathBuf>,
     /// Empty directories at destinations already recorded for this item.
     pub replace_directories: BTreeSet<PathBuf>,
     /// What [`execute_plan`] does with the item.
@@ -217,9 +222,9 @@ pub(super) fn apply_plan(
 /// file on disk, equal source and source-folder fields allow a takeover.
 /// Its hashes are used for the modified-file check. Otherwise an `OwnedBy`
 /// conflict names that entry, even when the planned bytes match. A written
-/// takeover deletes the old spelling and empty directories before writing,
-/// and journals transferred records under the incoming item before the first
-/// deletion, dropping the previous entry only when both its `files` and
+/// takeover renames the old spelling to the new one before writing (or deletes
+/// it and empty directories, see [`respell`]), and journals transferred records
+/// under the incoming item before the first change, dropping the previous entry only when both its `files` and
 /// `pending` are empty.
 ///
 /// A regular destination with the planned content hash keeps its bytes unless
@@ -340,7 +345,7 @@ pub(super) fn decide_plan(
             let path = rel_to_record(&file.rel)?;
             let recorded =
                 entry.is_some_and(|e| e.files.iter().chain(&e.pending).any(|f| f.path == path));
-            if check_writable(target, &file.rel, &stale_files, recorded)? {
+            if check_writable(target, &file.rel, &stale_files, &stale, recorded)? {
                 replace_directories.insert(file.rel.clone());
             }
         }
@@ -351,6 +356,7 @@ pub(super) fn decide_plan(
         let mut kept = Vec::new();
         let mut conflicts = Vec::new();
         let mut unchanged = BTreeSet::new();
+        let mut keep_mode = BTreeSet::new();
         for rel in stale {
             let path = rel_to_record(&rel)?;
             let records = recorded_for(&path);
@@ -445,6 +451,19 @@ pub(super) fn decide_plan(
             });
             if owners.is_empty() && !deletes_alias && same_content {
                 unchanged.insert(file.rel.clone());
+                if let Some(entry) = entry {
+                    let owned_by = |list: &[OwnedFile]| -> Result<bool> {
+                        let hashes: Vec<&str> = list
+                            .iter()
+                            .filter(|f| f.path == path)
+                            .map(|f| f.sha256.as_str())
+                            .collect();
+                        Ok(state_of(target, &file.rel, &path, &hashes)? == FileState::Owned)
+                    };
+                    if owned_by(&entry.pending)? && !owned_by(&entry.files)? {
+                        keep_mode.insert(file.rel.clone());
+                    }
+                }
             }
             // Directories were checked by check_writable.
             let conflict = if same_content || metadata.is_ok_and(|m| m.is_dir()) {
@@ -519,6 +538,7 @@ pub(super) fn decide_plan(
             kept,
             conflicts,
             unchanged,
+            keep_mode,
             replace_directories,
             disposition,
         });
@@ -567,7 +587,8 @@ pub(super) fn decide_plan(
 ///    after that deletion), then each file that is not `unchanged` (see
 ///    [`decide_plan`]) is written to a stage file `.upskill-stage-<16 hex digits>` in
 ///    the destination directory. The stage file takes the permissions of
-///    an existing destination (read before deleting a case-only spelling)
+///    an existing destination (a differently spelled file is renamed to
+///    the destination first, or its permissions are read before it is deleted)
 ///    or the planned mode of a new resource, then is renamed to the
 ///    destination. An empty directory accepted at a recorded destination
 ///    is removed before the write. On an error the
@@ -690,6 +711,7 @@ pub(super) fn execute_plan(
             kept,
             conflicts,
             unchanged,
+            keep_mode,
             replace_directories,
             disposition,
         } = changes;
@@ -708,8 +730,12 @@ pub(super) fn execute_plan(
             .forced
             .extend(conflicts.into_iter().map(|conflict| conflict.path));
         let mut previous_permissions = BTreeMap::new();
+        let mut respelled = BTreeSet::new();
         for (rel, old_spelling) in case_replacements {
-            if let Some(permissions) = file_permissions(&target.join(old_spelling))? {
+            let permissions = file_permissions(&target.join(&old_spelling))?;
+            if respell(target, &old_spelling, &rel)? {
+                respelled.insert(old_spelling);
+            } else if let Some(permissions) = permissions {
                 previous_permissions.insert(rel, permissions);
             }
         }
@@ -717,7 +743,11 @@ pub(super) fn execute_plan(
             if deletes_existing(target, rel) {
                 outcome.changed.push(rel.clone());
             }
-            delete_recorded(target, rel)?;
+            // The old spelling is now the destination, which the write
+            // below replaces.
+            if !respelled.contains(rel) {
+                delete_recorded(target, rel)?;
+            }
         }
 
         for file in &item.files {
@@ -726,15 +756,19 @@ pub(super) fn execute_plan(
                 fs::create_dir_all(parent)
                     .with_context(|| format!("create parent directory for {}", full.display()))?;
             }
-            if changes_file(target, file, &unchanged) {
+            if changes_file(target, file, &unchanged, &keep_mode) {
                 outcome.changed.push(file.rel.clone());
             }
             // A destination with the planned content keeps its bytes. Its executable
             // bits are set to the target executable bits (the planned
             // executable bits for which the file has the matching read bit),
-            // and only when they differ from that target.
+            // and only when they differ from that target. A file that an
+            // interrupted run rewrote keeps its mode, as in that run.
             if unchanged.contains(&file.rel) {
-                if let Some(mode) = file.mode.filter(|&mode| mode_differs(&full, mode)) {
+                if let Some(mode) = file
+                    .mode
+                    .filter(|&mode| !keep_mode.contains(&file.rel) && mode_differs(&full, mode))
+                {
                     set_executable_bits(&full, mode)?;
                 }
                 continue;
@@ -846,6 +880,23 @@ pub(super) fn disk_spelling(target: &Path, rel: &Path) -> Result<Option<PathBuf>
     Ok(Some(actual))
 }
 
+/// Renames the existing file `old` to its other spelling `new`, directory by
+/// directory, below the kind directory. The file keeps its permissions on
+/// disk, also when the process stops before the write, and a read-only file
+/// is not deleted, which Windows refuses. Returns whether the file now has
+/// the spelling `new`: a case-only rename can fail or have no effect on some
+/// file systems, and the first two components are never renamed.
+fn respell(target: &Path, old: &Path, new: &Path) -> Result<bool> {
+    let mut dir = target.to_path_buf();
+    for (index, (from, to)) in old.components().zip(new.components()).enumerate() {
+        if index >= 2 && from != to {
+            let _ = fs::rename(dir.join(from), dir.join(to));
+        }
+        dir.push(to);
+    }
+    Ok(disk_spelling(target, new)?.is_some_and(|actual| actual == new))
+}
+
 /// Other entries whose differently cased path is this same file on disk.
 /// Checking existence and directory entries avoids conflating two distinct
 /// files on a case-sensitive file system.
@@ -897,8 +948,8 @@ pub(super) fn same_record(a: &LockedItem, b: &LockedItem) -> bool {
 
 /// Whether [`execute_plan`] changes `file`, so that it counts the file in
 /// `ApplyOutcome::changed`: the file is not in `unchanged` and is absent or
-/// its bytes differ from the planned bytes, or the file is in `unchanged`,
-/// has a planned mode and its executable bits (`0o111`) differ from the target
+/// its bytes differ from the planned bytes, or the file is in `unchanged` and
+/// not in `keep_mode`, has a planned mode and its executable bits (`0o111`) differ from the target
 /// executable bits: each executable bit of the planned mode for which the
 /// file has the matching read bit (Unix only, see [`target_executable_bits`]).
 /// A difference in the other permission bits is not a change. For an item with
@@ -908,10 +959,12 @@ pub(super) fn changes_file(
     target: &Path,
     file: &PlannedFile,
     unchanged: &BTreeSet<PathBuf>,
+    keep_mode: &BTreeSet<PathBuf>,
 ) -> bool {
     let full = target.join(&file.rel);
     if unchanged.contains(&file.rel) {
-        return file.mode.is_some_and(|mode| mode_differs(&full, mode));
+        return !keep_mode.contains(&file.rel)
+            && file.mode.is_some_and(|mode| mode_differs(&full, mode));
     }
     !fs::read(&full).is_ok_and(|current| current == file.bytes)
 }
@@ -961,7 +1014,7 @@ fn file_permissions(path: &Path) -> Result<Option<fs::Permissions>> {
 
 /// Writes `bytes` to a new stage file `.upskill-stage-<16 hex digits>` in
 /// the directory of `full`. It applies the permissions of an existing
-/// destination, the saved permissions of a case-only spelling, or the
+/// destination, the saved permissions of a deleted case-only spelling, or the
 /// planned mode of a new resource, in that order. It then renames the stage
 /// file to `full`, which can replace a read-only file. On an error the stage
 /// file is deleted. The parent directory of `full` must exist.
@@ -1138,7 +1191,8 @@ pub(super) fn check_no_item_symlink(target: &Path, rel: &Path) -> Result<()> {
 /// Check for a planned file `rel`, run before any change on disk.
 /// `stale` holds the regular files of the same item that the write loop
 /// deletes, followed by the removal of directories left empty, before it
-/// writes `rel`. The check judges `rel` against the state after that.
+/// writes `rel`. `stale_paths` also holds the stale paths that are already
+/// absent. The check judges `rel` against the state after that.
 ///
 /// - The client root and the kind directory (the first two components)
 ///   may be symbolic links and are followed. When one of them exists, it
@@ -1149,7 +1203,8 @@ pub(super) fn check_no_item_symlink(target: &Path, rel: &Path) -> Result<()> {
 ///   be a directory, or a regular file listed in `stale`.
 /// - The file itself, when it exists, must be a regular file, an empty
 ///   directory at an already recorded file path, or a directory whose
-///   entries will all be deleted as stale files.
+///   entries will all be deleted as stale files or pruned (see
+///   [`only_stale_files`]).
 /// - A component that does not exist ends the check.
 ///
 /// Returns true only for the empty directory that the write must remove.
@@ -1157,6 +1212,7 @@ fn check_writable(
     target: &Path,
     rel: &Path,
     stale: &BTreeSet<PathBuf>,
+    stale_paths: &[PathBuf],
     recorded: bool,
 ) -> Result<bool> {
     let count = rel.components().count();
@@ -1205,7 +1261,7 @@ fn check_writable(
                 {
                     return Ok(true);
                 }
-                if only_stale_files(target, &current_rel, stale) {
+                if only_stale_files(target, &current_rel, stale, stale_paths) {
                     return Ok(false);
                 }
                 return Err(directory_blocks_write(&current));
@@ -1237,14 +1293,20 @@ fn directory_blocks_write(path: &Path) -> anyhow::Error {
     )
 }
 
-/// True when the directory `rel` has at least one entry and every entry,
-/// recursively, is a regular file listed in `stale` or a directory for
-/// which this is also true. Links are not followed.
-fn only_stale_files(target: &Path, rel: &Path, stale: &BTreeSet<PathBuf>) -> bool {
+/// True when every entry of the directory `rel` is a regular file listed in
+/// `stale` or a directory for which this is also true. An empty directory
+/// must be above a path of `stale_paths`: an interrupted run deleted that
+/// file and did not prune the directory. Links are not followed.
+fn only_stale_files(
+    target: &Path,
+    rel: &Path,
+    stale: &BTreeSet<PathBuf>,
+    stale_paths: &[PathBuf],
+) -> bool {
     let Ok(entries) = fs::read_dir(target.join(rel)) else {
         return false;
     };
-    let mut any = false;
+    let mut empty = true;
     for entry in entries {
         let Ok(entry) = entry else {
             return false;
@@ -1256,16 +1318,16 @@ fn only_stale_files(target: &Path, rel: &Path, stale: &BTreeSet<PathBuf>) -> boo
         let ok = if file_type.is_file() {
             stale.contains(&child)
         } else if file_type.is_dir() {
-            only_stale_files(target, &child, stale)
+            only_stale_files(target, &child, stale, stale_paths)
         } else {
             false
         };
         if !ok {
             return false;
         }
-        any = true;
+        empty = false;
     }
-    any
+    !empty || stale_paths.iter().any(|path| path.starts_with(rel))
 }
 
 /// Like [`check_no_item_symlink`], but the last component of `rel` is not
@@ -3070,6 +3132,109 @@ mod repeatable_tests {
         let (changed, mode) = apply_unchanged_with_modes(0o644, 0o755);
         assert_eq!(changed, vec![PathBuf::from(A)]);
         assert_eq!(mode, 0o755);
+    }
+
+    /// A rewrite keeps the mode of the file. The run that completes an
+    /// interrupted rewrite keeps it too (#722).
+    #[cfg(unix)]
+    #[test]
+    fn a_retry_keeps_the_mode_of_a_file_that_the_interrupted_run_rewrote() {
+        use std::os::unix::fs::PermissionsExt;
+        // The second case is not an interrupted rewrite: `files` holds the
+        // content too, so the executable bits are adjusted.
+        for (recorded, after) in [(b"old", 0o750), (b"new", 0o640)] {
+            let tmp = tempfile::tempdir().unwrap();
+            put(tmp.path(), A, b"new");
+            let full = tmp.path().join(A);
+            fs::set_permissions(&full, fs::Permissions::from_mode(0o750)).unwrap();
+            let mut lock = Lockfile::new();
+            lock.items
+                .push(entry(vec![owned(A, recorded)], vec![owned(A, b"new")]));
+            let mut item = planned(&[(A, b"new")]);
+            item.files[0].mode = Some(0o644);
+            let outcome = apply_plan(tmp.path(), &mut lock, &[item], false, None, false).unwrap();
+            let mode = fs::metadata(&full).unwrap().permissions().mode() & 0o7777;
+            assert_eq!(mode, after, "{mode:o}");
+            assert_eq!(outcome.changed.is_empty(), after == 0o750);
+            assert!(lock.items[0].pending.is_empty());
+        }
+    }
+
+    /// A run that stops between the case-only replacement and the write
+    /// leaves the permissions on disk for the next run (#722).
+    #[cfg(unix)]
+    #[test]
+    fn a_retry_keeps_the_permissions_of_a_case_only_replacement() {
+        use std::os::unix::fs::PermissionsExt;
+        const OLD: &str = ".claude/skills/s/Sub/Notes.md";
+        const NEW: &str = ".claude/skills/s/sub/notes.md";
+        let tmp = tempfile::tempdir().unwrap();
+        put(tmp.path(), A, b"a");
+        put(tmp.path(), OLD, b"old");
+        if !tmp.path().join(NEW).exists() {
+            return; // case-sensitive file system
+        }
+        fs::set_permissions(tmp.path().join(OLD), fs::Permissions::from_mode(0o440)).unwrap();
+        let mut lock = Lockfile::new();
+        lock.items
+            .push(entry(vec![owned(A, b"a"), owned(NEW, b"old")], vec![]));
+        let plan = [planned(&[(A, b"a2"), (NEW, b"new")])];
+        let decision = decide_plan(tmp.path(), &lock, &plan, false, Some(&[]), false).unwrap();
+        // A directory that appears after the decision makes the first write
+        // fail, after the stale files are handled.
+        let blocker = tmp.path().join(A);
+        let err = execute_plan(tmp.path(), &mut lock, &plan, decision, Some(&[]), |_| {
+            fs::remove_file(&blocker).unwrap();
+            fs::create_dir(&blocker).unwrap();
+            Ok(())
+        });
+        assert!(err.is_err());
+        fs::remove_dir(&blocker).unwrap();
+
+        apply_plan(tmp.path(), &mut lock, &plan, false, None, false).unwrap();
+        let new = Path::new(NEW);
+        assert_eq!(
+            disk_spelling(tmp.path(), new).unwrap().as_deref(),
+            Some(new)
+        );
+        assert_eq!(fs::read(tmp.path().join(NEW)).unwrap(), b"new");
+        let mode = fs::metadata(tmp.path().join(NEW))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o7777, 0o440, "{mode:o}");
+    }
+
+    /// An empty directory that an interrupted run left above a deleted stale
+    /// file does not block the write; any other empty directory does (#722).
+    #[test]
+    fn a_retry_replaces_a_directory_whose_stale_files_are_deleted() {
+        const FILE: &str = ".claude/skills/s/notes";
+        for (extra, ok) in [(None, true), (Some("notes/mine"), false)] {
+            let tmp = tempfile::tempdir().unwrap();
+            put(tmp.path(), A, b"a");
+            let skill = tmp.path().join(".claude/skills/s");
+            fs::create_dir_all(skill.join("notes/sub/deep")).unwrap();
+            if let Some(extra) = extra {
+                fs::create_dir(skill.join(extra)).unwrap();
+            }
+            let mut lock = Lockfile::new();
+            lock.items.push(entry(
+                vec![
+                    owned(A, b"a"),
+                    owned(".claude/skills/s/notes/sub/deep/a.md", b"x"),
+                ],
+                vec![owned(A, b"a"), owned(FILE, b"new")],
+            ));
+            let plan = [planned(&[(A, b"a"), (FILE, b"new")])];
+            let result = apply_plan(tmp.path(), &mut lock, &plan, false, None, false);
+            assert_eq!(result.is_ok(), ok, "{extra:?}: {result:?}");
+            if ok {
+                assert_eq!(fs::read(tmp.path().join(FILE)).unwrap(), b"new");
+            } else {
+                assert!(skill.join("notes/mine").is_dir());
+            }
+        }
     }
 
     /// Writes `A` with mode `on_disk`, records it as owned, and applies a

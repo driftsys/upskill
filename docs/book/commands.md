@@ -2296,17 +2296,19 @@ that its source no longer contains is removed by `update` with the rules of
    directory at a destination, and write each file to a new file
    `.upskill-stage-<16 hex digits>` in its destination directory. After writing
    the stage file, copy the existing file's permissions, including its
-   executable bits and any read-only mode. For a case-only rename, read those
-   permissions before deleting the old spelling. A new resource gets the source
-   resource's mode and a new generated file gets the default mode of a new file.
-   The atomic rename makes the destination a separate file. Any hard link to the
-   replaced generated file or copied resource keeps its old content. For an
-   existing file, the planned executable bits apply only when the file already
-   has the planned content hash as described in
-   [`upskill add`](#upskill-add-source-items) and is left in place. Each
-   executable bit of the source resource requires the matching read bit in the
-   destination. The other permission bits are preserved. On an error, delete
-   that stage file and stop.
+   executable bits and any read-only mode. When a file replaces a differently
+   spelled file, that file is first renamed to the new spelling, so its
+   permissions are kept; when the rename is not possible, read its permissions
+   and delete it. A new resource gets the source resource's mode and a new
+   generated file gets the default mode of a new file. The atomic rename makes
+   the destination a separate file. Any hard link to the replaced generated file
+   or copied resource keeps its old content. For an existing file, the planned
+   executable bits apply only when the file already has the planned content hash
+   as described in [`upskill add`](#upskill-add-source-items) and is left in
+   place. They do not apply to a file that an interrupted run rewrote: that run
+   kept its permissions. Each executable bit of the source resource requires the
+   matching read bit in the destination. The other permission bits are
+   preserved. On an error, delete that stage file and stop.
 4. For `add` with removals due to `--exclude`, move the excluded files aside and
    update the global opencode instruction entries when a removed rule targeted
    opencode. For each written item, set `files` to the planned files and the

@@ -497,7 +497,7 @@ fn print_conflicts(conflicts: &[upskill::pipeline::FileConflict]) {
             "skipped {} {}: {} {reason}",
             conflict.kind,
             conflict.name,
-            conflict.path.display()
+            slash_path(&conflict.path)
         );
     }
     eprintln!("Use --force to replace.");
@@ -507,7 +507,7 @@ fn print_conflicts(conflicts: &[upskill::pipeline::FileConflict]) {
 /// stderr, so `-q/--quiet` does not hide it.
 fn print_kept_modified(paths: &[PathBuf]) {
     for path in paths {
-        eprintln!("kept modified file: {}", path.display());
+        eprintln!("kept modified file: {}", slash_path(path));
     }
 }
 
@@ -520,7 +520,7 @@ fn print_kept_excluded(items: &[upskill::pipeline::KeptItem]) {
                 "kept — excluded {} {}: {} was modified",
                 item.kind,
                 item.name,
-                path.display()
+                slash_path(path)
             );
         }
     }
@@ -1080,7 +1080,7 @@ fn run_remove(
                 print_kept_modified(&item.kept_modified);
             }
             for path in &report.kept_unrecorded {
-                eprintln!("kept unrecorded file: {}", path.display());
+                eprintln!("kept unrecorded file: {}", slash_path(path));
             }
             print_kept_opencode_modules(&report.kept_opencode_modules);
             EXIT_SUCCESS
@@ -1211,7 +1211,7 @@ fn print_skipped(report: &UpdateReport) -> bool {
                     "skipped {} {}: {} was modified or is not managed by upskill",
                     item.kind,
                     item.name,
-                    path.display()
+                    slash_path(path)
                 );
             }
         }
@@ -1250,14 +1250,19 @@ fn print_changed_files(paths: &[PathBuf]) {
         style::success("Changed"),
         paths.len()
     );
-    // On Windows, each `\` is printed as `/` so that the line is the same on
-    // every platform. On Unix, `\` can be part of a file name.
     for path in paths {
-        let text = path.display().to_string();
-        #[cfg(windows)]
-        let text = text.replace('\\', "/");
-        println!("  {text}");
+        println!("  {}", slash_path(path));
     }
+}
+
+/// The text of a path relative to the install root. On Windows, each `\` is
+/// printed as `/` so that the line is the same on every platform. On Unix,
+/// `\` can be part of a file name.
+fn slash_path(path: &std::path::Path) -> String {
+    let text = path.display().to_string();
+    #[cfg(windows)]
+    let text = text.replace('\\', "/");
+    text
 }
 
 fn run_update(args: UpdateArgs) -> i32 {
@@ -1982,7 +1987,7 @@ fn render_block(preview: &SourcePreview) -> Vec<String> {
         });
     }
     for path in &preview.handshake {
-        lines.push(format!("  {:<8} {}", "write", path.display()));
+        lines.push(format!("  {:<8} {}", "write", slash_path(path)));
     }
     if preview.items.is_empty()
         && preview.details.selection_skipped.is_empty()
@@ -1993,7 +1998,7 @@ fn render_block(preview: &SourcePreview) -> Vec<String> {
         lines.push("  up to date".to_string());
     }
     for path in &preview.kept_notes {
-        lines.push(format!("  kept modified file: {}", path.display()));
+        lines.push(format!("  kept modified file: {}", slash_path(path)));
     }
     lines
 }
@@ -2020,7 +2025,7 @@ fn render_item(item: &upskill::pipeline::PreviewItem) -> String {
             "modified or not managed by upskill: {}",
             item.blocking
                 .iter()
-                .map(|p| p.display().to_string())
+                .map(|p| slash_path(p))
                 .collect::<Vec<_>>()
                 .join(", ")
         )),
@@ -2039,11 +2044,11 @@ fn render_item(item: &upskill::pipeline::PreviewItem) -> String {
     }
     for path in &item.kept_modified {
         if item.action == PreviewAction::Remove {
-            details.push(format!("keeps modified {}", path.display()));
+            details.push(format!("keeps modified {}", slash_path(path)));
         } else {
             details.push(format!(
                 "keeps modified {} (no longer produced)",
-                path.display()
+                slash_path(path)
             ));
         }
     }
@@ -2055,7 +2060,7 @@ fn render_item(item: &upskill::pipeline::PreviewItem) -> String {
         } else {
             "replaces"
         };
-        details.push(format!("{lost} {} (--force)", path.display()));
+        details.push(format!("{lost} {} (--force)", slash_path(path)));
     }
     if item.record_only {
         details.push("record only".to_string());
@@ -2336,7 +2341,7 @@ fn print_forced(forced: &[PathBuf]) {
         forced.len()
     );
     for path in forced {
-        println!("  {}", path.display());
+        println!("  {}", slash_path(path));
     }
 }
 
@@ -2738,7 +2743,7 @@ fn print_doctor_report(report: &DoctorReport) {
                 style::name(&m.name)
             );
             for path in &m.missing_files {
-                println!("    - {}", style::dim(&path.display().to_string()));
+                println!("    - {}", style::dim(&slash_path(path)));
             }
         }
     }
@@ -2773,7 +2778,7 @@ fn print_doctor_report(report: &DoctorReport) {
                 } else {
                     "run 'upskill update --global' to move the output"
                 };
-                println!("    - {} ({remedy})", path.display());
+                println!("    - {} ({remedy})", slash_path(path));
             }
         }
     }
@@ -2784,7 +2789,7 @@ fn print_doctor_report(report: &DoctorReport) {
             style::dim("note:")
         );
         for path in &report.unrecorded_earlier_layout {
-            println!("    - {}", path.display());
+            println!("    - {}", slash_path(path));
         }
     }
 
@@ -2794,14 +2799,14 @@ fn print_doctor_report(report: &DoctorReport) {
             style::dim("note:")
         );
         for path in &report.unreadable_earlier_layout {
-            println!("    - {}", path.display());
+            println!("    - {}", slash_path(path));
         }
     }
 
     if !report.leftover_files.is_empty() {
         println!("{} leftover upskill temporary files", style::dim("note:"));
         for path in &report.leftover_files {
-            println!("    - {}", path.display());
+            println!("    - {}", slash_path(path));
         }
     }
 
@@ -2818,7 +2823,7 @@ fn print_doctor_report(report: &DoctorReport) {
                 style::name(&m.name)
             );
             for path in &m.files {
-                println!("    - {}", style::dim(&path.display().to_string()));
+                println!("    - {}", style::dim(&slash_path(path)));
             }
         }
     }
@@ -2837,7 +2842,7 @@ fn print_doctor_report(report: &DoctorReport) {
                 style::dim(&format!("({})", u.error))
             );
             for path in &u.files {
-                println!("    - {}", style::dim(&path.display().to_string()));
+                println!("    - {}", style::dim(&slash_path(path)));
             }
         }
     }
