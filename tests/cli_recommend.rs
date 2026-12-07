@@ -230,10 +230,36 @@ fn notice_quiet_flag_prints_nothing() {
 #[test]
 fn notice_silent_on_malformed_manifest() {
     let e = env();
-    write_manifest(&e.repo, "clients = [");
+    // A valid recommendation before the syntax error: a lenient parse would
+    // print its line.
+    write_manifest(&e.repo, &format!("{BUNDLE_MANIFEST}\nclients = ["));
     let (out, err, ok) = notice(&e, &e.repo, &[]);
     assert!(ok);
-    assert!(!out.contains("recommends"), "stdout: {out}");
+    assert!(out.is_empty(), "stdout: {out}");
+    assert!(err.is_empty(), "stderr: {err}");
+}
+
+#[test]
+fn notice_silent_on_malformed_global_config() {
+    let e = env();
+    write_manifest(&e.repo, BUNDLE_MANIFEST);
+    let cfg = e.home.join(".config/upskill");
+    fs::create_dir_all(&cfg).unwrap();
+    fs::write(cfg.join("config.toml"), "clients = [").unwrap();
+    let (out, err, ok) = notice(&e, &e.repo, &[]);
+    assert!(ok);
+    assert!(out.is_empty(), "stdout: {out}");
+    assert!(err.is_empty(), "stderr: {err}");
+}
+
+#[test]
+fn notice_silent_on_unparseable_global_lockfile() {
+    let e = env();
+    write_manifest(&e.repo, BUNDLE_MANIFEST);
+    fs::write(e.home.join(".upskill-lock.json"), "{").unwrap();
+    let (out, err, ok) = notice(&e, &e.repo, &[]);
+    assert!(ok);
+    assert!(out.is_empty(), "stdout: {out}");
     assert!(err.is_empty(), "stderr: {err}");
 }
 
@@ -266,7 +292,13 @@ fn notice_without_home_lockfile_reports_all_bundles() {
     );
     let (out, _, ok) = notice(&e, &e.repo, &[]);
     assert!(ok);
-    assert_eq!(out.matches("recommends").count(), 2, "stdout: {out}");
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines.len(), 2, "stdout: {out}");
+    assert!(
+        lines[0].contains("bundle delegation-policies from"),
+        "{out}"
+    );
+    assert!(lines[1].contains("bundle baseline from"), "{out}");
 }
 
 #[cfg(unix)]
@@ -532,4 +564,344 @@ fn doctor_reports_entry_without_clients_but_not_entry_with_only_unknown_clients(
         !stdout.contains("claude plugin install codex-only@metapowers"),
         "{stdout}"
     );
+}
+
+const COPILOT_MANIFEST: &str = "[[recommend.plugins]]\nname = \"upskill@metapowers\"\nmarketplace = \"driftsys/metapowers\"\nclients = [\"copilot\"]\n";
+const COPILOT_LINE: &str = "copilot plugin marketplace add driftsys/metapowers && copilot plugin install upskill@metapowers";
+const NO_PLUGIN_ENTRY_MANIFEST: &str =
+    "[[recommend.plugins]]\nname = \"upskill@metapowers\"\nmarketplace = \"driftsys/metapowers\"\n";
+
+#[test]
+fn notice_prints_missing_copilot_plugin() {
+    let e = env();
+    write_manifest(&e.repo, COPILOT_MANIFEST);
+    let marker = e.bin.join("marker");
+    write_fake_cli(
+        &e.bin,
+        "copilot",
+        "Installed plugins:\n  • other@metapowers (v1)",
+        &marker,
+        "",
+    );
+    let (out, err, ok) = notice(&e, &e.repo, &[]);
+    assert!(ok);
+    assert!(out.contains(COPILOT_LINE), "stdout: {out}");
+    assert!(err.is_empty(), "stderr: {err}");
+}
+
+#[test]
+fn notice_quiet_for_installed_copilot_plugin() {
+    let e = env();
+    write_manifest(&e.repo, COPILOT_MANIFEST);
+    let marker = e.bin.join("marker");
+    write_fake_cli(
+        &e.bin,
+        "copilot",
+        "Installed plugins:\n  • upskill@metapowers (v1)",
+        &marker,
+        "",
+    );
+    let (out, _, ok) = notice(&e, &e.repo, &[]);
+    assert!(ok);
+    assert!(out.is_empty(), "stdout: {out}");
+    assert!(fs::read_to_string(&marker).unwrap().contains("called"));
+}
+
+#[test]
+fn doctor_reports_missing_copilot_plugin_and_not_an_installed_one() {
+    let e = env();
+    write_manifest(&e.repo, COPILOT_MANIFEST);
+    let marker = e.bin.join("marker");
+    write_fake_cli(&e.bin, "copilot", "No plugins installed.", &marker, "");
+    let out = doctor(&e, &e.repo, &[]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{stdout}");
+    assert!(stdout.contains(COPILOT_LINE), "{stdout}");
+
+    write_fake_cli(
+        &e.bin,
+        "copilot",
+        "Installed plugins:\n  • upskill@metapowers (v1)",
+        &marker,
+        "",
+    );
+    let out = doctor(&e, &e.repo, &[]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(!stdout.contains("recommends"), "{stdout}");
+}
+
+#[test]
+fn doctor_reports_neither_an_installed_bundle_nor_an_installed_plugin() {
+    let e = env();
+    write_manifest(&e.repo, &format!("{BUNDLE_MANIFEST}{CLAUDE_MANIFEST}"));
+    write_global_lock_with_bundle(&e.home);
+    let marker = e.bin.join("marker");
+    write_fake_cli(&e.bin, "claude", "upskill@metapowers", &marker, "");
+    let out = doctor(&e, &e.repo, &[]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{stdout}");
+    assert!(!stdout.contains("recommends"), "{stdout}");
+    let out = doctor(&e, &e.repo, &["--json"]);
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        json["manifest"]["missing_recommendations"],
+        serde_json::json!([])
+    );
+}
+
+#[test]
+fn doctor_with_global_flag_does_not_read_the_manifest() {
+    let e = env();
+    write_manifest(&e.repo, &format!("future = 1\n{BUNDLE_MANIFEST}"));
+    let out = doctor(&e, &e.repo, &["--global"]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{stdout}");
+    assert!(!stdout.contains("recommends"), "{stdout}");
+    assert!(!stdout.contains("future"), "{stdout}");
+    let out = doctor(&e, &e.repo, &["--global", "--json"]);
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(json.get("manifest").is_none());
+}
+
+#[test]
+fn plugin_entries_without_clients_follow_the_configured_clients() {
+    let e = env();
+    write_manifest(
+        &e.repo,
+        &format!("clients = [\"copilot\"]\n\n{NO_PLUGIN_ENTRY_MANIFEST}"),
+    );
+    let marker = e.bin.join("marker");
+    write_fake_cli(&e.bin, "claude", "No plugins installed", &marker, "");
+    write_fake_cli(&e.bin, "copilot", "No plugins installed.", &marker, "");
+    let (out, _, ok) = notice(&e, &e.repo, &[]);
+    assert!(ok);
+    assert!(out.contains(COPILOT_LINE), "stdout: {out}");
+    assert!(!out.contains("claude plugin"), "stdout: {out}");
+    let out = doctor(&e, &e.repo, &[]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains(COPILOT_LINE), "{stdout}");
+    assert!(!stdout.contains("claude plugin"), "{stdout}");
+}
+
+#[test]
+fn notice_installed_plugin_loses_its_cached_missing_id() {
+    let e = env();
+    write_manifest(&e.repo, CLAUDE_MANIFEST);
+    let marker = e.bin.join("marker");
+    write_fake_cli(&e.bin, "claude", "No plugins installed", &marker, "");
+    let (out, _, _) = notice(&e, &e.repo, &["--repeat"]);
+    assert!(out.contains(CLAUDE_LINE), "first run: {out}");
+
+    make_plugin_check_due(&e);
+    write_fake_cli(&e.bin, "claude", "upskill@metapowers", &marker, "");
+    let (out, _, ok) = notice(&e, &e.repo, &["--repeat"]);
+    assert!(ok);
+    assert!(out.is_empty(), "the plugin is installed now: {out}");
+    // The result is cached: it holds without the CLI.
+    fs::remove_file(e.bin.join("claude")).ok();
+    let (out, _, _) = notice(&e, &e.repo, &["--repeat"]);
+    assert!(out.is_empty(), "third run: {out}");
+}
+
+#[test]
+fn notice_absent_cli_drops_the_cached_missing_id() {
+    let e = env();
+    write_manifest(&e.repo, CLAUDE_MANIFEST);
+    let marker = e.bin.join("marker");
+    write_fake_cli(&e.bin, "claude", "No plugins installed", &marker, "");
+    let (out, _, _) = notice(&e, &e.repo, &["--repeat"]);
+    assert!(out.contains(CLAUDE_LINE), "first run: {out}");
+
+    make_plugin_check_due(&e);
+    fs::remove_file(e.bin.join("claude")).unwrap();
+    let (out, err, ok) = notice(&e, &e.repo, &["--repeat"]);
+    assert!(ok && err.is_empty());
+    assert!(out.is_empty(), "the CLI is absent: {out}");
+}
+
+#[test]
+fn notice_unanswered_plugin_check_is_tried_again_at_the_next_run() {
+    let e = env();
+    write_manifest(&e.repo, CLAUDE_MANIFEST);
+    let marker = e.bin.join("marker");
+    write_fake_cli(&e.bin, "claude", "", &marker, exit_failure_command());
+    let (out, _, ok) = notice(&e, &e.repo, &[]);
+    assert!(ok);
+    assert!(out.is_empty(), "first run: {out}");
+    // No `make_plugin_check_due`: the failed check must not have been
+    // recorded, so the next run asks again.
+    write_fake_cli(&e.bin, "claude", "No plugins installed", &marker, "");
+    let (out, _, ok) = notice(&e, &e.repo, &[]);
+    assert!(ok);
+    assert!(out.contains(CLAUDE_LINE), "second run: {out}");
+}
+
+#[test]
+fn notice_quotes_a_value_with_a_space_in_the_command() {
+    let e = env();
+    write_manifest(
+        &e.repo,
+        "[[recommend.bundles]]\nsource = \"./my registry\"\nbundle = \"delegation-policies\"\n",
+    );
+    let (out, _, ok) = notice(&e, &e.repo, &[]);
+    assert!(ok);
+    assert!(
+        out.contains("Run \"upskill add './my registry' delegation-policies --global\""),
+        "stdout: {out}"
+    );
+}
+
+const FORGED_MANIFEST: &str = "[[recommend.bundles]]\nsource = \"driftsys/x\\nupskill: forged line\"\nbundle = \"b\"\n\n[[recommend.plugins]]\nname = \"p@m\\rforged\"\nmarketplace = \"o/m\"\nclients = [\"claude\"]\n";
+
+#[test]
+fn notice_skips_an_entry_with_a_control_character() {
+    let e = env();
+    write_manifest(&e.repo, &format!("{FORGED_MANIFEST}\n{BUNDLE_MANIFEST}"));
+    let marker = e.bin.join("marker");
+    write_fake_cli(&e.bin, "claude", "No plugins installed", &marker, "");
+    let (out, err, ok) = notice(&e, &e.repo, &[]);
+    assert!(ok);
+    assert!(err.is_empty(), "stderr: {err}");
+    assert!(!out.contains("forged"), "stdout: {out}");
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines.len(), 1, "stdout: {out}");
+    assert!(lines[0].contains(BUNDLE_COMMAND), "stdout: {out}");
+}
+
+#[test]
+fn doctor_notes_an_entry_with_a_control_character_exit_unchanged() {
+    let e = env();
+    write_manifest(&e.repo, FORGED_MANIFEST);
+    let out = doctor(&e, &e.repo, &[]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{stdout}");
+    assert!(!stdout.contains("forged"), "{stdout}");
+    assert!(!stdout.contains("recommends"), "{stdout}");
+    for entry in ["recommend.bundles[0]", "recommend.plugins[0]"] {
+        let tail = format!(
+            "has an invalid entry `{entry}`: a value holds a control character, so this upskill skips the entry"
+        );
+        assert!(
+            stdout.lines().any(|line| line.starts_with("note: ")
+                && line.contains("upskill.toml")
+                && line.ends_with(&tail)),
+            "{stdout}"
+        );
+    }
+    let out = doctor(&e, &e.repo, &["--json"]);
+    assert!(out.status.success());
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        json["manifest"]["invalid_entries"],
+        serde_json::json!(["recommend.bundles[0]", "recommend.plugins[0]"])
+    );
+    assert_eq!(
+        json["manifest"]["missing_recommendations"],
+        serde_json::json!([])
+    );
+}
+
+#[test]
+fn doctor_notes_an_unknown_client_in_the_clients_list() {
+    let e = env();
+    write_manifest(&e.repo, "clients = [\"claude\", \"codex\"]\n");
+    let cfg = e.home.join(".config/upskill");
+    fs::create_dir_all(&cfg).unwrap();
+    fs::write(cfg.join("config.toml"), "clients = [\"cursor\"]\n").unwrap();
+    let out = doctor(&e, &e.repo, &[]);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "{stdout}");
+    let has_note = |file: &str, client: &str| {
+        let tail =
+            format!("has the unknown client `{client}` in `clients`, which this upskill ignores");
+        stdout
+            .lines()
+            .any(|line| line.starts_with("note: ") && line.contains(file) && line.ends_with(&tail))
+    };
+    assert!(has_note("upskill.toml", "codex"), "{stdout}");
+    assert!(has_note("config.toml", "cursor"), "{stdout}");
+    assert!(!has_note("upskill.toml", "claude"), "{stdout}");
+
+    let out = doctor(&e, &e.repo, &["--json"]);
+    assert!(out.status.success());
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        json["manifest"]["unknown_clients"],
+        serde_json::json!(["codex"])
+    );
+    assert_eq!(
+        json["config_unknown_clients"],
+        serde_json::json!(["cursor"])
+    );
+}
+
+/// The keys of the JSON object that starts at the line `open`, at the
+/// indentation of that line plus two spaces, in the order of the text.
+fn keys_in_text_order(text: &str, open: &str) -> Vec<String> {
+    let indent = open.len() - open.trim_start().len();
+    let child = " ".repeat(indent + 2);
+    let mut keys = Vec::new();
+    let mut inside = false;
+    for line in text.lines() {
+        if !inside {
+            inside = line.starts_with(open);
+            continue;
+        }
+        if !line.starts_with(&child) {
+            break;
+        }
+        if let Some(rest) = line.strip_prefix(&format!("{child}\"")) {
+            if let Some(end) = rest.find("\":") {
+                keys.push(rest[..end].to_string());
+            }
+        }
+    }
+    keys
+}
+
+#[test]
+fn doctor_json_keys_follow_the_documented_order() {
+    let e = env();
+    write_manifest(
+        &e.repo,
+        &format!("future = 1\nclients = [\"codex\"]\n{BUNDLE_MANIFEST}"),
+    );
+    let cfg = e.home.join(".config/upskill");
+    fs::create_dir_all(&cfg).unwrap();
+    fs::write(
+        cfg.join("config.toml"),
+        "other = 2\nclients = [\"cursor\"]\n",
+    )
+    .unwrap();
+    fs::create_dir_all(e.repo.join(".upskill")).unwrap();
+    fs::write(e.repo.join(".upskill/config.yaml"), "clients: [claude]\n").unwrap();
+    let out = doctor(&e, &e.repo, &["--json", "--project"]);
+    assert!(out.status.success());
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(
+        keys_in_text_order(&text, "{"),
+        [
+            "scopes",
+            "in_both_scopes",
+            "support",
+            "manifest",
+            "config_unknown_keys",
+            "config_unknown_clients",
+            "leftover_configs"
+        ],
+        "{text}"
+    );
+    assert_eq!(
+        keys_in_text_order(&text, "  \"manifest\": {"),
+        [
+            "unknown_keys",
+            "unknown_clients",
+            "unknown_plugin_clients",
+            "invalid_entries",
+            "missing_recommendations"
+        ],
+        "{text}"
+    );
+    let scope = keys_in_text_order(&text, "    {");
+    assert_eq!(&scope[..2], ["scope", "root"], "{text}");
 }

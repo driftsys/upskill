@@ -744,3 +744,145 @@ fn update_dry_run_does_not_migrate() {
     assert!(project.join(".upskill/config.yaml").exists());
     assert!(!project.join("upskill.toml").exists());
 }
+
+/// AC: `clients` in `upskill.toml` selects the clients of `update`, which
+/// moves an install recorded for another client.
+#[test]
+fn clients_from_upskill_toml_restrict_update() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    let registry = tmp.path().join("registry");
+    stage_skill_registry(&registry, "code-review");
+    let project = stage_project(tmp.path());
+
+    common::upskill_cmd(&home)
+        .current_dir(&project)
+        .args(["add", registry.to_str().unwrap(), "--claude"])
+        .assert()
+        .success();
+    assert!(skill_claude(&project, "code-review").exists());
+    fs::write(project.join("upskill.toml"), "clients = [\"copilot\"]\n").unwrap();
+
+    common::upskill_cmd(&home)
+        .current_dir(&project)
+        .args(["update", "--yes"])
+        .assert()
+        .success();
+
+    assert!(skill_copilot(&project, "code-review").exists());
+    assert!(!skill_claude(&project, "code-review").exists());
+}
+
+/// AC: `update --dry-run` previews with the `clients` of the old YAML file
+/// that a real run would migrate. An install for Copilot only, and a YAML
+/// file that selects Claude, make the preview show an update.
+#[test]
+fn update_dry_run_previews_with_the_clients_of_the_yaml_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    let registry = tmp.path().join("registry");
+    stage_skill_registry(&registry, "code-review");
+    let project = stage_project(tmp.path());
+
+    common::upskill_cmd(&home)
+        .current_dir(&project)
+        .args(["add", registry.to_str().unwrap(), "--copilot"])
+        .assert()
+        .success();
+    fs::create_dir_all(project.join(".upskill")).unwrap();
+    fs::write(project.join(".upskill/config.yaml"), "clients: [claude]\n").unwrap();
+
+    common::upskill_cmd(&home)
+        .current_dir(&project)
+        .args(["update", "--dry-run"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("update   skill code-review"));
+
+    assert!(project.join(".upskill/config.yaml").exists());
+    assert!(!project.join("upskill.toml").exists());
+    assert!(skill_copilot(&project, "code-review").exists());
+    assert!(!skill_claude(&project, "code-review").exists());
+}
+
+/// AC: an unknown value in `clients` is ignored and the known values keep
+/// their meaning, in `upskill.toml` and in the global `config.toml`.
+#[test]
+fn unknown_client_values_are_ignored_and_known_ones_apply() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    let registry = tmp.path().join("registry");
+    stage_skill_registry(&registry, "code-review");
+    let project = stage_project(tmp.path());
+    fs::write(
+        project.join("upskill.toml"),
+        "clients = [\"claude\", \"codex\"]\n",
+    )
+    .unwrap();
+
+    common::upskill_cmd(&home)
+        .current_dir(&project)
+        .args(["add", registry.to_str().unwrap()])
+        .assert()
+        .success();
+    assert!(skill_claude(&project, "code-review").exists());
+    assert!(!skill_copilot(&project, "code-review").exists());
+
+    let other = stage_project(&tmp.path().join("second"));
+    fs::create_dir_all(home.join(".config/upskill")).unwrap();
+    fs::write(
+        home.join(".config/upskill/config.toml"),
+        "clients = [\"codex\", \"copilot\"]\n",
+    )
+    .unwrap();
+    common::upskill_cmd(&home)
+        .current_dir(&other)
+        .args(["add", registry.to_str().unwrap()])
+        .assert()
+        .success();
+    assert!(skill_copilot(&other, "code-review").exists());
+    assert!(!skill_claude(&other, "code-review").exists());
+}
+
+/// AC: a `clients` list with no known value behaves as `clients = []`: the
+/// built-in default selects every client.
+#[test]
+fn only_unknown_client_values_select_the_default() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    let registry = tmp.path().join("registry");
+    stage_skill_registry(&registry, "code-review");
+    let project = stage_project(tmp.path());
+    fs::write(project.join("upskill.toml"), "clients = [\"codex\"]\n").unwrap();
+
+    common::upskill_cmd(&home)
+        .current_dir(&project)
+        .args(["add", registry.to_str().unwrap()])
+        .assert()
+        .success();
+
+    assert!(skill_claude(&project, "code-review").exists());
+    assert!(skill_copilot(&project, "code-review").exists());
+    assert!(skill_opencode(&project, "code-review").exists());
+}
+
+/// AC: a `clients` value that is not a string is still an error.
+#[test]
+fn non_string_client_value_fails() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    let project = stage_project(tmp.path());
+    fs::write(project.join("upskill.toml"), "clients = [1]\n").unwrap();
+
+    common::upskill_cmd(&home)
+        .current_dir(&project)
+        .args(["update"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("upskill.toml"));
+}
