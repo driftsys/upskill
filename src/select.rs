@@ -160,6 +160,38 @@ impl ClientSelection {
     pub fn targets_mcp(&self, t: McpTarget) -> bool {
         self.clients.iter().any(|s| s.mcp() == t)
     }
+
+    /// True when client `c` is selected.
+    pub fn selects(&self, c: SelectedClient) -> bool {
+        self.clients.contains(&c)
+    }
+
+    /// The client names to record in a lockfile: empty for the implicit
+    /// default, so that an unrestricted install records no clients.
+    pub fn recorded_names(&self) -> Vec<String> {
+        if self.implicit_default {
+            Vec::new()
+        } else {
+            self.clients.iter().map(|c| c.name().to_string()).collect()
+        }
+    }
+
+    /// The selection that recorded client name lists give: the union of the
+    /// lists, or [`ClientSelection::all`] when a list is empty or no list is
+    /// given. A name that is not a client is ignored.
+    pub fn from_recorded<'a>(lists: impl IntoIterator<Item = &'a [String]>) -> Self {
+        let mut clients = BTreeSet::new();
+        for list in lists {
+            if list.is_empty() {
+                return Self::all();
+            }
+            clients.extend(
+                list.iter()
+                    .filter_map(|name| name.parse::<SelectedClient>().ok()),
+            );
+        }
+        Self::restrict(&clients.into_iter().collect::<Vec<_>>())
+    }
 }
 
 #[cfg(test)]
@@ -172,6 +204,26 @@ mod tests {
         for c in SelectedClient::ALL {
             assert_eq!(c.name().parse::<SelectedClient>().unwrap(), c);
         }
+    }
+
+    #[test]
+    fn recorded_names_are_empty_for_the_implicit_default() {
+        assert!(ClientSelection::all().recorded_names().is_empty());
+        let claude = ClientSelection::restrict(&[SelectedClient::Claude]);
+        assert_eq!(claude.recorded_names(), ["claude"]);
+    }
+
+    #[test]
+    fn from_recorded_is_the_union_or_all() {
+        let claude = vec!["claude".to_string()];
+        let vscode = vec!["vscode".to_string()];
+        let union = ClientSelection::from_recorded([claude.as_slice(), vscode.as_slice()]);
+        assert_eq!(
+            union,
+            ClientSelection::restrict(&[SelectedClient::Claude, SelectedClient::VsCode])
+        );
+        assert!(ClientSelection::from_recorded([claude.as_slice(), &[]]).is_all());
+        assert!(ClientSelection::from_recorded(std::iter::empty()).is_all());
     }
 
     #[test]

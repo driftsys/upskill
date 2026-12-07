@@ -120,15 +120,15 @@ failed until `update --force`.
    a source that the user declined, does not.
 4. **Preview hand-shake changes and unrecorded plugins and MCP servers.** A
    `CLAUDE.md`, `opencode.json` or `.vscode/settings.json` change is listed in
-   the block and is a reason to ask. The plugin preview covers every client
-   declared by the resolved bundles. The MCP preview covers only the selected
-   clients. The block has a line for each plugin or MCP server without a
-   lockfile record for the same client and name (#566). Each line is a reason to
-   ask. A record with any status suppresses the corresponding line. A failed
-   install writes no record, so the line appears in the next preview if the
-   record is still absent. The plugin and MCP steps run when the source is
-   applied without a kind restriction. A kind restriction omits both steps and
-   their preview lines.
+   the block and is a reason to ask. The plugin preview covers the clients
+   declared by the resolved bundles that the plugin selection selects (#743).
+   The MCP preview covers only the selected clients. The block has a line for
+   each plugin or MCP server without a lockfile record for the same client and
+   name (#566). Each line is a reason to ask. A record with any status
+   suppresses the corresponding line. A failed install writes no record, so the
+   line appears in the next preview if the record is still absent. The plugin
+   and MCP steps run when the source is applied without a kind restriction. A
+   kind restriction omits both steps and their preview lines.
 5. **`--yes` applies every source.** With `--yes`, or when stdin is not a
    terminal, every source is applied without a question, also a source whose
    preview changes nothing. Its plugin and MCP steps run unless the source has a
