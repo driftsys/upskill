@@ -6,8 +6,9 @@
 //! prints the command for each missing entry and `doctor` reports them
 //! (see [`crate::recommend`], ADR-0048). An unknown key is ignored, so that an
 //! older upskill can read a manifest that uses keys added later. An unknown
-//! client in a plugin entry's `clients` list is ignored for the same reason
-//! (see [`manifest_unknown_plugin_clients`]).
+//! client in the `clients` list, or in a plugin entry's `clients` list, is
+//! ignored for the same reason (see [`manifest_unknown_clients`] and
+//! [`manifest_unknown_plugin_clients`]).
 
 use std::path::Path;
 
@@ -24,6 +25,9 @@ pub const MANIFEST_FILE_NAME: &str = "upskill.toml";
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct Manifest {
+    /// The known clients of the list. An unknown value is dropped, so a list
+    /// with no known client is empty, as `clients = []` is.
+    #[serde(deserialize_with = "known_clients")]
     pub clients: Vec<SelectedClient>,
     pub registries: Vec<RegistryEntry>,
     pub recommend: Recommend,
@@ -78,6 +82,38 @@ impl PluginClient {
             _ => None,
         }
     }
+}
+
+/// Read the top-level `clients` list of strings and keep the known clients. A
+/// value that is not a string is an error.
+pub(crate) fn known_clients<'de, D>(de: D) -> Result<Vec<SelectedClient>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let names = Vec::<String>::deserialize(de)?;
+    Ok(names.iter().filter_map(|name| name.parse().ok()).collect())
+}
+
+/// The strings in the top-level `clients` list of `table` that name no known
+/// client, in file order.
+pub(crate) fn unknown_clients(table: &toml::Table) -> Vec<String> {
+    table
+        .get("clients")
+        .and_then(|c| c.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_str())
+        .filter(|name| name.parse::<SelectedClient>().is_err())
+        .map(str::to_string)
+        .collect()
+}
+
+/// The unknown values in the top-level `clients` list of `text`, in file
+/// order. Empty on a syntax error.
+pub fn manifest_unknown_clients(text: &str) -> Vec<String> {
+    text.parse::<toml::Table>()
+        .map(|table| unknown_clients(&table))
+        .unwrap_or_default()
 }
 
 /// Read a `clients` list of strings and keep the known clients. A value that
@@ -189,7 +225,8 @@ impl Level {
 }
 
 /// Append to `out` the dotted path of each key of `table` that `known` does
-/// not list, in file order of the table's key order.
+/// not list. A `toml::Table` is sorted by key, so the paths of one table are
+/// sorted, not in file order.
 pub(crate) fn collect_unknown(
     table: &toml::Table,
     prefix: &str,
@@ -269,6 +306,49 @@ mod tests {
                 "recommend.plugins[0].pin".to_string()
             ]
         );
+    }
+
+    #[test]
+    fn registries_is_a_known_manifest_key() {
+        let text = "[[registries]]\nname = \"a\"\nsource = \"b\"\nextra = 1\n";
+        assert_eq!(
+            manifest_unknown_keys(text),
+            vec!["registries[0].extra".to_string()]
+        );
+    }
+
+    fn clients_of(list: &str) -> Vec<SelectedClient> {
+        parse_manifest(&format!("clients = {list}\n"))
+            .unwrap()
+            .clients
+    }
+
+    #[test]
+    fn drops_unknown_clients_from_a_mixed_list() {
+        assert_eq!(
+            clients_of("[\"claude\", \"codex\", \"copilot\"]"),
+            vec![SelectedClient::Claude, SelectedClient::Copilot]
+        );
+    }
+
+    #[test]
+    fn a_list_of_only_unknown_clients_is_empty() {
+        assert!(clients_of("[\"codex\"]").is_empty());
+    }
+
+    #[test]
+    fn rejects_a_non_string_client() {
+        assert!(parse_manifest("clients = [1]\n").is_err());
+    }
+
+    #[test]
+    fn lists_unknown_clients_in_file_order() {
+        assert_eq!(
+            manifest_unknown_clients("clients = [\"b\", \"claude\", \"a\"]\n"),
+            vec!["b".to_string(), "a".to_string()]
+        );
+        assert!(manifest_unknown_clients("clients = [").is_empty());
+        assert!(manifest_unknown_clients("").is_empty());
     }
 
     #[test]

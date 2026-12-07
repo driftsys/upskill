@@ -1527,21 +1527,12 @@ fn recommend_project_root() -> Option<PathBuf> {
     has_manifest(&project).then_some(project)
 }
 
-/// The cache id of a recommended plugin for a client.
-fn plugin_id(
-    client: upskill::recommend::PluginClient,
-    plugin: &upskill::recommend::RecommendedPlugin,
-) -> String {
-    upskill::recommend::missing_plugins(&[(client, plugin)], |_, _| Some(false))
-        .remove(0)
-        .id
-}
-
 /// The recommendation lines of the manifest in `root`, and the cache change
 /// that goes with them. Bundle misses come from the global lockfile at every
 /// run. The plugin checks run when due, share the notice deadline, and cache
 /// only the ids of the missing plugins; a failed or timed-out check keeps the
-/// earlier result of that plugin. A malformed manifest or config, or an
+/// earlier result of that plugin, and a check that gave no answer at all is not
+/// recorded, so that the next run tries again. A malformed manifest or config, or an
 /// unreadable lockfile, gives no line.
 fn recommend_lines(
     cache: &mut notice::NoticeCache,
@@ -1595,16 +1586,18 @@ fn recommend_lines(
                     } else {
                         notice::PluginProbe::Unknown
                     };
-                    (plugin_id(*client, plugin), probe)
+                    (upskill::recommend::plugin_id(*client, plugin), probe)
                 })
                 .collect();
-            let previous = notice::cached_missing_plugins(cache, root);
-            notice::record_plugin_check(
-                cache,
-                root,
-                notice::plugin_ids_after_check(&previous, &results),
-                now,
-            );
+            if notice::plugin_check_answered(&results) {
+                let previous = notice::cached_missing_plugins(cache, root);
+                notice::record_plugin_check(
+                    cache,
+                    root,
+                    notice::plugin_ids_after_check(&previous, &results),
+                    now,
+                );
+            }
         }
         let cached = notice::cached_missing_plugins(cache, root);
         // An id whose entry left the manifest finds no target and drops out.
@@ -2366,7 +2359,7 @@ fn run_doctor(global: bool, project: bool, json: bool) -> i32 {
             return EXIT_ERROR;
         }
     }
-    let config_unknown = doctor_config_unknown_keys();
+    let config_report = doctor_config();
 
     match doctor_scopes(&roots) {
         Ok(report) => {
@@ -2374,12 +2367,12 @@ fn run_doctor(global: bool, project: bool, json: bool) -> i32 {
                 print_doctor_json(
                     &report,
                     manifest_report.as_ref(),
-                    &config_unknown,
+                    &config_report,
                     &doctor_leftover_configs(&roots),
                 );
             } else {
                 print_doctor_scopes(&report);
-                print_doctor_manifest(manifest_report.as_ref(), &config_unknown);
+                print_doctor_manifest(manifest_report.as_ref(), &config_report);
                 print_doctor_leftover_configs(&roots);
             }
             if report.is_clean() {
@@ -2399,22 +2392,36 @@ fn run_doctor(global: bool, project: bool, json: bool) -> i32 {
 struct DoctorManifest {
     path: PathBuf,
     unknown_keys: Vec<String>,
+    /// The unknown values of the top-level `clients` list.
+    unknown_clients: Vec<String>,
     /// (plugin name, value) of each unknown value in a plugin `clients` list.
     unknown_plugin_clients: Vec<(String, String)>,
+    /// The entries that upskill skips because a value holds a control
+    /// character, such as `recommend.bundles[0]`.
+    invalid_entries: Vec<String>,
     missing: Vec<upskill::recommend::Missing>,
 }
 
-/// The path of the global `config.toml` and its unknown keys, when it names
-/// any. An unreadable or malformed file gives none here; `load_config` names
-/// it in an error.
-fn doctor_config_unknown_keys() -> (PathBuf, Vec<String>) {
+/// What `doctor` reports about the global `config.toml`.
+struct DoctorConfig {
+    path: PathBuf,
+    unknown_keys: Vec<String>,
+    unknown_clients: Vec<String>,
+}
+
+/// The path of the global `config.toml` with its unknown keys and unknown
+/// `clients` values. An unreadable or malformed file gives none here;
+/// `load_config` names it in an error.
+fn doctor_config() -> DoctorConfig {
     let path = scope_root(Scope::Global)
         .map(|at| at.root.join(config::GLOBAL_CONFIG_PATH))
         .unwrap_or_default();
-    let keys = std::fs::read_to_string(&path)
-        .map(|text| config::config_unknown_keys(&text))
-        .unwrap_or_default();
-    (path, keys)
+    let text = std::fs::read_to_string(&path).unwrap_or_default();
+    DoctorConfig {
+        unknown_keys: config::config_unknown_keys(&text),
+        unknown_clients: upskill::manifest::manifest_unknown_clients(&text),
+        path,
+    }
 }
 
 /// Read the manifest of the project root of the notice, list its unknown keys
@@ -2435,6 +2442,7 @@ fn doctor_manifest() -> anyhow::Result<Option<DoctorManifest>> {
     let path = root.join(upskill::manifest::MANIFEST_FILE_NAME);
     let text = std::fs::read_to_string(&path).unwrap_or_default();
     let unknown_keys = upskill::manifest::manifest_unknown_keys(&text);
+    let unknown_clients = upskill::manifest::manifest_unknown_clients(&text);
     let unknown_plugin_clients = upskill::manifest::manifest_unknown_plugin_clients(&text);
     let global_root = scope_root(Scope::Global).ok().map(|at| at.root);
     let config = config::load_config(global_root.as_deref(), Some(&root))?;
@@ -2466,20 +2474,24 @@ fn doctor_manifest() -> anyhow::Result<Option<DoctorManifest>> {
     Ok(Some(DoctorManifest {
         path,
         unknown_keys,
+        unknown_clients,
         unknown_plugin_clients,
+        invalid_entries: upskill::recommend::invalid_entries(&manifest.recommend),
         missing,
     }))
 }
 
 /// Informational lines for the manifest and the global config. They do not
 /// change the exit code.
-fn print_doctor_manifest(manifest: Option<&DoctorManifest>, config: &(PathBuf, Vec<String>)) {
+fn print_doctor_manifest(manifest: Option<&DoctorManifest>, config: &DoctorConfig) {
     if style::is_quiet() {
         return;
     }
     if let Some(m) = manifest {
         if !m.unknown_keys.is_empty()
+            || !m.unknown_clients.is_empty()
             || !m.unknown_plugin_clients.is_empty()
+            || !m.invalid_entries.is_empty()
             || !m.missing.is_empty()
         {
             println!();
@@ -2491,9 +2503,23 @@ fn print_doctor_manifest(manifest: Option<&DoctorManifest>, config: &(PathBuf, V
                 m.path.display()
             );
         }
+        for client in &m.unknown_clients {
+            println!(
+                "{} {} has the unknown client `{client}` in `clients`, which this upskill ignores",
+                style::dim("note:"),
+                m.path.display()
+            );
+        }
         for (plugin, client) in &m.unknown_plugin_clients {
             println!(
                 "{} {} has the unknown client `{client}` for the plugin `{plugin}`, which this upskill ignores",
+                style::dim("note:"),
+                m.path.display()
+            );
+        }
+        for entry in &m.invalid_entries {
+            println!(
+                "{} {} has an invalid entry `{entry}`: a value holds a control character, so this upskill skips the entry",
                 style::dim("note:"),
                 m.path.display()
             );
@@ -2508,13 +2534,20 @@ fn print_doctor_manifest(manifest: Option<&DoctorManifest>, config: &(PathBuf, V
             );
         }
     }
-    if !config.1.is_empty() {
+    if !config.unknown_keys.is_empty() || !config.unknown_clients.is_empty() {
         println!();
-        for key in &config.1 {
+        for key in &config.unknown_keys {
             println!(
                 "{} {} has the unknown key `{key}`, which this upskill ignores",
                 style::dim("note:"),
-                config.0.display()
+                config.path.display()
+            );
+        }
+        for client in &config.unknown_clients {
+            println!(
+                "{} {} has the unknown client `{client}` in `clients`, which this upskill ignores",
+                style::dim("note:"),
+                config.path.display()
             );
         }
     }
@@ -2551,44 +2584,78 @@ fn print_doctor_leftover_configs(roots: &[ScopeRoot]) {
     }
 }
 
+/// The `doctor --json` document: the scope report with the optional notes
+/// after it. The keys follow the field order, which commands.md documents.
+#[derive(serde::Serialize)]
+struct DoctorJson<'a> {
+    #[serde(flatten)]
+    report: &'a DoctorScopes,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    manifest: Option<ManifestJson<'a>>,
+    #[serde(skip_serializing_if = "<[String]>::is_empty")]
+    config_unknown_keys: &'a [String],
+    #[serde(skip_serializing_if = "<[String]>::is_empty")]
+    config_unknown_clients: &'a [String],
+    #[serde(skip_serializing_if = "<[PathBuf]>::is_empty")]
+    leftover_configs: &'a [PathBuf],
+}
+
+#[derive(serde::Serialize)]
+struct ManifestJson<'a> {
+    unknown_keys: &'a [String],
+    unknown_clients: &'a [String],
+    unknown_plugin_clients: Vec<UnknownPluginClientJson<'a>>,
+    invalid_entries: &'a [String],
+    missing_recommendations: Vec<MissingJson<'a>>,
+}
+
+#[derive(serde::Serialize)]
+struct UnknownPluginClientJson<'a> {
+    plugin: &'a str,
+    client: &'a str,
+}
+
+#[derive(serde::Serialize)]
+struct MissingJson<'a> {
+    id: &'a str,
+    command: &'a str,
+}
+
 fn print_doctor_json(
     report: &DoctorScopes,
     manifest: Option<&DoctorManifest>,
-    config: &(PathBuf, Vec<String>),
+    config: &DoctorConfig,
     leftovers: &[PathBuf],
 ) {
     if style::is_quiet() {
         return;
     }
-    // serde_json::to_value cannot fail for owned data — every field on
-    // DoctorScopes derives Serialize and contains no maps with non-string
-    // keys. unwrap is safe.
-    let mut doc = serde_json::to_value(report).unwrap();
-    let map = doc.as_object_mut().unwrap();
-    if let Some(m) = manifest {
-        map.insert(
-            "manifest".into(),
-            serde_json::json!({
-                "unknown_keys": m.unknown_keys,
-                "unknown_plugin_clients": m
-                    .unknown_plugin_clients
-                    .iter()
-                    .map(|(plugin, client)| serde_json::json!({ "plugin": plugin, "client": client }))
-                    .collect::<Vec<_>>(),
-                "missing_recommendations": m
-                    .missing
-                    .iter()
-                    .map(|i| serde_json::json!({ "id": i.id, "command": i.command }))
-                    .collect::<Vec<_>>(),
-            }),
-        );
-    }
-    if !config.1.is_empty() {
-        map.insert("config_unknown_keys".into(), serde_json::json!(config.1));
-    }
-    if !leftovers.is_empty() {
-        map.insert("leftover_configs".into(), serde_json::json!(leftovers));
-    }
+    let doc = DoctorJson {
+        report,
+        manifest: manifest.map(|m| ManifestJson {
+            unknown_keys: &m.unknown_keys,
+            unknown_clients: &m.unknown_clients,
+            unknown_plugin_clients: m
+                .unknown_plugin_clients
+                .iter()
+                .map(|(plugin, client)| UnknownPluginClientJson { plugin, client })
+                .collect(),
+            invalid_entries: &m.invalid_entries,
+            missing_recommendations: m
+                .missing
+                .iter()
+                .map(|i| MissingJson {
+                    id: &i.id,
+                    command: &i.command,
+                })
+                .collect(),
+        }),
+        config_unknown_keys: &config.unknown_keys,
+        config_unknown_clients: &config.unknown_clients,
+        leftover_configs: leftovers,
+    };
+    // serde_json::to_string_pretty cannot fail for these types: every key is
+    // a string and every value serializes without error. unwrap is safe.
     println!("{}", serde_json::to_string_pretty(&doc).unwrap());
 }
 

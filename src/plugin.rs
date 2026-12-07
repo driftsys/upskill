@@ -689,11 +689,30 @@ mod tests {
     }
 
     #[test]
-    fn claude_check_until_is_not_installed_past_deadline() {
-        let past = std::time::Instant::now() - std::time::Duration::from_secs(1);
-        let result =
-            check_claude_plugin_installed_until("upskill@metapowers", PluginScope::User, past);
-        assert!(!result.is_installed());
+    fn copilot_list_ignores_a_line_after_the_installed_section() {
+        let list =
+            "Installed plugins:\n  • a@m (v1)\n\nOther plugins:\n  • upskill@metapowers (v1)\n";
+        assert!(copilot_list_has_plugin(list, "a@m"));
+        assert!(!copilot_list_has_plugin(list, "upskill@metapowers"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_command_that_outlives_the_deadline_is_a_failed_output() {
+        let start = std::time::Instant::now();
+        let deadline = start + std::time::Duration::from_millis(300);
+        let out = run_command_output_until("sh", &["-c", "sleep 30"], deadline);
+        assert!(start.elapsed() < std::time::Duration::from_secs(10));
+        match out {
+            CommandOutput::Failed { exit_code, stderr } => {
+                assert_eq!(exit_code, None);
+                assert!(
+                    stderr.contains("did not answer before the deadline"),
+                    "{stderr}"
+                );
+            }
+            _ => panic!("expected a failed output"),
+        }
     }
 
     #[test]

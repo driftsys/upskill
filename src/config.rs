@@ -20,7 +20,10 @@ use crate::select::{ClientSelection, SelectedClient};
 pub struct Config {
     pub registries: Vec<RegistryEntry>,
     /// Persistent consumer-side client selection (ADR-0012). Empty means the
-    /// built-in default: emit for the original four selected surfaces.
+    /// built-in default: emit for the original four selected surfaces. An
+    /// unknown value in the file is dropped, so a list with no known client is
+    /// empty.
+    #[serde(deserialize_with = "crate::manifest::known_clients")]
     pub clients: Vec<SelectedClient>,
 }
 
@@ -151,6 +154,15 @@ mod tests {
     }
 
     #[test]
+    fn registries_is_a_known_config_key() {
+        let text = "[[registries]]\nname = \"a\"\nsource = \"b\"\nextra = 1\n";
+        assert_eq!(
+            config_unknown_keys(text),
+            vec!["registries[0].extra".to_string()]
+        );
+    }
+
+    #[test]
     fn parse_config_with_registries() {
         let text = "[[registries]]\nname = \"foo\"\nsource = \"https://example.com/foo\"\n\n[[registries]]\nname = \"bar\"\nsource = \"https://example.com/bar\"\n";
         let cfg = parse_config(text).unwrap();
@@ -212,8 +224,20 @@ mod tests {
     }
 
     #[test]
-    fn parse_config_rejects_unknown_client() {
-        assert!(parse_config("clients = [\"cursor\"]\n").is_err());
+    fn parse_config_drops_unknown_clients_from_a_mixed_list() {
+        let cfg = parse_config("clients = [\"cursor\", \"claude\"]\n").unwrap();
+        assert_eq!(cfg.clients, vec![SelectedClient::Claude]);
+    }
+
+    #[test]
+    fn parse_config_with_only_unknown_clients_is_an_empty_list() {
+        let cfg = parse_config("clients = [\"cursor\"]\n").unwrap();
+        assert!(cfg.clients.is_empty());
+    }
+
+    #[test]
+    fn parse_config_rejects_a_non_string_client() {
+        assert!(parse_config("clients = [1]\n").is_err());
     }
 
     #[test]

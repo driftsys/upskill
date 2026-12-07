@@ -34,7 +34,7 @@ use crate::source::InstallSource;
 mod apply;
 mod bundle_plan;
 mod check;
-mod discovery;
+pub(crate) mod discovery;
 mod git;
 mod hash;
 mod ignore;

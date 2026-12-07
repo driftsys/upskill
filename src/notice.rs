@@ -613,6 +613,15 @@ pub enum PluginProbe {
     CliNotFound,
 }
 
+/// True when at least one result of a plugin check is an answer: a check
+/// whose results are all `Unknown` (the deadline passed, or every CLI failed)
+/// did not run, and is not recorded, so the next run tries again.
+pub fn plugin_check_answered(results: &[(String, PluginProbe)]) -> bool {
+    results
+        .iter()
+        .any(|(_, probe)| *probe != PluginProbe::Unknown)
+}
+
 /// The ids to cache after a plugin check, from the previously cached ids and
 /// the result for each target id. `Missing` is cached. `Unknown` keeps the
 /// previous state of the id (cached if it was, absent if it was not).
@@ -1862,15 +1871,22 @@ mod tests {
         let mut cache = NoticeCache::default();
         decide_recommend(&mut cache, &root(), &[missing("a")], false);
         let lines = decide_recommend(&mut cache, &root(), &[missing("a"), missing("b")], false);
-        assert_eq!(lines.len(), 2);
+        assert_eq!(
+            lines,
+            vec![
+                "upskill: this project recommends label a. Run \"cmd a\".",
+                "upskill: this project recommends label b. Run \"cmd b\"."
+            ]
+        );
     }
 
     #[test]
     fn recommend_repeat_prints_every_time() {
         let mut cache = NoticeCache::default();
         let m = [missing("a")];
-        assert_eq!(decide_recommend(&mut cache, &root(), &m, true).len(), 1);
-        assert_eq!(decide_recommend(&mut cache, &root(), &m, true).len(), 1);
+        let line = "upskill: this project recommends label a. Run \"cmd a\".";
+        assert_eq!(decide_recommend(&mut cache, &root(), &m, true), vec![line]);
+        assert_eq!(decide_recommend(&mut cache, &root(), &m, true), vec![line]);
     }
 
     #[test]
@@ -1880,7 +1896,10 @@ mod tests {
         decide_recommend(&mut cache, &root(), &m, false);
         assert!(decide_recommend(&mut cache, &root(), &[], false).is_empty());
         assert!(cache.recommend[&key(&root())].reported.is_empty());
-        assert_eq!(decide_recommend(&mut cache, &root(), &m, false).len(), 1);
+        assert_eq!(
+            decide_recommend(&mut cache, &root(), &m, false),
+            vec!["upskill: this project recommends label a. Run \"cmd a\"."]
+        );
     }
 
     #[test]
@@ -1908,6 +1927,23 @@ mod tests {
         record_plugin_check(&mut cache, &root(), vec![], 1);
         prune(&mut cache, |_| true, |_| false);
         assert!(cache.recommend.is_empty());
+    }
+
+    #[test]
+    fn a_plugin_check_with_only_unknown_results_is_not_an_answer() {
+        let unknown = ("plugin:claude:a".to_string(), PluginProbe::Unknown);
+        assert!(!plugin_check_answered(&[]));
+        assert!(!plugin_check_answered(&[unknown.clone(), unknown.clone()]));
+        for probe in [
+            PluginProbe::Present,
+            PluginProbe::Missing,
+            PluginProbe::CliNotFound,
+        ] {
+            assert!(plugin_check_answered(&[
+                unknown.clone(),
+                ("plugin:claude:b".to_string(), probe)
+            ]));
+        }
     }
 
     #[test]
