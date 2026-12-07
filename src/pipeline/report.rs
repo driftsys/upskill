@@ -105,8 +105,8 @@ pub struct InstallReport {
     /// Paths created, rewritten with different bytes, deleted, or left in
     /// place with adjusted executable bits, with or without `--force`.
     /// Rewrites preserve existing permissions. For unchanged files with a
-    /// planned mode, only executable bits can change. Each executable bit
-    /// set from that mode requires the matching read bit.
+    /// planned mode, only executable bits can change, and only on Unix. Each
+    /// executable bit set from that mode requires the matching read bit.
     pub changed: Vec<PathBuf>,
     /// Modified files that the new version of an item no longer contains.
     /// They are kept on disk and stay in the item's record. With
@@ -151,7 +151,7 @@ pub struct PreviewItem {
     /// Files that would be written with new content, or owned files whose
     /// bytes are kept and whose executable bits would be set to the target
     /// executable bits (each executable bit of the planned mode for which
-    /// the file has the matching read bit).
+    /// the file has the matching read bit; Unix only).
     pub write: Vec<PathBuf>,
     /// Files that would be deleted.
     pub delete: Vec<PathBuf>,
@@ -851,8 +851,8 @@ pub struct UpdateReport {
     /// Paths created, rewritten with different bytes, deleted, or left in
     /// place with adjusted executable bits, with or without `--force`.
     /// Rewrites preserve existing permissions. For unchanged files with a
-    /// planned mode, only executable bits can change. Each executable bit
-    /// set from that mode requires the matching read bit.
+    /// planned mode, only executable bits can change, and only on Unix. Each
+    /// executable bit set from that mode requires the matching read bit.
     pub changed: Vec<PathBuf>,
     /// Sources that were previewed.
     pub sources_considered: usize,

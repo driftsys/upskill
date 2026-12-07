@@ -598,6 +598,8 @@ fn update_completes_an_interrupted_resource_directory_to_file_change() {
         recorded_paths(tmp.path(), "res"),
         [".claude/skills/res/SKILL.md", ".claude/skills/res/notes"]
     );
+    let lock: serde_json::Value = serde_json::from_slice(&fs::read(&lock_path).unwrap()).unwrap();
+    assert!(lock["items"][0].get("pending").is_none(), "{lock}");
 }
 
 #[cfg(unix)]

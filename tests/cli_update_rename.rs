@@ -149,6 +149,32 @@ fn update_preserves_permissions_on_a_case_only_rule_rename() {
     );
 }
 
+/// On Windows, deleting a read-only file can fail (#722).
+#[cfg(windows)]
+#[test]
+fn update_recovers_a_case_only_rename_of_a_read_only_rule() {
+    let p = Project::new();
+    p.item("guard", "RULE", "Guard");
+    p.add(&["--claude"]);
+    let rules = p.target.join(".claude/rules");
+    let mut permissions = fs::metadata(rules.join("Guard.md")).unwrap().permissions();
+    permissions.set_readonly(true);
+    fs::set_permissions(rules.join("Guard.md"), permissions).unwrap();
+
+    p.item("guard", "RULE", "guard");
+    let out = p.update(&["--yes"]);
+
+    p.assert_renamed("Guard", "guard", &out);
+    assert_eq!(disk_names(&rules), ["guard.md"]);
+    let renamed = rules.join("guard.md");
+    let mut permissions = fs::metadata(&renamed).unwrap().permissions();
+    assert!(permissions.readonly());
+    // Writable again, so that the temporary directory can be deleted.
+    #[allow(clippy::permissions_set_readonly_false)]
+    permissions.set_readonly(false);
+    fs::set_permissions(&renamed, permissions).unwrap();
+}
+
 #[test]
 fn update_recovers_case_only_skill_folder_rename() {
     let p = Project::new();

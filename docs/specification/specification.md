@@ -234,26 +234,28 @@ a symbolic link) normally fails the command before any file is written. An empty
 directory is replaced when the same item's `files` or `pending` record already
 includes the planned file path. A layout change can also replace a directory by
 deleting only stale recorded files of the same item and pruning the empty
-directories they leave. The directory's own path can be absent from the item's
-records. This requires at least one such file in every directory. A regular file
-where a planned file needs a directory can also be deleted as a stale file
-(§2.2). When a directory at a destination is refused, the error says
-`<path> is a directory; remove it, then run the command again`. If creating a
-parent directory fails during a write, the error names the destination file. For
-`update` over several sources, the sources updated before are already applied;
-with a `schema: 1` lockfile, the adoption is already saved; when the deletion of
-a file of an item that its source no longer contains fails, the install of that
-source is already written and saved. A removal that is refused when it is
-planned (a symbolic link above a recorded path, or a recorded path that cannot
-be inspected) fails before the install of that source is written. For `update`,
-a directory source that resolves to no item and no bundle file while the
-lockfile records items from it, and a hand-shake file that cannot be updated
-(for example an `opencode.json` whose `instructions` is not an array), also fail
-the source before any file of that source is written, in every mode. Without
-`--force`, an item with at least one conflict is skipped as a whole: none of its
-files is written or deleted and its lockfile entry is not changed, except its
-`required_by` (§2.2). The other items are written. `add` then prints one line
-per conflict to stderr, `skipped <kind> <name>: <path> was modified` or
+directories they leave. This requires, in every directory, at least one such
+file, or, after an interrupted run, at least one recorded stale path that is
+already deleted. The path of the replaced directory itself then does not need a
+record. A regular file where a planned file needs a directory can also be
+deleted as a stale file (§2.2). When a directory at a destination is refused,
+the error says `<path> is a directory; remove it, then run the command again`.
+If creating a parent directory fails during a write, the error names the
+destination file. For `update` over several sources, the sources updated before
+are already applied; with a `schema: 1` lockfile, the adoption is already saved;
+when the deletion of a file of an item that its source no longer contains fails,
+the install of that source is already written and saved. A removal that is
+refused when it is planned (a symbolic link above a recorded path, or a recorded
+path that cannot be inspected) fails before the install of that source is
+written. For `update`, a directory source that resolves to no item and no bundle
+file while the lockfile records items from it, and a hand-shake file that cannot
+be updated (for example an `opencode.json` whose `instructions` is not an
+array), also fail the source before any file of that source is written, in every
+mode. Without `--force`, an item with at least one conflict is skipped as a
+whole: none of its files is written or deleted and its lockfile entry is not
+changed, except its `required_by` (§2.2). The other items are written. `add`
+then prints one line per conflict to stderr,
+`skipped <kind> <name>: <path> was modified` or
 `skipped <kind> <name>: <path> exists and is not managed by upskill`, followed
 by `Use --force to replace.`, and exits with code 1. `--force` replaces these
 files, deletes modified files that are no longer produced, and also replaces
@@ -271,15 +273,14 @@ On a case-insensitive file system, a planned destination that another entry
 records with a different case is compared with the actual spelling on disk. When
 both spellings identify the same file and both entries have the same `source`
 and source folder (`group`, allowing a case-only folder rename), the new item
-takes over the file. Modified files still require `--force`. The old file is
-deleted before the new file is written, and directories left empty are removed
-before the new directories are created, so the new files and recreated
-directories use the new case on disk. For a skill, the old directory keeps its
-spelling when it still holds a file that the takeover does not delete: an
-unmanaged file or a stale file that the old entry keeps. The old entry gives up
-the transferred file and is dropped when it has no file left; its other files
-stay recorded. Otherwise the item is skipped and the conflict names the owning
-kind and name:
+takes over the file. Modified files still require `--force`. Before the new file
+is written, the old file and its directories are renamed to the new case on
+disk; when that is not possible, the old file is deleted and directories left
+empty are removed. For a skill, the old directory keeps its spelling when it
+still holds a file that the takeover does not delete: an unmanaged file or a
+stale file that the old entry keeps. The old entry gives up the transferred file
+and is dropped when it has no file left; its other files stay recorded.
+Otherwise the item is skipped and the conflict names the owning kind and name:
 `skipped <kind> <name>: <path>
 is owned by <owner-kind> <owner-name>`. This
 ownership conflict applies even when the bytes already match. With `--force`,
@@ -1801,13 +1802,17 @@ deletes stale recorded files, removes accepted empty directories at file
 destinations and writes each file to a new file `.upskill-stage-<16 hex digits>`
 in its destination directory. After writing the stage file, it copies the
 existing file's permissions, including its executable bits and any read-only
-mode. For a case-only rename, it reads those permissions before deleting the old
-spelling. A new resource gets the source resource's mode and a new generated
-file gets the default mode of a new file. The atomic rename makes the
-destination a separate file. Any hard link to the replaced generated file or
-copied resource keeps its old content. On an error the command deletes the stage
-file and stops. For an existing file, the planned executable bits (§2.2) apply
-only when the file has the planned content hash (§2.1) and is left in place. The
+mode. When a file replaces a differently spelled file, that file is first
+renamed to the new spelling, so its permissions are kept; when the rename is not
+possible, the command reads its permissions and deletes it. A new resource gets
+the source resource's mode and a new generated file gets the default mode of a
+new file. The atomic rename makes the destination a separate file. Any hard link
+to the replaced generated file or copied resource keeps its old content. On an
+error the command deletes the stage file and stops. For an existing file, the
+planned executable bits (§2.2) apply only when the file has the planned content
+hash (§2.1) and is left in place. They do not apply to a file that an
+interrupted run rewrote (its content matches `pending` and not `files`, and
+other content is recorded for its path): that run kept its permissions. The
 other permission bits are preserved. (4) An `add` that removes excluded items
 moves their files aside and updates the global opencode instructions when a
 removed rule targeted opencode. For each written item the command sets `files`
