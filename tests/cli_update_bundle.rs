@@ -4766,6 +4766,117 @@ fn update_keeps_the_client_selection_of_each_bundle_of_a_source() {
     assert_eq!(bun["clients"], serde_json::json!(["claude"]), "{lock}");
 }
 
+/// The `clients:` configuration limits the plugins of `add` and `update` as a
+/// client flag does (#745).
+#[cfg(unix)]
+#[test]
+fn the_clients_configuration_limits_the_bundle_plugins_of_add_and_update() {
+    let consumer = tempfile::tempdir().unwrap();
+    let registry = tempfile::tempdir().unwrap();
+    setup_kind_registry(registry.path());
+    write_plugin_bundle(registry.path(), true);
+    write(
+        &consumer.path().join(".upskill/config.yaml"),
+        "clients: [claude]\n",
+    );
+    let (path, log) = fake_plugin_clis(consumer.path());
+    let source = registry.path().to_str().unwrap();
+
+    run_with_path(consumer.path(), &path, &["add", source, "bun", "--project"]);
+    let calls = log_text(&log);
+    assert!(
+        calls.contains("claude plugin install tool@tools"),
+        "{calls}"
+    );
+    assert!(!calls.contains("copilot "), "{calls}");
+    let lock = read_update_lock(consumer.path());
+    assert_eq!(lock["bundles"][0]["clients"], serde_json::json!(["claude"]));
+
+    let manifest = registry.path().join("bun.bundle.yaml");
+    let mut text = fs::read_to_string(&manifest).unwrap();
+    text.push_str(&TWO_CLIENT_PLUGIN["plugins:\n".len()..].replace("tool", "other"));
+    write(&manifest, &text);
+    run_with_path(consumer.path(), &path, &["update", "--yes", "--project"]);
+    let calls = log_text(&log);
+    assert!(
+        calls.contains("claude plugin install other@others"),
+        "{calls}"
+    );
+    assert!(!calls.contains("copilot "), "{calls}");
+    let lock = read_update_lock(consumer.path());
+    assert_eq!(lock["bundles"][0]["clients"], serde_json::json!(["claude"]));
+}
+
+/// A dependency bundle of another source records the selection of the root
+/// bundle that reaches it, and a bare `update` keeps it (#745).
+#[cfg(unix)]
+#[test]
+fn update_keeps_the_client_selection_of_a_dependency_bundle_of_another_source() {
+    let consumer = tempfile::tempdir().unwrap();
+    let registries = tempfile::tempdir().unwrap();
+    let dep_registry = registries.path().join("dep");
+    let top_registry = registries.path().join("top");
+    write_skill(&dep_registry, "d");
+    let dep_manifest = dep_registry.join("dep.bundle.yaml");
+    write(
+        &dep_manifest,
+        "schema: 1\nname: dep\ndescription: A dependency bundle.\nitems:\n  skills: [d]\n",
+    );
+    write_skill(&top_registry, "t");
+    write(
+        &top_registry.join("top.bundle.yaml"),
+        &format!(
+            "schema: 1\nname: top\ndescription: A root bundle.\nitems:\n  skills: [t]\nrequires:\n  - {{ name: dep, source: {} }}\n",
+            dep_registry.display()
+        ),
+    );
+    let (path, log) = fake_plugin_clis(consumer.path());
+    run_with_path(
+        consumer.path(),
+        &path,
+        &[
+            "add",
+            top_registry.to_str().unwrap(),
+            "top",
+            "--project",
+            "--claude",
+        ],
+    );
+    let dep_record = |lock: &serde_json::Value| {
+        lock["bundles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|b| b["name"] == "dep")
+            .cloned()
+            .unwrap()
+    };
+    let lock = read_update_lock(consumer.path());
+    assert_eq!(
+        dep_record(&lock)["clients"],
+        serde_json::json!(["claude"]),
+        "{lock}"
+    );
+
+    let mut text = fs::read_to_string(&dep_manifest).unwrap();
+    text.push_str(TWO_CLIENT_PLUGIN);
+    write(&dep_manifest, &text);
+    run_with_path(consumer.path(), &path, &["update", "--yes", "--project"]);
+
+    let calls = log_text(&log);
+    assert!(
+        calls.contains("claude plugin install tool@tools"),
+        "{calls}"
+    );
+    assert!(!calls.contains("copilot "), "{calls}");
+    let lock = read_update_lock(consumer.path());
+    assert_eq!(
+        dep_record(&lock)["clients"],
+        serde_json::json!(["claude"]),
+        "{lock}"
+    );
+}
+
 /// A client flag of `update` limits the preview and the install of a plugin
 /// that the bundle gained.
 #[cfg(unix)]
