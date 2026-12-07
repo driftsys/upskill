@@ -938,4 +938,12 @@ fn doctor_json_keys_follow_the_documented_order() {
     );
     let scope = keys_in_text_order(&text, "    {");
     assert_eq!(&scope[..2], ["scope", "root"], "{text}");
+    // The unknown keys and the unknown clients of config.toml differ here, so
+    // each key must carry its own list.
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(json["config_unknown_keys"], serde_json::json!(["other"]));
+    assert_eq!(
+        json["config_unknown_clients"],
+        serde_json::json!(["cursor"])
+    );
 }
