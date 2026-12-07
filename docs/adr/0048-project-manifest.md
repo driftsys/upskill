@@ -99,7 +99,8 @@ a rewrite.
    keeps, under `recommend`, the time of the check and only the ids found
    missing. A set of missing ids prints once and prints again when the set
    changes; with `--repeat` it prints at every run. A failed or timed-out check
-   keeps the earlier cached result of that id, and an absent CLI drops it. A
+   keeps the earlier cached result of that id, and an absent CLI drops it (on
+   Unix only; on Windows an absent CLI counts as a failed check, debt #737). A
    malformed manifest, config or lockfile prints nothing, so the contract of the
    notice (exit 0, nothing on stderr, no fetch) holds. A plugin installed after
    the check can stay reported for up to 24 hours.

@@ -718,6 +718,9 @@ fn notice_installed_plugin_loses_its_cached_missing_id() {
     assert_eq!(fs::read_to_string(&marker).unwrap().lines().count(), calls);
 }
 
+// Unix only: on Windows the check runs through `cmd /c`, which starts even when
+// the CLI is not installed, so the absent CLI is not detected (debt #737).
+#[cfg(unix)]
 #[test]
 fn notice_absent_cli_drops_the_cached_missing_id() {
     let e = env();

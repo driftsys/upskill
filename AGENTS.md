@@ -237,7 +237,8 @@ with no answer is not recorded and runs again at the next notice), and
 `notice.json` caches only the missing plugin ids under `recommend`. A malformed
 manifest or config, or an unreadable lockfile, prints no recommendation. A
 failed or timed-out plugin CLI keeps the earlier result of that plugin, and a
-CLI that is not installed drops it; bundle lines still print.
+CLI that is not installed drops it (on Unix only; on Windows it counts as a
+failed check, debt #737); bundle lines still print.
 
 ### Source format
 
