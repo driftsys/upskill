@@ -273,15 +273,14 @@ On a case-insensitive file system, a planned destination that another entry
 records with a different case is compared with the actual spelling on disk. When
 both spellings identify the same file and both entries have the same `source`
 and source folder (`group`, allowing a case-only folder rename), the new item
-takes over the file. Modified files still require `--force`. The old file is
-deleted before the new file is written, and directories left empty are removed
-before the new directories are created, so the new files and recreated
-directories use the new case on disk. For a skill, the old directory keeps its
-spelling when it still holds a file that the takeover does not delete: an
-unmanaged file or a stale file that the old entry keeps. The old entry gives up
-the transferred file and is dropped when it has no file left; its other files
-stay recorded. Otherwise the item is skipped and the conflict names the owning
-kind and name:
+takes over the file. Modified files still require `--force`. Before the new file
+is written, the old file and its directories are renamed to the new case on
+disk; when that is not possible, the old file is deleted and directories left
+empty are removed. For a skill, the old directory keeps its spelling when it
+still holds a file that the takeover does not delete: an unmanaged file or a
+stale file that the old entry keeps. The old entry gives up the transferred file
+and is dropped when it has no file left; its other files stay recorded.
+Otherwise the item is skipped and the conflict names the owning kind and name:
 `skipped <kind> <name>: <path>
 is owned by <owner-kind> <owner-name>`. This
 ownership conflict applies even when the bytes already match. With `--force`,

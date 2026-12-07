@@ -120,9 +120,10 @@ pub(super) struct ItemChanges {
     /// `Owned` destinations that are not rewritten: see the rule in the
     /// rustdoc of [`decide_plan`].
     pub unchanged: BTreeSet<PathBuf>,
-    /// The `unchanged` destinations that only an interrupted run wrote: the
-    /// content matches the `pending` record and not the `files` record. That
-    /// run kept their mode, so this run keeps it too.
+    /// The `unchanged` destinations that an interrupted run rewrote: the
+    /// content matches a `pending` record and no `files` record, and another
+    /// content of the path is recorded too. That run kept their mode, so this
+    /// run keeps it too.
     pub keep_mode: BTreeSet<PathBuf>,
     /// Empty directories at destinations already recorded for this item.
     pub replace_directories: BTreeSet<PathBuf>,
@@ -427,10 +428,11 @@ pub(super) fn decide_plan(
             }
             // A previous takeover may have saved pending ownership but
             // stopped before deleting the old spelling. Journal paths use
-            // the incoming layout; recover the spelling from disk.
-            if !records.is_empty() {
+            // the incoming layout; recover the spelling from disk. A stale
+            // file of this item can also be another spelling of this file.
+            if !records.is_empty() || delete.iter().any(|old| same_case_path(old, &file.rel)) {
                 if let Some(actual) = disk_spelling(target, &file.rel)? {
-                    if actual != file.rel {
+                    if actual != file.rel && (!records.is_empty() || delete.contains(&actual)) {
                         if !delete.contains(&actual) {
                             check_no_item_symlink(target, &actual)?;
                             delete.push(actual.clone());
@@ -451,17 +453,22 @@ pub(super) fn decide_plan(
             });
             if owners.is_empty() && !deletes_alias && same_content {
                 unchanged.insert(file.rel.clone());
-                if let Some(entry) = entry {
-                    let owned_by = |list: &[OwnedFile]| -> Result<bool> {
-                        let hashes: Vec<&str> = list
-                            .iter()
-                            .filter(|f| f.path == path)
-                            .map(|f| f.sha256.as_str())
-                            .collect();
-                        Ok(state_of(target, &file.rel, &path, &hashes)? == FileState::Owned)
-                    };
-                    if owned_by(&entry.pending)? && !owned_by(&entry.files)? {
-                        keep_mode.insert(file.rel.clone());
+                // `records` holds another content of this path, so the
+                // interrupted run rewrote a file.
+                let owned_by = |hashes: &[&str]| -> Result<bool> {
+                    Ok(state_of(target, &file.rel, &path, hashes)? == FileState::Owned)
+                };
+                let current: Vec<&str> = entry
+                    .iter()
+                    .flat_map(|e| &e.files)
+                    .filter(|f| f.path == path)
+                    .map(|f| f.sha256.as_str())
+                    .collect();
+                if !owned_by(&current)? && owned_by(&hashes)? {
+                    for hash in &hashes {
+                        if !owned_by(&[hash])? {
+                            keep_mode.insert(file.rel.clone());
+                        }
                     }
                 }
             }
@@ -731,9 +738,10 @@ pub(super) fn execute_plan(
             .extend(conflicts.into_iter().map(|conflict| conflict.path));
         let mut previous_permissions = BTreeMap::new();
         let mut respelled = BTreeSet::new();
+        let delete_set: BTreeSet<PathBuf> = delete.iter().cloned().collect();
         for (rel, old_spelling) in case_replacements {
             let permissions = file_permissions(&target.join(&old_spelling))?;
-            if respell(target, &old_spelling, &rel)? {
+            if respell(target, &old_spelling, &rel, &delete_set)? {
                 respelled.insert(old_spelling);
             } else if let Some(permissions) = permissions {
                 previous_permissions.insert(rel, permissions);
@@ -840,6 +848,12 @@ pub(super) fn give_up_files(
     transferred
 }
 
+fn same_case_path(a: &Path, b: &Path) -> bool {
+    a.to_str()
+        .zip(b.to_str())
+        .is_some_and(|(a, b)| same_case(a, b))
+}
+
 fn same_case(a: &str, b: &str) -> bool {
     a.to_lowercase() == b.to_lowercase()
 }
@@ -880,21 +894,37 @@ pub(super) fn disk_spelling(target: &Path, rel: &Path) -> Result<Option<PathBuf>
     Ok(Some(actual))
 }
 
-/// Renames the existing file `old` to its other spelling `new`, directory by
-/// directory, below the kind directory. The file keeps its permissions on
-/// disk, also when the process stops before the write, and a read-only file
-/// is not deleted, which Windows refuses. Returns whether the file now has
-/// the spelling `new`: a case-only rename can fail or have no effect on some
-/// file systems, and the first two components are never renamed.
-fn respell(target: &Path, old: &Path, new: &Path) -> Result<bool> {
-    let mut dir = target.to_path_buf();
+/// Renames the existing file `old` to its other spelling `new`, and each
+/// directory below the kind directory when `delete` holds every file in it: a
+/// directory with any other file keeps its spelling. The file keeps its
+/// permissions on disk, also when the process stops before the write, and a
+/// read-only file is not deleted, which can fail on Windows. Returns false
+/// when a rename fails or has no effect, as on some file systems.
+fn respell(target: &Path, old: &Path, new: &Path, delete: &BTreeSet<PathBuf>) -> Result<bool> {
+    let count = new.components().count();
+    let mut old_rel = PathBuf::new();
+    let mut new_rel = PathBuf::new();
     for (index, (from, to)) in old.components().zip(new.components()).enumerate() {
-        if index >= 2 && from != to {
-            let _ = fs::rename(dir.join(from), dir.join(to));
+        let dir = target.join(&new_rel);
+        old_rel.push(from);
+        new_rel.push(to);
+        if index < 2 {
+            continue;
         }
-        dir.push(to);
+        let spelled = || -> Result<bool> {
+            Ok(disk_spelling(target, &new_rel)?
+                .is_some_and(|actual| actual.file_name() == new_rel.file_name()))
+        };
+        let is_file = index + 1 == count;
+        if spelled()? || (!is_file && !only_stale_files(target, &old_rel, delete, &[])) {
+            continue;
+        }
+        let _ = fs::rename(dir.join(from), dir.join(to));
+        if !spelled()? {
+            return Ok(false);
+        }
     }
-    Ok(disk_spelling(target, new)?.is_some_and(|actual| actual == new))
+    Ok(true)
 }
 
 /// Other entries whose differently cased path is this same file on disk.
@@ -1327,7 +1357,10 @@ fn only_stale_files(
         }
         empty = false;
     }
-    !empty || stale_paths.iter().any(|path| path.starts_with(rel))
+    !empty
+        || stale_paths
+            .iter()
+            .any(|path| path != rel && path.starts_with(rel))
 }
 
 /// Like [`check_no_item_symlink`], but the last component of `rel` is not
@@ -1450,8 +1483,11 @@ pub(super) fn prune_empty_parents(target: &Path, rel: &Path) {
             break;
         }
         // `remove_dir` fails on a directory that is not empty; stop there.
-        if fs::remove_dir(target.join(d)).is_err() {
-            break;
+        // A directory that is absent already, for example because an
+        // interrupted run removed it, does not stop the pruning.
+        match fs::remove_dir(target.join(d)) {
+            Err(err) if err.kind() != ErrorKind::NotFound => break,
+            _ => {}
         }
         dir = d.parent();
     }
@@ -3205,16 +3241,56 @@ mod repeatable_tests {
         assert_eq!(mode & 0o7777, 0o440, "{mode:o}");
     }
 
+    /// A case-only rename of a resource of one item keeps its permissions. A
+    /// directory that holds a file of the user keeps its spelling.
+    #[cfg(unix)]
+    #[test]
+    fn a_case_only_rename_within_an_item_keeps_the_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        const OLD: &str = ".claude/skills/s/Sub/Notes.md";
+        const NEW: &str = ".claude/skills/s/sub/notes.md";
+        for (mine, dir) in [(false, "sub"), (true, "Sub")] {
+            let tmp = tempfile::tempdir().unwrap();
+            put(tmp.path(), A, b"a");
+            put(tmp.path(), OLD, b"x");
+            if !tmp.path().join(NEW).exists() {
+                return; // case-sensitive file system
+            }
+            if mine {
+                put(tmp.path(), ".claude/skills/s/Sub/mine.md", b"mine");
+            }
+            fs::set_permissions(tmp.path().join(OLD), fs::Permissions::from_mode(0o440)).unwrap();
+            let mut lock = Lockfile::new();
+            lock.items
+                .push(entry(vec![owned(A, b"a"), owned(OLD, b"x")], vec![]));
+            let plan = [planned(&[(A, b"a"), (NEW, b"x")])];
+            apply_plan(tmp.path(), &mut lock, &plan, false, None, false).unwrap();
+            let new = Path::new(NEW);
+            let expected = Path::new(".claude/skills/s").join(dir).join("notes.md");
+            assert_eq!(disk_spelling(tmp.path(), new).unwrap(), Some(expected));
+            let mode = fs::metadata(tmp.path().join(new))
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o7777, 0o440, "{mode:o}");
+        }
+    }
+
     /// An empty directory that an interrupted run left above a deleted stale
     /// file does not block the write; any other empty directory does (#722).
     #[test]
     fn a_retry_replaces_a_directory_whose_stale_files_are_deleted() {
         const FILE: &str = ".claude/skills/s/notes";
-        for (extra, ok) in [(None, true), (Some("notes/mine"), false)] {
+        // The last case stopped after one of the directories was pruned.
+        for (dirs, extra, ok) in [
+            ("notes/sub/deep", None, true),
+            ("notes/sub/deep", Some("notes/mine"), false),
+            ("notes/sub", None, true),
+        ] {
             let tmp = tempfile::tempdir().unwrap();
             put(tmp.path(), A, b"a");
             let skill = tmp.path().join(".claude/skills/s");
-            fs::create_dir_all(skill.join("notes/sub/deep")).unwrap();
+            fs::create_dir_all(skill.join(dirs)).unwrap();
             if let Some(extra) = extra {
                 fs::create_dir(skill.join(extra)).unwrap();
             }

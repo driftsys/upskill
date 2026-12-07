@@ -149,7 +149,7 @@ fn update_preserves_permissions_on_a_case_only_rule_rename() {
     );
 }
 
-/// On Windows, a read-only file cannot be deleted (#722).
+/// On Windows, deleting a read-only file can fail (#722).
 #[cfg(windows)]
 #[test]
 fn update_recovers_a_case_only_rename_of_a_read_only_rule() {

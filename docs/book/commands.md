@@ -320,11 +320,9 @@ Use --force to replace.
 ```
 
 and exits with code 1. A printed path is relative to the install root and uses
-`/` as separator. On Windows, the path of a resource file can also contain `\`
-after the kind directory, so one printed path can contain both separators.
-`add --force` replaces these files, deletes a modified file that the source no
-longer contains, and also replaces an item installed from another source. It
-then lists the replaced or deleted files after
+`/` as separator. `add --force` replaces these files, deletes a modified file
+that the source no longer contains, and also replaces an item installed from
+another source. It then lists the replaced or deleted files after
 `Replaced or deleted <n> modified or unmanaged file(s) (--force)`; `-q/--quiet`
 hides this list.
 
@@ -332,14 +330,14 @@ On a case-insensitive file system, a destination that another lockfile entry
 records with a different case is checked against the actual file on disk. When
 both entries have the same source and source folder (`source` and `group`,
 allowing a case-only folder rename), the new item takes over that file. Modified
-files still require `--force`. Before writing, `add` deletes the old file and
-removes any directories left empty, so the new files and recreated directories
-use the new case on disk. For a skill, the old directory keeps its spelling when
-it still holds a file that the takeover does not delete: an unmanaged file or a
-stale file that the old entry keeps. The old entry gives up the transferred
-files and is dropped when it has no file left. Other files of that entry stay
-recorded. When the source or source folder differs, `add` skips the item and
-names the owner, for example:
+files still require `--force`. Before writing, `add` renames the old file and
+its directories to the new case on disk; when that is not possible, it deletes
+the old file and removes any directories left empty. For a skill, the old
+directory keeps its spelling when it still holds a file that the takeover does
+not delete: an unmanaged file or a stale file that the old entry keeps. The old
+entry gives up the transferred files and is dropped when it has no file left.
+Other files of that entry stay recorded. When the source or source folder
+differs, `add` skips the item and names the owner, for example:
 
 ```text
 skipped rule guard: .claude/rules/guard.md is owned by rule Guard
@@ -988,23 +986,23 @@ directory at a destination is refused, the error says
 A layout change can first delete stale recorded files of the same item and prune
 the directories they leave empty. This also applies when an old resource
 directory becomes a file, provided every entry in the directory tree leads to a
-stale recorded file. The directory's own path can be absent from the item's
-records. A regular file where the new version needs a directory is accepted when
-it is such a stale file. An unchanged stale file is deleted. A modified stale
-file is kept and the item is skipped unless `--force` allows its deletion. If a
-parent directory cannot be created, the error names the destination file. Three
-cases are not "before any change": an `update` over several sources has already
-applied the sources it updated before, a `schema: 1` lockfile has already been
-adopted and saved, and when the deletion of a file of an item that its source no
-longer contains fails, the install of that source has already been written and
-saved. A removal that is refused when it is planned (a symbolic link above a
-recorded path, or a recorded path that cannot be inspected) fails before the
-install of that source is written. This applies also with `--force`. For
-`update`, two other cases also fail a source before any file of that source is
-written, in every mode: a directory source that resolves to no item and no
-bundle file while the lockfile records items from it, and a hand-shake file that
-cannot be updated (for example an `opencode.json` whose `instructions` is not an
-array).
+stale recorded file, or to one that an interrupted run already deleted. The path
+of the replaced directory itself then does not need a record. A regular file
+where the new version needs a directory is accepted when it is such a stale
+file. An unchanged stale file is deleted. A modified stale file is kept and the
+item is skipped unless `--force` allows its deletion. If a parent directory
+cannot be created, the error names the destination file. Three cases are not
+"before any change": an `update` over several sources has already applied the
+sources it updated before, a `schema: 1` lockfile has already been adopted and
+saved, and when the deletion of a file of an item that its source no longer
+contains fails, the install of that source has already been written and saved. A
+removal that is refused when it is planned (a symbolic link above a recorded
+path, or a recorded path that cannot be inspected) fails before the install of
+that source is written. This applies also with `--force`. For `update`, two
+other cases also fail a source before any file of that source is written, in
+every mode: a directory source that resolves to no item and no bundle file while
+the lockfile records items from it, and a hand-shake file that cannot be updated
+(for example an `opencode.json` whose `instructions` is not an array).
 
 Older installations may record `gitlab:org/repo` or
 `gitlab+gitlab.example.com:org/team/repo:skills/team.bundle.yaml` source labels.
