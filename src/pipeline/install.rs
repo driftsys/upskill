@@ -1183,7 +1183,8 @@ pub(super) fn resolve_bundle_request(
 // ---------------------------------------------------------------------------
 
 /// Iterate all resolved bundles, attempt to install each declared plugin for
-/// each of its client(s) that `selection` selects (#743), and return
+/// each of its client(s) that `selection_for(<bundle name>)` selects (#743),
+/// and return
 /// structured results. Follows the warn-skip policy: if a client CLI is not
 /// on PATH, records `PluginOutcome::CliNotFound` but does not fail the
 /// overall install.
@@ -1191,7 +1192,7 @@ pub(super) fn install_plugins_from_bundles(
     bundles: &[crate::model::Bundle],
     scope: crate::plugin::PluginScope,
     target: &Path,
-    selection: &ClientSelection,
+    selection_for: &dyn Fn(&str) -> ClientSelection,
 ) -> Vec<PluginResult> {
     use crate::model::bundle::{
         ClaudePluginDescriptor, CopilotPluginDescriptor, OpencodePluginDescriptor,
@@ -1202,6 +1203,7 @@ pub(super) fn install_plugins_from_bundles(
     let mut results = Vec::new();
 
     for bundle in bundles {
+        let selection = selection_for(&bundle.name);
         for (plugin_name, entry) in &bundle.plugins {
             let mut entry = entry.clone();
             if !selection.selects(SelectedClient::Claude) {

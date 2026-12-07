@@ -369,6 +369,7 @@ fn run_add(args: AddArgs) -> i32 {
         source_kinds: Default::default(),
         item_clients: Default::default(),
         plugin_selection: selection.clone(),
+        bundle_plugin_selections: Default::default(),
         selection,
         keep_unwithheld_edits: false,
         keep_recorded_excludes: false,

@@ -676,56 +676,56 @@ registration and `update --yes` repairs it for a source without a kind
 restriction. A plugin that the lockfile records for a bundle of a source of the
 run as installed, when the check of `doctor` reports it missing, or as skipped,
 is installed again when the source is applied and also when its preview changes
-nothing, in a terminal run as well; not for a source under a kind restriction,
-not for a source that the answer did not apply, not with `--dry-run` and not
-with `--check` (ADR-0008). A change of only `required_by` in an item record is
-not shown and does not cause a question; it is saved when the source is applied,
-and also when the preview of the source changes nothing, but not with
-`--dry-run` or for a declined source. `required_by` is refreshed when `add`
-writes its install, when `update` applies a source, and when `update` does not
-apply a source whose preview changes nothing; a dry run, a declined source and a
-source at which the run stops refresh nothing. A refresh computes `required_by`
-of every lockfile entry again, and rewrites an entry only where the new value
-differs. An install by item names, or of a whole directory source, evaluates
-every item in its item closure as a requirer, including required items. A bundle
-install, and a request that also names a bundle (resolved by name), evaluate no
-requirer. An update of a directory source with recorded bundles evaluates every
-item in the merged bundle and direct-item closure, including bundle members even
-when there are no direct items. The bundle closure itself contributes no
-item-level `requires` edges. A kind restriction retains only items of the
-selected kinds in the closure; a kind-restricted `add` or `update` leaves
-`required_by` unchanged on entries it does not plan, also in other sources.
-Requirers outside the kind restriction keep their edges on planned entries as
-well, because they are not evaluated. Within the entries being refreshed, an
-evaluated requirer is removed and added back where it still requires the item;
-an excluded dependency gets no link (see below). Every other requirer is kept,
-also when it is not installed. The result does not depend on the order of the
-sources or of two `add` commands. Each lockfile records one set of excluded item
-names, for its install scope (§4). `add` and `update` skip every item of the
-set, also an excluded bundle member and an excluded `requires:` dependency from
-another source, before they link a `required_by` entry to it; an excluded
-dependency does not pull its own `requires:` items, and a whole-source `add`
-skips excluded items too. An `add` records its `--exclude` names in the set. The
-excludes of an `add` are the recorded names, minus the item names that it
-installs by name, plus its own `--exclude` names; an `update` uses the same
-rule, with the item names that are installed by name in place of the item names
-of the command line, so an exclude never removes an item that was installed by
-name. For this rule, `update` counts every item that the lockfile records for
-the source as installed by name, also a bundle member. An `update` never removes
-a name from the set. An item name given on the command line of an `add` is
-removed from the set, unless the same `add` also excludes it, so
-`add <source> <name>` installs an item that an earlier `add` excluded. An `add`
-without item names and without `--exclude` keeps the set and keeps the recorded
-items out. When `add <source> --exclude <name>` names an item that is installed
-from the same source, and the same `add` does not also name the item, `add`
-removes that item only, within the kinds that `--kind` selects: its files and
-its lock entry, no other item of a co-located group, no bundle record and no
-plugin entry. It keeps each `required_by` link that names the item, as `remove`
-does. `doctor` reports the dependency as orphaned when all its recorded
-requirers are absent and its entry has no `direct` flag. `add` prints
-`removed — excluded <kind> <name>` on stdout. When a recorded file of the item
-was modified, `add` removes nothing of the item: its files and its lock entry
-stay, the exclude is recorded, and stderr gets
+nothing, in a terminal run as well, for a client that the plugin selection of
+its bundle selects (§2.6); not for a source under a kind restriction, not for a
+source that the answer did not apply, not with `--dry-run` and not with
+`--check` (ADR-0008). A change of only `required_by` in an item record is not
+shown and does not cause a question; it is saved when the source is applied, and
+also when the preview of the source changes nothing, but not with `--dry-run` or
+for a declined source. `required_by` is refreshed when `add` writes its install,
+when `update` applies a source, and when `update` does not apply a source whose
+preview changes nothing; a dry run, a declined source and a source at which the
+run stops refresh nothing. A refresh computes `required_by` of every lockfile
+entry again, and rewrites an entry only where the new value differs. An install
+by item names, or of a whole directory source, evaluates every item in its item
+closure as a requirer, including required items. A bundle install, and a request
+that also names a bundle (resolved by name), evaluate no requirer. An update of
+a directory source with recorded bundles evaluates every item in the merged
+bundle and direct-item closure, including bundle members even when there are no
+direct items. The bundle closure itself contributes no item-level `requires`
+edges. A kind restriction retains only items of the selected kinds in the
+closure; a kind-restricted `add` or `update` leaves `required_by` unchanged on
+entries it does not plan, also in other sources. Requirers outside the kind
+restriction keep their edges on planned entries as well, because they are not
+evaluated. Within the entries being refreshed, an evaluated requirer is removed
+and added back where it still requires the item; an excluded dependency gets no
+link (see below). Every other requirer is kept, also when it is not installed.
+The result does not depend on the order of the sources or of two `add` commands.
+Each lockfile records one set of excluded item names, for its install scope
+(§4). `add` and `update` skip every item of the set, also an excluded bundle
+member and an excluded `requires:` dependency from another source, before they
+link a `required_by` entry to it; an excluded dependency does not pull its own
+`requires:` items, and a whole-source `add` skips excluded items too. An `add`
+records its `--exclude` names in the set. The excludes of an `add` are the
+recorded names, minus the item names that it installs by name, plus its own
+`--exclude` names; an `update` uses the same rule, with the item names that are
+installed by name in place of the item names of the command line, so an exclude
+never removes an item that was installed by name. For this rule, `update` counts
+every item that the lockfile records for the source as installed by name, also a
+bundle member. An `update` never removes a name from the set. An item name given
+on the command line of an `add` is removed from the set, unless the same `add`
+also excludes it, so `add <source> <name>` installs an item that an earlier
+`add` excluded. An `add` without item names and without `--exclude` keeps the
+set and keeps the recorded items out. When `add <source> --exclude <name>` names
+an item that is installed from the same source, and the same `add` does not also
+name the item, `add` removes that item only, within the kinds that `--kind`
+selects: its files and its lock entry, no other item of a co-located group, no
+bundle record and no plugin entry. It keeps each `required_by` link that names
+the item, as `remove` does. `doctor` reports the dependency as orphaned when all
+its recorded requirers are absent and its entry has no `direct` flag. `add`
+prints `removed — excluded <kind> <name>` on stdout. When a recorded file of the
+item was modified, `add` removes nothing of the item: its files and its lock
+entry stay, the exclude is recorded, and stderr gets
 `kept — excluded <kind> <name>: <path> was modified` for each modified file. A
 kept item is reported only by these warnings, which `--quiet` still prints, as
 it prints the warning for a temporary file that cannot be deleted. Before any
@@ -1047,23 +1047,26 @@ is an error, and when the check above refuses it.
   name, else the entry is reported as missing in the source), lockfile entries
   with no recoverable source (`remove` fixes), installed plugins missing from
   the client (`update --yes` reinstalls them, also when no item changed, for a
-  source without a kind restriction; a source under a kind restriction skips the
-  plugin and MCP steps and this repair; an opencode plugin recorded with
-  `config_write` is checked in the `opencode.json` of the scope only, and no
-  opencode command is run for it; a project record without `config_write` is
-  also treated as a URI when the project config lists its exact identifier; for
-  a `module` plugin, `doctor` checks for the exact module string in the global
-  config's `plugin` and `plugins` arrays in both scopes, then queries
-  `opencode plugin list` if the entry is absent; with an opencode version below
-  2, no `opencode plugin` command is run and the plugin is not reported missing;
-  for a plugin whose bundle's recorded source is the source of no recorded item,
-  which `update` does not reach, and for a plugin of a source under a kind
-  restriction, `doctor` names the `upskill add` command instead), skipped
-  plugins (informational — CLI was absent, or opencode was below version 2, at
-  install time; `update --yes` tries them again and records `installed` when the
-  install succeeds; a plugin that needs a manual step, status `instructions`, is
-  listed with them and keeps its instructions: `update` runs no install for it
-  and prints its instructions again when it applies the source), orphaned
+  source without a kind restriction and a client that the plugin selection of
+  the bundle selects (§2.6); a source under a kind restriction skips the plugin
+  and MCP steps and this repair; an opencode plugin recorded with `config_write`
+  is checked in the `opencode.json` of the scope only, and no opencode command
+  is run for it; a project record without `config_write` is also treated as a
+  URI when the project config lists its exact identifier; for a `module` plugin,
+  `doctor` checks for the exact module string in the global config's `plugin`
+  and `plugins` arrays in both scopes, then queries `opencode plugin list` if
+  the entry is absent; with an opencode version below 2, no `opencode plugin`
+  command is run and the plugin is not reported missing; for a plugin whose
+  bundle's recorded source is the source of no recorded item, which `update`
+  does not reach, and for a plugin of a source under a kind restriction,
+  `doctor` names the `upskill add` command instead), skipped plugins
+  (informational — CLI was absent, or opencode was below version 2, at install
+  time; `update --yes` tries them again, for a client that the plugin selection
+  of the bundle selects, and records `installed` when the install succeeds; a
+  skipped plugin of a client outside that selection stays reported until a run
+  selects the client; a plugin that needs a manual step, status `instructions`,
+  is listed with them and keeps its instructions: `update` runs no install for
+  it and prints its instructions again when it applies the source), orphaned
   dependencies (informational), MCP server reconciliation, MCP records whose
   bundle the lockfile does not record (`orphaned_mcps`, informational; `remove`
   and `update` keep them; one entry for each record, that is for each server and
@@ -1196,10 +1199,12 @@ behaviour:
   plugin selection is the client selection: the client flags (`--claude`,
   `--copilot`, `--vscode`, `--opencode`) or the `clients:` configuration, and
   every client without either. `update` with a client flag or the `clients:`
-  configuration uses that selection. A bare `update` uses the union of the
-  `clients` of the source's bundle records, and every client when one of them
-  has none. The same selection limits the plugin preview of `update` and its
-  repair of a missing or skipped plugin (ADR-0008).
+  configuration uses that selection. A bare `update` uses, for each bundle, the
+  `clients` of its own lockfile record, and every client when the record has
+  none. A bundle without a record, for example one that a new `requires:`
+  reaches, gets the union of the `clients` of the source's bundle records, or
+  every client when one of them has none. The same selection limits the plugin
+  preview of `update` and its repair of a missing or skipped plugin (ADR-0008).
 - **opencode plugins.** For a `module` plugin, opencode 2.1.4 writes the exact
   argument to the `plugins` array of the global config in both scopes, including
   any `@version` suffix. The file is `$XDG_CONFIG_HOME/opencode/opencode.json`
@@ -1743,7 +1748,7 @@ Bundle entries also have an optional `clients` array, for example
 `"clients": ["claude"]`, recording the plugin selection of the install (§2.6):
 the client flags or the `clients:` configuration. Absent or empty means every
 client; an empty list is omitted on write. Each run that installs the bundle
-writes it; a bare `update` writes the selection that it read from the records.
+writes it; a bare `update` writes the selection that it read from the record.
 
 `.upskill-lock.json` records what was installed, from where, at what resolved
 git ref, with what content hashes. Both locations use the same schema. A save

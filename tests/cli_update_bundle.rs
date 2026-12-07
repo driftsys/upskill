@@ -4513,6 +4513,10 @@ fn terminal_update_does_not_install_a_plugin_for_a_client_that_add_did_not_selec
             .contains("install plugin tool (copilot)"),
         "{result}"
     );
+    assert!(
+        !result["stderr"].as_str().unwrap().contains("Apply?"),
+        "{result}"
+    );
     assert!(!log.exists(), "{}", fs::read_to_string(&log).unwrap());
     assert!(read_update_lock(consumer.path()).get("plugins").is_none());
 }
@@ -4720,6 +4724,46 @@ fn update_does_not_retry_a_skipped_plugin_of_a_client_that_the_bundle_record_doe
     assert!(!calls.contains("code "), "{calls}");
     let lock = read_update_lock(consumer.path());
     assert_eq!(lock["plugins"][0]["status"], "skipped", "{lock}");
+}
+
+/// A bare `update` uses the selection recorded on each bundle, not a union
+/// over the bundles of the source.
+#[cfg(unix)]
+#[test]
+fn update_keeps_the_client_selection_of_each_bundle_of_a_source() {
+    let consumer = tempfile::tempdir().unwrap();
+    let registry = tempfile::tempdir().unwrap();
+    setup_kind_registry(registry.path());
+    write(
+        &registry.path().join("two.bundle.yaml"),
+        "schema: 1\nname: two\ndescription: A second bundle.\nitems:\n  skills: [b]\n",
+    );
+    let (path, log) = fake_plugin_clis(consumer.path());
+    let source = registry.path().to_str().unwrap();
+    run_with_path(
+        consumer.path(),
+        &path,
+        &["add", source, "bun", "--project", "--claude"],
+    );
+    run_with_path(consumer.path(), &path, &["add", source, "two", "--project"]);
+    write_plugin_bundle(registry.path(), true);
+
+    run_with_path(consumer.path(), &path, &["update", "--yes", "--project"]);
+
+    let calls = log_text(&log);
+    assert!(
+        calls.contains("claude plugin install tool@tools"),
+        "{calls}"
+    );
+    assert!(!calls.contains("copilot "), "{calls}");
+    let lock = read_update_lock(consumer.path());
+    let bun = lock["bundles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|b| b["name"] == "bun")
+        .unwrap();
+    assert_eq!(bun["clients"], serde_json::json!(["claude"]), "{lock}");
 }
 
 /// A client flag of `update` limits the preview and the install of a plugin

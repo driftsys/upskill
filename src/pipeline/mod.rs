@@ -159,10 +159,15 @@ pub struct AddOptions {
     /// clients, preserving the emit-for-everyone behaviour.
     pub selection: crate::select::ClientSelection,
     /// The client selection of the plugin step (ADR-0008, #743) and of the
-    /// `clients` of the bundle records. `add` sets it to `selection`. A bare
+    /// `clients` of the bundle records, for a bundle without an entry in
+    /// `bundle_plugin_selections`. `add` sets it to `selection`. A bare
     /// `update` sets it from the recorded bundle `clients`, not from the
     /// recorded generation clients of the items, which never name VS Code.
     pub plugin_selection: crate::select::ClientSelection,
+    /// Set by a bare `update`: the plugin selection recorded on each bundle
+    /// record, by bundle name, so that each bundle keeps its own selection.
+    pub bundle_plugin_selections:
+        std::collections::BTreeMap<String, crate::select::ClientSelection>,
     /// Set by `update`. When true, an item whose only conflicts are
     /// modified destinations, and from which nothing is withheld (see
     /// `decide_plan`), is not written and is not reported in
@@ -182,6 +187,15 @@ pub struct AddOptions {
     /// scope writes Copilot content under `~/.copilot`. The default is the
     /// project scope.
     pub scope: crate::scope::Scope,
+}
+
+impl AddOptions {
+    /// The plugin selection of the bundle named `bundle` (#743).
+    pub(crate) fn plugin_selection_for(&self, bundle: &str) -> &crate::select::ClientSelection {
+        self.bundle_plugin_selections
+            .get(bundle)
+            .unwrap_or(&self.plugin_selection)
+    }
 }
 
 const ALL_CLIENTS: [Client; 3] = Client::ALL;
