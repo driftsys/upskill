@@ -42,11 +42,14 @@ a rewrite.
    `config.toml` as in the list of a plugin entry (decision 6).
 5. **Migration.** `add` and `update` (not `update --notice`) convert an old YAML
    file whose replacement does not exist: they write `upskill.toml` or
-   `config.toml` with the same `clients` and `registries`, delete the old file,
-   and print `migrated <old> to <new>` on stderr. Comments in the old file are
-   not kept. When both files exist, nothing is merged or deleted, and upskill
-   prints `warning: <old> is no longer read; move its keys to <new>`. A YAML
-   parse error stops the command with exit 1, names the old file, and keeps it.
+   `config.toml` with the same `clients` and `registries`, copying each
+   `clients` value unchanged (an unknown value too, so the deleted file loses
+   nothing; the readers of the new file then ignore it, see decision 4), delete
+   the old file, and print `migrated <old> to <new>` on stderr. Comments in the
+   old file are not kept. When both files exist, nothing is merged or deleted,
+   and upskill prints
+   `warning: <old> is no longer read; move its keys to <new>`. A YAML parse
+   error stops the command with exit 1, names the old file, and keeps it.
    `update --dry-run` writes and deletes nothing: it prints
    `would migrate <old> to <new>` and uses the settings of the old file in
    memory. `doctor` lists each old file that still exists, as a note (and in

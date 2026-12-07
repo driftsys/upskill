@@ -112,6 +112,25 @@ pub fn load_config_previewing(
     Ok(super::merge_configs(global, project))
 }
 
+/// The content of an old YAML file as it is written, with the `clients` values
+/// as plain strings. Migration copies them unchanged, so a value that this
+/// version does not know is not lost when the old file is deleted.
+#[derive(Debug, Default, serde::Deserialize)]
+#[serde(default)]
+struct OldYaml {
+    clients: Vec<String>,
+    registries: Vec<super::RegistryEntry>,
+}
+
+fn read_yaml_raw(old: &Path) -> Result<OldYaml> {
+    let text = std::fs::read_to_string(old)
+        .with_context(|| format!("failed to read {}", old.display()))?;
+    if text.trim().is_empty() {
+        return Ok(OldYaml::default());
+    }
+    serde_yaml_ng::from_str(&text).with_context(|| format!("failed to parse {}", old.display()))
+}
+
 fn migrate_one(old: PathBuf, new: PathBuf, dry_run: bool) -> Result<Option<Migration>> {
     if !old.exists() {
         return Ok(None);
@@ -119,7 +138,7 @@ fn migrate_one(old: PathBuf, new: PathBuf, dry_run: bool) -> Result<Option<Migra
     if new.exists() {
         return Ok(Some(Migration::BothExist { old, new }));
     }
-    let config = read_yaml(&old)?;
+    let config = read_yaml_raw(&old)?;
     if dry_run {
         return Ok(Some(Migration::WouldMigrate { from: old, to: new }));
     }
@@ -137,13 +156,13 @@ fn migrate_one(old: PathBuf, new: PathBuf, dry_run: bool) -> Result<Option<Migra
     Ok(Some(Migration::Migrated { from: old, to: new }))
 }
 
-fn to_toml(config: &Config) -> String {
+fn to_toml(config: &OldYaml) -> String {
     let mut table = toml::Table::new();
     if !config.clients.is_empty() {
         let names = config
             .clients
             .iter()
-            .map(|c| toml::Value::String(c.name().to_string()))
+            .map(|c| toml::Value::String(c.clone()))
             .collect();
         table.insert("clients".into(), toml::Value::Array(names));
     }
@@ -184,6 +203,25 @@ mod tests {
         assert_eq!(m.clients, vec![crate::select::SelectedClient::Claude]);
         assert_eq!(m.registries[0].name, "team");
         assert_eq!(m.registries[0].source, "t/t");
+    }
+
+    #[test]
+    fn migration_keeps_unknown_clients_in_the_toml_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join(".upskill")).unwrap();
+        std::fs::write(root.join(PROJECT_YAML_PATH), "clients: [claude, codex]\n").unwrap();
+        migrate_yaml_configs(None, Some(root), false).unwrap();
+        assert!(!root.join(PROJECT_YAML_PATH).exists());
+        let text = std::fs::read_to_string(root.join(MANIFEST_FILE_NAME)).unwrap();
+        let table: toml::Table = text.parse().unwrap();
+        let clients: Vec<&str> = table["clients"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap())
+            .collect();
+        assert_eq!(clients, vec!["claude", "codex"]);
     }
 
     #[test]
