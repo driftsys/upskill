@@ -1811,51 +1811,52 @@ to the replaced generated file or copied resource keeps its old content. On an
 error the command deletes the stage file and stops. For an existing file, the
 planned executable bits (§2.2) apply only when the file has the planned content
 hash (§2.1) and is left in place. They do not apply to a file that an
-interrupted run rewrote (its content matches `pending` and not `files`): that
-run kept its permissions. The other permission bits are preserved. (4) An `add`
-that removes excluded items moves their files aside and updates the global
-opencode instructions when a removed rule targeted opencode. For each written
-item the command sets `files` to the planned files and the records of its kept
-stale files, clears `pending` (older `pending` hashes of a planned path are
-dropped), and saves the lockfile with the bundle, plugin and MCP records from
-the install. The final save also records the excludes and drops the entries of
-removed excluded items. After the save, `add` deletes the files moved aside for
-exclusions. If the command fails or is stopped between (2) and (4), the lockfile
-keeps the `pending` records: a file that matches a `pending` or `files` hash is
-owned, so running the same command again, without `--force`, completes the
-operation, also after a second command that failed; `doctor` reports the item as
-interrupted, and `remove` deletes the files of both records. `update` completes
-an interrupted item also when its source did not change: the block of its source
-has a `complete` line for it, and in a terminal without `--yes` that source is
-asked about as for any other change (§2.2). A path of a `pending` record that
-the command that completes the operation does not plan is a stale recorded path:
-deleted when it matches its `pending` or `files` hash, kept and still recorded
-when modified. Before the first write of a run, `add` and `update` (also
-`update --dry-run`) check the `files` and `pending` records of every item in the
-lockfile of the scope, also of items that the run does not select. A recorded
-path outside the layout of its item (§2.3) fails the command with exit code 1,
-and no file and no lockfile is written or deleted. `doctor` uses the path checks
-of §2.4. Step (4) saves promotion with the completed install records. During
-`update`, removing items gone from the source and reconciling vanished bundles
-and dependencies can require later saves. If the process stops after (4) and
-before those saves, the promoted items have no pending record for `doctor` to
-report. Two upskill processes that change one scope at the same time are not
-supported. `add`, `update` and `remove` (not `update --dry-run`, not `doctor`,
-not a `remove` that fails on an unknown name, not a `remove` that is refused
-because a removed file overlaps the source directory of another installed item
-or because the recorded local source of an item that stays installed exists and
-cannot be read, not an `add` or an `update` that is refused for a source item
-that overlaps an output path of the run or that contains a recorded file that
-the check of §2.1 or §2.2 compares, for a conflict with another source (only
-`add`, because `update` does not refuse it), for two items with one installed
-name, or for an installed name that is empty, `.` or `..` or that has a path
-separator, and not an `update` whose first source is a directory that resolves
-to no item and no bundle file while the lockfile records items from it) adopt a
-`schema: 1` lockfile: they keep the old bytes as `.upskill-lock.json.v1` (an
-existing `.upskill-lock.json.v1` is kept and not replaced), record the content
-hash of each existing regular file in the item's current project-layout plan for
-each client, save `schema: 3`, and print the adopted paths to stderr. Adoption
-uses the recorded source folder when available. It records only the legacy
+interrupted run rewrote (its content matches `pending` and not `files`, and
+other content is recorded for its path): that run kept its permissions. The
+other permission bits are preserved. (4) An `add` that removes excluded items
+moves their files aside and updates the global opencode instructions when a
+removed rule targeted opencode. For each written item the command sets `files`
+to the planned files and the records of its kept stale files, clears `pending`
+(older `pending` hashes of a planned path are dropped), and saves the lockfile
+with the bundle, plugin and MCP records from the install. The final save also
+records the excludes and drops the entries of removed excluded items. After the
+save, `add` deletes the files moved aside for exclusions. If the command fails
+or is stopped between (2) and (4), the lockfile keeps the `pending` records: a
+file that matches a `pending` or `files` hash is owned, so running the same
+command again, without `--force`, completes the operation, also after a second
+command that failed; `doctor` reports the item as interrupted, and `remove`
+deletes the files of both records. `update` completes an interrupted item also
+when its source did not change: the block of its source has a `complete` line
+for it, and in a terminal without `--yes` that source is asked about as for any
+other change (§2.2). A path of a `pending` record that the command that
+completes the operation does not plan is a stale recorded path: deleted when it
+matches its `pending` or `files` hash, kept and still recorded when modified.
+Before the first write of a run, `add` and `update` (also `update --dry-run`)
+check the `files` and `pending` records of every item in the lockfile of the
+scope, also of items that the run does not select. A recorded path outside the
+layout of its item (§2.3) fails the command with exit code 1, and no file and no
+lockfile is written or deleted. `doctor` uses the path checks of §2.4. Step (4)
+saves promotion with the completed install records. During `update`, removing
+items gone from the source and reconciling vanished bundles and dependencies can
+require later saves. If the process stops after (4) and before those saves, the
+promoted items have no pending record for `doctor` to report. Two upskill
+processes that change one scope at the same time are not supported. `add`,
+`update` and `remove` (not `update --dry-run`, not `doctor`, not a `remove` that
+fails on an unknown name, not a `remove` that is refused because a removed file
+overlaps the source directory of another installed item or because the recorded
+local source of an item that stays installed exists and cannot be read, not an
+`add` or an `update` that is refused for a source item that overlaps an output
+path of the run or that contains a recorded file that the check of §2.1 or §2.2
+compares, for a conflict with another source (only `add`, because `update` does
+not refuse it), for two items with one installed name, or for an installed name
+that is empty, `.` or `..` or that has a path separator, and not an `update`
+whose first source is a directory that resolves to no item and no bundle file
+while the lockfile records items from it) adopt a `schema: 1` lockfile: they
+keep the old bytes as `.upskill-lock.json.v1` (an existing
+`.upskill-lock.json.v1` is kept and not replaced), record the content hash of
+each existing regular file in the item's current project-layout plan for each
+client, save `schema: 3`, and print the adopted paths to stderr. Adoption uses
+the recorded source folder when available. It records only the legacy
 entrypoints when the source is missing, unreadable, or has not been fetched, the
 item is missing from the source, the name does not identify a unique item, or
 planning that item fails. Files beside those outputs stay unrecorded unless the
