@@ -203,6 +203,14 @@ directory are one source); the error names the file and that item. With a
 `schema: 1` lockfile, the recorded files are those that the adoption (§4) would
 record; the check saves nothing.
 
+**Items already installed from another source.** If the lockfile records the
+same item kind and installed name from another source, `add` fails before any
+write with exit code 1. The error names each conflicting item and its installed
+source. `--force` permits replacement. `--as <alias>` assigns a different
+installed name to a single item. The repeatable form `--as <name>=<alias>`
+selects items of the given source to rename, including bundle members. For
+multiple conflicts, the error also suggests `--exclude` for individual items.
+
 Before any write, `add` classifies every destination of every item against the
 item's `files` and `pending` records (§4). A destination is a conflict when it
 is **modified** (a recorded regular file with other content) or **unowned** (a
@@ -332,9 +340,11 @@ Updated 1 of 1 item(s)
 The empty client root and kind directories that remain (for example
 `$HOME/.github/skills`) are kept, as the pruning rule of §2.3 states.
 
-`update` applies the conflict rules of `add` (§2.1). An item with a modified or
-unowned destination is not written and keeps its lockfile entry (with its
-recorded commit, except under the rule that follows), except its `required_by`.
+Without `--force`, `update` applies the destination-file conflict rules of `add`
+(§2.1). An item with a modified or unowned destination is not written and keeps
+its lockfile entry (with its recorded commit, except under the rule that
+follows), except its `required_by`.
+
 When a source hash is recorded for the item and equals the source hash of the
 item (an item with no recorded hash is skipped), the item has an empty `pending`
 record, every such destination is modified (none is unowned), applying the item
@@ -1787,15 +1797,16 @@ overlaps the source directory of another installed item or because the recorded
 local source of an item that stays installed exists and cannot be read, not an
 `add` or an `update` that is refused for a source item that overlaps an output
 path of the run or that contains a recorded file that the check of §2.1 or §2.2
-compares, for a conflict with another source, for two items with one installed
-name, or for an installed name that is empty, `.` or `..` or that has a path
-separator, and not an `update` whose first source is a directory that resolves
-to no item and no bundle file while the lockfile records items from it) adopt a
-`schema: 1` lockfile: they keep the old bytes as `.upskill-lock.json.v1` (an
-existing `.upskill-lock.json.v1` is kept and not replaced), record the content
-hash of each existing regular file in the item's current project-layout plan for
-each client, save `schema: 3`, and print the adopted paths to stderr. Adoption
-uses the recorded source folder when available. It records only the legacy
+compares, for a conflict with another source (only `add`, because `update` does
+not refuse it), for two items with one installed name, or for an installed name
+that is empty, `.` or `..` or that has a path separator, and not an `update`
+whose first source is a directory that resolves to no item and no bundle file
+while the lockfile records items from it) adopt a `schema: 1` lockfile: they
+keep the old bytes as `.upskill-lock.json.v1` (an existing
+`.upskill-lock.json.v1` is kept and not replaced), record the content hash of
+each existing regular file in the item's current project-layout plan for each
+client, save `schema: 3`, and print the adopted paths to stderr. Adoption uses
+the recorded source folder when available. It records only the legacy
 entrypoints when the source is missing, unreadable, or has not been fetched, the
 item is missing from the source, the name does not identify a unique item, or
 planning that item fails. Files beside those outputs stay unrecorded unless the

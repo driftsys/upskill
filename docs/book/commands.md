@@ -259,6 +259,15 @@ one local path, for example with a trailing slash or through a symbolic link,
 are the same source. The error names the file and the item that it is recorded
 for.
 
+**Items already installed from another source.** If the lockfile already records
+the same item kind and installed name from another source, `add` stops before
+writing any files and exits with code 1. The error names each conflicting item
+and its installed source. Use `--force` to replace the installed item or
+`--as <alias>` to keep both when adding a single item. Use the repeatable
+`--as <name>=<alias>` form to select which items from the given source to
+rename, including bundle members. For multiple conflicts, the error also
+suggests `--exclude` to skip individual items.
+
 **Modified and unmanaged files.** Before `add` writes anything, it checks every
 destination of every item against the item's `files` and `pending` records (see
 [State files](#state-files)). A modified or unmanaged file is a conflict when

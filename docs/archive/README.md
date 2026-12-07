@@ -2,7 +2,9 @@
 
 This directory retains completed or superseded working documents for provenance.
 An archive entry records its source paths, delivered or superseding commit or
-PR, durable successor records, and any unfinished scope retained in WIP.
+PR, durable successor records, and any unfinished scope retained in WIP. Links
+from archived files into `docs/wip/` that no longer resolve point to removed
+working documents and are kept as written.
 
 The [triage of 2026-11-23](#triage-of-2026-11-23) classified the feature
 documents that the documentation refactor had left in WIP. Archive a feature
@@ -1300,16 +1302,15 @@ Two technotes that the WIP index listed as active proposals stay in
 
 ### Open points found by the triage
 
-These points are not fixed by the triage and have no issue yet:
+[#625](https://github.com/driftsys/upskill/issues/625) corrected the status of
+ADR-0006 and ADR-0009 and their entries in the [ADR index](../adr/README.md).
+The [command guide](../book/commands.md) and
+[specification](../specification/specification.md#21-add) now describe the error
+for an item already installed from another source and the `--as` flag.
+[ADR-0045](../adr/0045-record-add-excludes-in-lockfile.md) records `--exclude`.
 
-- ADR-0009 and ADR-0006 have the status "Proposed", and the
-  [ADR index](../adr/README.md) repeats it, although the code implements both.
-- No durable record describes the error for an item that is already installed
-  from another source, or the `--as` flag of `add`. For the `--exclude` flag,
-  [ADR-0045](../adr/0045-record-add-excludes-in-lockfile.md) (merged on
-  2026-11-23, after the triage) is the durable record.
-- `upskill search --kind` and `upskill index` do not cover bundles. No
-  integration test covers the registry index.
+Registry index coverage remains open. Neither `upskill search --kind` nor
+`upskill index` covers bundles. The registry index lacks an integration test.
 
 ## Stale documentation inventory of 2026-11-23
 

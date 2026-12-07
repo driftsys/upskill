@@ -100,8 +100,8 @@ and installed through a command.
    `update`, repeatable operations, scope, update check, support levels) for all
    content kinds at the same time. There is no order between skills and rules.
    The update check stays after the scope step, and the updater plugins stay
-   last. All eight steps are merged; the release named in step 8 is a later,
-   separate step.
+   last. Delivery steps 0 through 8 shipped in v0.9.0, including
+   `update --notice`. The `--repeat` option shipped in v0.9.1.
 7. **Both copies of a rule for Claude Code and Copilot.** Decided by the
    maintainer on 2026-11-11, after trial T1. When a rule is installed for both
    Claude Code and Copilot, upskill writes both the `.claude/rules` file and the

@@ -187,15 +187,12 @@ install.
 
 ### Auditing for drift or misrouted content
 
-1. Run `upskill doctor`. It verifies the installed state matches the lockfile
-   (per-client files present, hashes consistent, no orphans).
+1. Run `upskill doctor` to compare recorded outputs and local source hashes with
+   the lockfile. See the findings below for what it reports.
 2. For each finding, decide whether the drift is in the consumer project
    (someone hand-edited generated output → re-run `upskill update --force`) or
    in the source registry (an item changed shape upstream → review and
    `upskill update`).
-3. If `doctor` surfaces a content-shape concern (vague description, oversized
-   rule), the fix lives in the source registry — hand off to
-   `upskill-prompt-distilling`'s audit section there.
 
 ## Interpreting upskill output
 
@@ -208,7 +205,7 @@ errors for CI use.
 
 Common findings:
 
-- Missing `name:` / `description:` in frontmatter
+- Frontmatter parse errors, such as a missing required `description:`
 - `metadata.version` not quoted (YAML float coercion risk)
 - Invalid directory layout (entry file not in its own folder, etc.)
 - Bundle `items:` list references a name not present in the registry
@@ -232,7 +229,13 @@ findings:
   without `--force`, `update` keeps the edit: with a `kept modified file` note
   when nothing else of the item would change (see below), otherwise it skips the
   item and exits 1)
-- Lockfile references an item whose source is no longer reachable
+- Unreadable recorded files (`unreadable_files`). Make them readable and rerun
+  `doctor`.
+- Stale source hashes (`stale_hashes`) for items installed from local paths.
+- Lockfile entries with no recoverable local source (`orphan_entries`). The
+  source path is gone, the source is unreadable, or the item is missing from it.
+- Items installed only as dependencies of items that are no longer installed
+  (`orphaned_dependencies`).
 - Interrupted installs. Rerun the same command to complete them. Paths recorded
   only in `pending` are listed with their states. For a new item with no
   completed file record, read those states under `interrupted`.
@@ -258,13 +261,21 @@ findings:
 - Plugin skipped at install time because the client CLI was not on PATH, or
   opencode was below version 2 or gave no version (informational warning —
   install the CLI, or opencode 2 or later, then run `update --yes`)
+- MCP servers missing from client registration or whose registration could not
+  be verified (`mcp_entries`), and MCP records whose bundle is absent from the
+  lockfile (`orphaned_mcps`).
+- Missing entries for installed rules in the global opencode config
+  (`missing_rule_entries`) and stale entries for rules the lockfile does not
+  record as installed for opencode (`stale_rule_entries`).
 
 Exits 0 when clean. Exits 1 when drift is found in either scope (missing
 outputs, modified files, unreadable files, stale hashes, orphan entries, missing
 plugins, MCP servers of an installed bundle that are not registered, interrupted
 items, recorded earlier global paths, or missing or stale global opencode rule
 entries). Skipped plugins, temporary leftovers, unrecorded earlier global paths,
-incomplete earlier layout scans and items present in both scopes are advisory.
+incomplete earlier layout scans, orphaned dependencies, unverified MCP
+registrations, orphaned MCP records and items present in both scopes are
+advisory.
 
 Each client and kind has a support level, which `doctor` prints in the section
 `Support levels:` and `doctor --json` holds under `support`:
@@ -422,10 +433,8 @@ no lockfile and does not install or publish the output. With `--catalog <root>`,
 it writes `.claude-plugin/marketplace.json` and
 `.github/plugin/marketplace.json` below that root for the selected clients. A
 non-empty client directory needs `--force`, which replaces it; the new content
-is written in full before any client directory changes. Plugin output remains
-experimental until a smoke test with a hosted git marketplace passes in both
-clients. The local-marketplace smoke test of 2026-11-19 ran the earlier
-`commands/init.md` layout; the current layout has not passed a smoke test yet.
+is written in full before any client directory changes. A smoke test with a
+hosted git marketplace passed in both clients on 2026-11-28.
 
 The plugin carries skills, agents, command items as user-only skills, MCP
 servers (`.mcp.json`) and LSP servers (`.lsp.json` for Claude Code, `lsp.json`
