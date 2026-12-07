@@ -4491,7 +4491,7 @@ fn terminal_update_prompts_once_for_a_plugin_shared_by_two_bundles() {
 
 #[cfg(unix)]
 #[test]
-fn terminal_update_installs_a_plugin_for_an_unselected_client() {
+fn terminal_update_does_not_install_a_plugin_for_a_client_that_add_did_not_select() {
     use std::os::unix::fs::PermissionsExt;
 
     let (consumer, _registry, path, _) = install_top_then_extend_bundle(
@@ -4507,31 +4507,258 @@ fn terminal_update_installs_a_plugin_for_an_unselected_client() {
 
     let result = update_top_in_terminal(consumer.path(), &path, "y\n");
     assert!(
-        result["stdout"]
+        !result["stdout"]
             .as_str()
             .unwrap()
-            .lines()
-            .any(|line| line == "  install plugin tool (copilot)"),
+            .contains("install plugin tool (copilot)"),
         "{result}"
+    );
+    assert!(!log.exists(), "{}", fs::read_to_string(&log).unwrap());
+    assert!(read_update_lock(consumer.path()).get("plugins").is_none());
+}
+
+/// A plugin that a bundle declares for Claude Code and for Copilot CLI.
+const TWO_CLIENT_PLUGIN: &str = "plugins:\n  tool:\n    claude:\n      source: example/tools\n      marketplace: tools\n      plugin: tool\n    copilot:\n      source: example/tools\n      marketplace: tools\n      plugin: tool\n";
+
+/// Fake `claude` and `copilot` CLIs that append each call, prefixed with the
+/// CLI name, to one log. Returns the `PATH` value and the log path.
+#[cfg(unix)]
+fn fake_plugin_clis(consumer: &Path) -> (std::ffi::OsString, PathBuf) {
+    use std::os::unix::fs::PermissionsExt;
+    let bin = consumer.join("bin");
+    let log = consumer.join("clis.log");
+    for cli in ["claude", "copilot"] {
+        let script = bin.join(cli);
+        write(
+            &script,
+            &format!("#!/bin/sh\necho \"{cli} $@\" >> '{}'\n", log.display()),
+        );
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let mut paths = vec![bin];
+    paths.extend(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    ));
+    (std::env::join_paths(paths).unwrap(), log)
+}
+
+/// The bundle `bun` of [`setup_kind_registry`], with [`TWO_CLIENT_PLUGIN`]
+/// when `plugin` is true.
+fn write_plugin_bundle(registry: &Path, plugin: bool) {
+    write_kind_bundle(registry, false);
+    if plugin {
+        let path = registry.join("bun.bundle.yaml");
+        let mut text = fs::read_to_string(&path).unwrap();
+        text.push_str(TWO_CLIENT_PLUGIN);
+        write(&path, &text);
+    }
+}
+
+#[cfg(unix)]
+fn run_with_path(consumer: &Path, path: &std::ffi::OsStr, args: &[&str]) -> String {
+    let output = common::upskill_cmd(&fake_home(consumer))
+        .current_dir(consumer)
+        .env("PATH", path)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    String::from_utf8(output.stdout).unwrap()
+}
+
+#[cfg(unix)]
+fn log_text(log: &Path) -> String {
+    fs::read_to_string(log).unwrap_or_default()
+}
+
+/// Issue #743: a client flag of `add` limits the plugin installs of a bundle.
+#[cfg(unix)]
+#[test]
+fn add_with_a_client_flag_installs_a_bundle_plugin_for_that_client_only() {
+    let consumer = tempfile::tempdir().unwrap();
+    let registry = tempfile::tempdir().unwrap();
+    setup_kind_registry(registry.path());
+    write_plugin_bundle(registry.path(), true);
+    let (path, log) = fake_plugin_clis(consumer.path());
+
+    let source = registry.path().to_str().unwrap();
+    run_with_path(
+        consumer.path(),
+        &path,
+        &["add", source, "bun", "--project", "--claude"],
+    );
+
+    let calls = log_text(&log);
+    assert!(
+        calls.contains("claude plugin install tool@tools"),
+        "{calls}"
+    );
+    assert!(!calls.contains("copilot "), "{calls}");
+    let lock = read_update_lock(consumer.path());
+    let clients: Vec<_> = lock["plugins"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["client"].as_str().unwrap())
+        .collect();
+    assert_eq!(clients, ["claude"], "{lock}");
+    assert_eq!(lock["bundles"][0]["clients"], serde_json::json!(["claude"]));
+}
+
+#[cfg(unix)]
+#[test]
+fn add_without_a_client_flag_installs_a_bundle_plugin_for_every_declared_client() {
+    let consumer = tempfile::tempdir().unwrap();
+    let registry = tempfile::tempdir().unwrap();
+    setup_kind_registry(registry.path());
+    write_plugin_bundle(registry.path(), true);
+    let (path, log) = fake_plugin_clis(consumer.path());
+
+    let source = registry.path().to_str().unwrap();
+    run_with_path(consumer.path(), &path, &["add", source, "bun", "--project"]);
+
+    let calls = log_text(&log);
+    assert!(
+        calls.contains("claude plugin install tool@tools"),
+        "{calls}"
     );
     assert!(
-        result["stderr"]
-            .as_str()
-            .unwrap()
-            .contains("Apply? [y/N/q]"),
+        calls.contains("copilot plugin install tool@tools"),
+        "{calls}"
+    );
+    let lock = read_update_lock(consumer.path());
+    assert!(lock["bundles"][0].get("clients").is_none(), "{lock}");
+}
+
+/// A bare `update` keeps the client selection that `add` recorded on the
+/// bundle for a plugin that the bundle gained.
+#[cfg(unix)]
+#[test]
+fn update_keeps_the_client_selection_of_add_for_a_new_bundle_plugin() {
+    let consumer = tempfile::tempdir().unwrap();
+    let registry = tempfile::tempdir().unwrap();
+    setup_kind_registry(registry.path());
+    let (path, log) = fake_plugin_clis(consumer.path());
+    let source = registry.path().to_str().unwrap();
+    run_with_path(
+        consumer.path(),
+        &path,
+        &["add", source, "bun", "--project", "--claude"],
+    );
+    write_plugin_bundle(registry.path(), true);
+
+    run_with_path(consumer.path(), &path, &["update", "--yes", "--project"]);
+
+    let calls = log_text(&log);
+    assert!(
+        calls.contains("claude plugin install tool@tools"),
+        "{calls}"
+    );
+    assert!(!calls.contains("copilot "), "{calls}");
+    let lock = read_update_lock(consumer.path());
+    assert_eq!(lock["bundles"][0]["clients"], serde_json::json!(["claude"]));
+}
+
+/// The plugin repair of an unchanged source tries a skipped plugin again only
+/// for a client that the bundle record selects.
+#[cfg(unix)]
+#[test]
+fn update_does_not_retry_a_skipped_plugin_of_a_client_that_the_bundle_record_does_not_select() {
+    use std::os::unix::fs::PermissionsExt;
+    let consumer = tempfile::tempdir().unwrap();
+    let registry = tempfile::tempdir().unwrap();
+    setup_kind_registry(registry.path());
+    let manifest = registry.path().join("bun.bundle.yaml");
+    let mut text = fs::read_to_string(&manifest).unwrap();
+    text.push_str("plugins:\n  tool:\n    vscode:\n      extension: example.tool\n");
+    write(&manifest, &text);
+    let (_, log) = fake_plugin_clis(consumer.path());
+    // Only the system directories, so that a `code` installed on the machine
+    // is not found before the fake one is written.
+    let path = std::env::join_paths([
+        consumer.path().join("bin"),
+        PathBuf::from("/usr/bin"),
+        PathBuf::from("/bin"),
+    ])
+    .unwrap();
+    let source = registry.path().to_str().unwrap();
+    run_with_path(consumer.path(), &path, &["add", source, "bun", "--project"]);
+    let lock = read_update_lock(consumer.path());
+    assert_eq!(lock["plugins"][0]["client"], "vscode", "{lock}");
+    assert_eq!(lock["plugins"][0]["status"], "skipped", "{lock}");
+    let code = consumer.path().join("bin/code");
+    write(
+        &code,
+        &format!("#!/bin/sh\necho \"code $@\" >> '{}'\n", log.display()),
+    );
+    fs::set_permissions(&code, fs::Permissions::from_mode(0o755)).unwrap();
+
+    // A second `add` without `--vscode` records the narrower selection on
+    // the bundle and keeps the skipped record of the VS Code plugin.
+    run_with_path(
+        consumer.path(),
+        &path,
+        &[
+            "add",
+            source,
+            "bun",
+            "--project",
+            "--claude",
+            "--copilot",
+            "--opencode",
+        ],
+    );
+
+    // In a terminal, a bare `update` does not apply a source without
+    // changes, so only the repair runs.
+    let result = update_top_in_terminal(consumer.path(), &path, "");
+    assert!(
+        result["stdout"].as_str().unwrap().contains("up to date"),
         "{result}"
     );
-    assert_eq!(
-        fs::read_to_string(&log).unwrap(),
-        "plugin marketplace add example/tools\nplugin install tool@tools\n"
+    let calls = log_text(&log);
+    assert!(!calls.contains("code "), "{calls}");
+    let lock = read_update_lock(consumer.path());
+    assert_eq!(lock["plugins"][0]["status"], "skipped", "{lock}");
+}
+
+/// A client flag of `update` limits the preview and the install of a plugin
+/// that the bundle gained.
+#[cfg(unix)]
+#[test]
+fn update_with_a_client_flag_previews_and_installs_a_bundle_plugin_for_that_client_only() {
+    let consumer = tempfile::tempdir().unwrap();
+    let registry = tempfile::tempdir().unwrap();
+    setup_kind_registry(registry.path());
+    let (path, log) = fake_plugin_clis(consumer.path());
+    let source = registry.path().to_str().unwrap();
+    run_with_path(consumer.path(), &path, &["add", source, "bun", "--project"]);
+    write_plugin_bundle(registry.path(), true);
+
+    let preview = run_with_path(
+        consumer.path(),
+        &path,
+        &["update", "--dry-run", "--project", "--claude"],
     );
-    assert_eq!(
-        read_update_lock(consumer.path())["plugins"],
-        serde_json::json!([{
-            "name": "tool", "client": "copilot", "bundle": "top",
-            "identifier": "tool@tools", "scope": "project", "status": "installed"
-        }])
+    assert!(
+        preview
+            .lines()
+            .any(|line| line == "  install plugin tool (claude)"),
+        "{preview}"
     );
+    assert!(!preview.contains("(copilot)"), "{preview}");
+
+    run_with_path(
+        consumer.path(),
+        &path,
+        &["update", "--yes", "--project", "--claude"],
+    );
+    let calls = log_text(&log);
+    assert!(
+        calls.contains("claude plugin install tool@tools"),
+        "{calls}"
+    );
+    assert!(!calls.contains("copilot "), "{calls}");
 }
 
 #[cfg(unix)]

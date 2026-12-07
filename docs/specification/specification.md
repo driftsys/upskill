@@ -444,16 +444,17 @@ has the matching read bit (owner, group, other). A `skip` item and a
   for new or changed bundle records. Then the block prints
   `install plugin <name> (<client>)` and `add MCP server <name> (<client>)`
   lines for declarations without a lockfile record for the same client and name.
-  The plugin preview covers every declared client. The MCP preview covers only
-  the selected clients. A source under a kind restriction omits the plugin and
-  MCP lines. Finally, the block prints one `write <path>` line per hand-shake
-  file. With none of these lines the block says `up to date`. The block ends
-  with one `kept modified file: <path>` line per note. An item line counts the
-  files that are written or deleted (`1 file`, `<n> files`) and names each kept
-  modified file (`keeps modified <path>`), each file that `--force` replaces or
-  deletes, and for `skip` each file that causes the skip. An `update` line whose
-  item changes only in its lockfile record ends with `record only`. A `remove`
-  line says `no longer in source`. A cross-source dependency that the reinstall
+  The plugin preview covers only the declared clients that the plugin selection
+  selects (§2.6). The MCP preview covers only the selected clients. A source
+  under a kind restriction omits the plugin and MCP lines. Finally, the block
+  prints one `write <path>` line per hand-shake file. With none of these lines
+  the block says `up to date`. The block ends with one
+  `kept modified file: <path>` line per note. An item line counts the files that
+  are written or deleted (`1 file`, `<n> files`) and names each kept modified
+  file (`keeps modified <path>`), each file that `--force` replaces or deletes,
+  and for `skip` each file that causes the skip. An `update` line whose item
+  changes only in its lockfile record ends with `record only`. A `remove` line
+  says `no longer in source`. A cross-source dependency that the reinstall
   writes has a line in the block of the source that requires it. When the
   preview changes something, `update` asks `Apply? [y/N/q]` on stderr: `y` or
   `yes` (any letter case) applies the source; `n`, `no`, an empty line or any
@@ -1190,6 +1191,15 @@ behaviour:
   directory that holds its `bundles` directory, or the directory of the bundle
   file when that directory is not named `bundles`. A bundle that selects no item
   and only declares `requires:` is valid also when that source holds no item.
+- **Plugin clients.** The plugin step installs each plugin of a bundle only for
+  the declared clients that the plugin selection selects (#743). For `add`, the
+  plugin selection is the client selection: the client flags (`--claude`,
+  `--copilot`, `--vscode`, `--opencode`) or the `clients:` configuration, and
+  every client without either. `update` with a client flag or the `clients:`
+  configuration uses that selection. A bare `update` uses the union of the
+  `clients` of the source's bundle records, and every client when one of them
+  has none. The same selection limits the plugin preview of `update` and its
+  repair of a missing or skipped plugin (ADR-0008).
 - **opencode plugins.** For a `module` plugin, opencode 2.1.4 writes the exact
   argument to the `plugins` array of the global config in both scopes, including
   any `@version` suffix. The file is `$XDG_CONFIG_HOME/opencode/opencode.json`
@@ -1728,6 +1738,12 @@ or empty means unrestricted; an empty list is omitted on write. Recorded kinds
 are sorted without duplicates. `update` preserves them when the record names the
 same source. Bundle entries are sorted by name. This field does not change the
 bundle source schema.
+
+Bundle entries also have an optional `clients` array, for example
+`"clients": ["claude"]`, recording the plugin selection of the install (§2.6):
+the client flags or the `clients:` configuration. Absent or empty means every
+client; an empty list is omitted on write. Each run that installs the bundle
+writes it; a bare `update` writes the selection that it read from the records.
 
 `.upskill-lock.json` records what was installed, from where, at what resolved
 git ref, with what content hashes. Both locations use the same schema. A save

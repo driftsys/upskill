@@ -158,6 +158,11 @@ pub struct AddOptions {
     /// Consumer-side client selection (ADR-0012). Default targets all
     /// clients, preserving the emit-for-everyone behaviour.
     pub selection: crate::select::ClientSelection,
+    /// The client selection of the plugin step (ADR-0008, #743) and of the
+    /// `clients` of the bundle records. `add` sets it to `selection`. A bare
+    /// `update` sets it from the recorded bundle `clients`, not from the
+    /// recorded generation clients of the items, which never name VS Code.
+    pub plugin_selection: crate::select::ClientSelection,
     /// Set by `update`. When true, an item whose only conflicts are
     /// modified destinations, and from which nothing is withheld (see
     /// `decide_plan`), is not written and is not reported in

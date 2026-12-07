@@ -786,6 +786,11 @@ impl PreparedInstall {
         pack_only_items(&self.report.bundles)
     }
 
+    /// The client selection of the plugin step (#743).
+    pub fn plugin_selection(&self) -> &crate::select::ClientSelection {
+        &self.options.plugin_selection
+    }
+
     /// Items whose audience shares no client with the consumer selection.
     pub fn selection_skipped(&self) -> &[String] {
         &self.report.selection_skipped
@@ -1132,6 +1137,7 @@ impl PreparedInstall {
                 .iter()
                 .map(|bundle| LockedBundle {
                     kinds: self.options.kinds.clone(),
+                    clients: self.options.plugin_selection.recorded_names(),
                     name: bundle.name.clone(),
                     source: self.label.clone(),
                     git_ref: self.git_ref.clone(),
@@ -1172,6 +1178,7 @@ impl PreparedInstall {
                 };
                 LockedBundle {
                     required_by,
+                    clients: self.options.plugin_selection.recorded_names(),
                     kinds: match existing {
                         Some(existing)
                             if self.options.keep_recorded_requirers
@@ -1212,6 +1219,7 @@ impl PreparedInstall {
                         McpTarget::OpenCode => entry.opencode.is_some(),
                     };
                     if declared
+                        && self.options.plugin_selection.targets_mcp(target)
                         && !lock
                             .plugins
                             .iter()
@@ -1469,8 +1477,13 @@ impl PreparedInstall {
 
         if options.kinds.is_empty() {
             // -- Plugin installation (ADR-0008) --
-            report.plugin_results =
-                install_plugins_from_bundles(&report.bundles, plugin_scope, target);
+            // -- restricted to the plugin selection (#743) --
+            report.plugin_results = install_plugins_from_bundles(
+                &report.bundles,
+                plugin_scope,
+                target,
+                &options.plugin_selection,
+            );
 
             // -- MCP server configuration (ADR-0010), restricted to the selection --
             report.mcp_results = install_mcps_from_bundles(

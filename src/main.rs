@@ -355,6 +355,7 @@ fn run_add(args: AddArgs) -> i32 {
 
     let is_global = at.scope == Scope::Global;
 
+    let selection = resolve_selection(&flag_clients, project_config_root(is_global));
     let options = upskill::pipeline::AddOptions {
         force,
         overwrite: force,
@@ -367,7 +368,8 @@ fn run_add(args: AddArgs) -> i32 {
         kinds,
         source_kinds: Default::default(),
         item_clients: Default::default(),
-        selection: resolve_selection(&flag_clients, project_config_root(is_global)),
+        plugin_selection: selection.clone(),
+        selection,
         keep_unwithheld_edits: false,
         keep_recorded_excludes: false,
         keep_recorded_requirers: false,

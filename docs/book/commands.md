@@ -183,6 +183,12 @@ runs, set `clients:` in config (`.upskill/config.yaml` for the project,
 clients: [claude, opencode]
 ```
 
+The selection also limits the plugins of a bundle: `add` installs a plugin only
+for the selected clients that the plugin declares, and records the selection in
+the `clients` array of the bundle's lockfile record. A bare `update` installs
+the plugins of the bundle for the recorded clients; a flag or `clients:` on
+`update` replaces them.
+
 Precedence is **flag > project config > global config > all clients**. A
 per-invocation flag scopes that run only and never rewrites config. An item
 whose author `audience:` excludes every selected client is warn-skipped. See
@@ -589,14 +595,14 @@ and, with `--force`, each modified or unmanaged file that is replaced or
 deleted. A cross-source dependency that the reinstall of the source writes has a
 line in the block of that source. The block lists new and changed bundle records
 as `update   bundle <name>   lockfile record`. It shows
-`install plugin <name> (<client>)` for every declared plugin client and
-`add MCP server <name> (<client>)` for each selected MCP client when there is no
-lockfile record for the same client and name. It has one `write <path>` line for
-each hand-shake file (`CLAUDE.md`, `opencode.json`, `.vscode/settings.json`)
-that applying the source creates or changes. `CLAUDE.md` and
-`.vscode/settings.json` appear only in the project scope. With none of these
-lines the block says `up to date`. The block ends with one
-`kept modified file: <path>` line for each note.
+`install plugin <name> (<client>)` for each declared plugin client that the
+plugin selection selects and `add MCP server <name> (<client>)` for each
+selected MCP client when there is no lockfile record for the same client and
+name. It has one `write <path>` line for each hand-shake file (`CLAUDE.md`,
+`opencode.json`, `.vscode/settings.json`) that applying the source creates or
+changes. `CLAUDE.md` and `.vscode/settings.json` appear only in the project
+scope. With none of these lines the block says `up to date`. The block ends with
+one `kept modified file: <path>` line for each note.
 
 A preview changes something when applying the source writes or deletes a file
 (also an owned resource whose bytes are kept and whose executable bits need to
@@ -2144,6 +2150,11 @@ or empty means unrestricted; an empty list is omitted on write. Recorded kinds
 are sorted without duplicates. `update` preserves them when the record names the
 same source. Bundle entries are sorted by name. This field does not change the
 bundle source schema.
+
+Bundle entries also have an optional `clients` array, for example
+`"clients": ["claude"]`, recording the client selection that limits the plugins
+of the bundle. Absent or empty means every client; an empty list is omitted on
+write.
 
 `.upskill-lock.json` lives in one of two places depending on scope:
 

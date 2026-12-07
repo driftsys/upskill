@@ -1183,23 +1183,39 @@ pub(super) fn resolve_bundle_request(
 // ---------------------------------------------------------------------------
 
 /// Iterate all resolved bundles, attempt to install each declared plugin for
-/// its target client(s), and return structured results. Follows the
-/// warn-skip policy: if a client CLI is not on PATH, records
-/// `PluginOutcome::CliNotFound` but does not fail the overall install.
+/// each of its client(s) that `selection` selects (#743), and return
+/// structured results. Follows the warn-skip policy: if a client CLI is not
+/// on PATH, records `PluginOutcome::CliNotFound` but does not fail the
+/// overall install.
 pub(super) fn install_plugins_from_bundles(
     bundles: &[crate::model::Bundle],
     scope: crate::plugin::PluginScope,
     target: &Path,
+    selection: &ClientSelection,
 ) -> Vec<PluginResult> {
     use crate::model::bundle::{
         ClaudePluginDescriptor, CopilotPluginDescriptor, OpencodePluginDescriptor,
         VscodePluginDescriptor,
     };
+    use crate::select::SelectedClient;
 
     let mut results = Vec::new();
 
     for bundle in bundles {
         for (plugin_name, entry) in &bundle.plugins {
+            let mut entry = entry.clone();
+            if !selection.selects(SelectedClient::Claude) {
+                entry.claude = None;
+            }
+            if !selection.selects(SelectedClient::Copilot) {
+                entry.copilot = None;
+            }
+            if !selection.selects(SelectedClient::VsCode) {
+                entry.vscode = None;
+            }
+            if !selection.selects(SelectedClient::OpenCode) {
+                entry.opencode = None;
+            }
             // Claude
             if let Some(claude) = &entry.claude {
                 match claude {

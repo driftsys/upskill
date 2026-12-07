@@ -256,7 +256,9 @@ Decision:
 ### Repair by `update`
 
 The plugin step of an applied source attempts every plugin of the bundles that
-the lockfile records for the source, with every client of each plugin. An
+the lockfile records for the source, for each client of the plugin that the
+plugin selection selects: the client flags or `clients:` configuration, or for a
+bare `update` the `clients` recorded on the bundle records (#743). An
 `update --yes` run applies every source, so it installs a missing or skipped
 plugin through that step.
 

@@ -1694,13 +1694,15 @@ pub(super) fn plugin_is_missing(
 /// skipped, or as installed when [`plugin_is_missing`] reports it missing,
 /// and record the results in the lockfile. `update` calls it for a source
 /// that it does not apply because its preview changes nothing; the plugin
-/// step of an applied source attempts every plugin itself. Only the missing or skipped client of a plugin is installed.
+/// step of an applied source attempts every plugin itself. Only the missing or skipped client of a plugin is installed,
+/// and only when `selection` selects that client (#743).
 /// Returns the results; empty when no plugin is missing or skipped, and then
 /// nothing is written.
 fn repair_missing_plugins(
     target: &Path,
     plugin_scope: crate::plugin::PluginScope,
     bundles: &[crate::model::Bundle],
+    selection: &crate::select::ClientSelection,
 ) -> Result<Vec<super::PluginResult>> {
     use crate::lockfile::PluginInstallStatus;
 
@@ -1758,7 +1760,8 @@ fn repair_missing_plugins(
     if reduced.is_empty() {
         return Ok(Vec::new());
     }
-    let results = super::install::install_plugins_from_bundles(&reduced, plugin_scope, target);
+    let results =
+        super::install::install_plugins_from_bundles(&reduced, plugin_scope, target, selection);
     super::prepared::record_plugin_results(&mut lock, &results, plugin_scope);
     lock.save(target)?;
     Ok(results)
@@ -2153,6 +2156,15 @@ pub fn update(
                 .iter()
                 .filter(|bundle| bundle.source == source_label)
                 .collect();
+            // Plugins follow an explicit selection; a bare `update` keeps the
+            // clients recorded on the source's bundles (#743).
+            let plugin_selection = if selection.is_all() {
+                crate::select::ClientSelection::from_recorded(
+                    recorded_bundles.iter().map(|b| b.clients.as_slice()),
+                )
+            } else {
+                selection.clone()
+            };
             let kinds = source_kind_restriction(
                 &lock,
                 &source_label,
@@ -2257,6 +2269,7 @@ pub fn update(
                     })
                     .collect(),
                 selection: effective_selection,
+                plugin_selection,
                 keep_unwithheld_edits: true,
                 keep_recorded_excludes: true,
                 keep_recorded_requirers: true,
@@ -2903,6 +2916,7 @@ pub fn update(
                         target,
                         plugin_scope,
                         &repair_bundles,
+                        prepared.plugin_selection(),
                     )?);
                 }
                 if !dry_run && decision == SourceDecision::Stop {
@@ -3638,6 +3652,7 @@ mod tests {
             git_ref: None,
             items: vec![],
             kinds: vec![],
+            clients: vec![],
             required_by: vec![],
         });
         if let Some(item_source) = item_source {
@@ -3751,6 +3766,7 @@ mod tests {
             git_ref: None,
             items: vec![],
             kinds: vec![],
+            clients: vec![],
             required_by: vec![],
         });
         lock.plugins.push(opencode_plugin("oc", "installed"));
