@@ -20,8 +20,8 @@ a rewrite.
 1. **One root manifest.** `upskill.toml` at the project root holds the project
    settings `clients` and `registries`. It replaces `.upskill/config.yaml`. The
    file is meant to grow into a declarative manifest like `Cargo.toml`. It also
-   holds the `[recommend]` table (decision 6). Nothing in upskill writes the
-   file.
+   holds the `[recommend]` table (decision 6). Only the migration (decision 5)
+   writes the file.
 2. **TOML for configuration.** The global config moves to
    `~/.config/upskill/config.toml`, with the keys of the old `config.yaml`.
    Configuration has one format. Content formats (bundles, frontmatter,
@@ -37,8 +37,9 @@ a rewrite.
    every command that reads the file with exit 1 and a message that names the
    file. This removes the silent fallback of `resolve_selection`, which ignored
    a broken config. An unknown key is ignored, so that an older upskill can read
-   a manifest that uses later keys. An unknown value in the `clients` list of a
-   plugin entry is ignored for the same reason (decision 6).
+   a manifest that uses later keys. An unknown value in a `clients` list is
+   ignored for the same reason, in the top-level list of `upskill.toml` and of
+   `config.toml` as in the list of a plugin entry (decision 6).
 5. **Migration.** `add` and `update` (not `update --notice`) convert an old YAML
    file whose replacement does not exist: they write `upskill.toml` or
    `config.toml` with the same `clients` and `registries`, delete the old file,
@@ -65,11 +66,20 @@ a rewrite.
    in `clients`, such as `codex`, is dropped, so that an older upskill can read
    a manifest written for a later upskill; `add` and `update` do not fail on it.
    An entry whose list has values but no known one applies to no client; it does
-   not fall back to the clients of the merged config. A value that is not a
-   string is still an error (decision 4). There are no pins: a global install is
-   shared by every repository on the machine, so two repositories that pin
-   different refs would conflict. `upskill` installs nothing from the table; it
-   prints the command for each missing entry.
+   not fall back to the clients of the merged config. The top-level `clients`
+   list of `upskill.toml` and of `config.toml` follows the same rule: an unknown
+   value is dropped and the known values keep their meaning. A list with no
+   known value is empty, which behaves as `clients = []` does: the layer sets no
+   selection, so the global list applies to an empty project list, and the
+   built-in default of every client applies when both are empty. A value that is
+   not a string is still an error (decision 4). Each value that is printed in a
+   command (`source`, `bundle`, `name`, `marketplace`) is quoted for a POSIX
+   shell. An entry in which a value holds a control character (a newline, a
+   carriage return, a tab, any other character below U+0020, or DEL) is invalid:
+   the notice skips it without output and `doctor` notes it. There are no pins:
+   a global install is shared by every repository on the machine, so two
+   repositories that pin different refs would conflict. `upskill` installs
+   nothing from the table; it prints the command for each missing entry.
 7. **The recommendation check.** `update --notice` reads the `upskill.toml` of
    the current directory when that directory is not the home directory. The
    directory counts as a root without a lockfile, and no parent directory is
@@ -78,23 +88,29 @@ a rewrite.
    the recorded ref); this is checked at every run and reads only a file. A
    plugin is present for a client when `claude plugin list --scope user` or
    `copilot plugin list` lists it. This check runs at most once in 24 hours for
-   each project root, under the 5-second limit that the notice shares for all
-   its lookups, and only a client whose CLI is on `PATH` is checked. The cache
-   `notice.json` keeps, under `recommend`, the time of the check and only the
-   ids found missing. A set of missing ids prints once and prints again when the
-   set changes; with `--repeat` it prints at every run. A failed or timed-out
-   check keeps the earlier cached result of that id, and an absent CLI drops it.
-   A malformed manifest, config or lockfile prints nothing, so the contract of
-   the notice (exit 0, nothing on stderr, no fetch) holds. A plugin installed
-   after the check can stay reported for up to 24 hours.
+   each project root, under the 5-second limit that the notice shares between
+   the source lookups and the plugin checks (the release lookup has its own
+   3-second limit), and only a client whose CLI is on `PATH` is checked. A check
+   in which no plugin gave an answer, because the limit passed or every CLI
+   failed, is not recorded, so the next run asks again. The cache `notice.json`
+   keeps, under `recommend`, the time of the check and only the ids found
+   missing. A set of missing ids prints once and prints again when the set
+   changes; with `--repeat` it prints at every run. A failed or timed-out check
+   keeps the earlier cached result of that id, and an absent CLI drops it. A
+   malformed manifest, config or lockfile prints nothing, so the contract of the
+   notice (exit 0, nothing on stderr, no fetch) holds. A plugin installed after
+   the check can stay reported for up to 24 hours.
 8. **`doctor` and recommendations.** `doctor` names each unknown key of
    `upskill.toml` and of the global `config.toml`, each unknown value in a
-   plugin `clients` list (with the plugin name; `unknown_plugin_clients` in
-   `--json`), and each missing recommendation, as notes. The notes do not change
-   the exit code, because a CI runner has no global bundles or client plugins.
-   `doctor` runs the plugin CLIs live, with a limit of 60 seconds in total, and
-   does not use the notice cache. A malformed `upskill.toml` or `config.toml`
-   stops `doctor` with exit 1, also when no `upskill.toml` exists.
+   top-level `clients` list (`unknown_clients` in the `manifest` object and
+   `config_unknown_clients` in `--json`), each unknown value in a plugin
+   `clients` list (with the plugin name; `unknown_plugin_clients` in `--json`),
+   each invalid entry (`invalid_entries`), and each missing recommendation, as
+   notes. The notes do not change the exit code, because a CI runner has no
+   global bundles or client plugins. `doctor` runs the plugin CLIs live, with a
+   limit of 60 seconds in total, and does not use the notice cache. A malformed
+   `upskill.toml` or `config.toml` stops `doctor` with exit 1, also when no
+   `upskill.toml` exists.
 9. **Plugin CLI deadline.** A plugin CLI that reaches its deadline is stopped.
    On Windows the whole process tree is stopped (`taskkill /T /F`), because the
    CLI is a wrapper that starts other processes.
@@ -113,7 +129,8 @@ a rewrite.
   without the lock), #742 (`doctor` prints no note for an unreadable global
   lockfile).
 - A repository with a broken `upskill.toml` or `config.toml` fails `add`,
-  `update`, `search` and `index` instead of ignoring the file.
+  `update` and `doctor`, which ignored a broken config before, and `search` and
+  `index`, which already failed on a broken YAML config.
 - A recorded trial found `copilot plugin list` reliable for the Copilot check
   (Copilot CLI 1.0.121): its `Installed plugins:` section lists each
   `<plugin>@<marketplace>`, and the check matches the exact first token of a

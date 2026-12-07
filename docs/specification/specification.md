@@ -868,18 +868,22 @@ For each `[[recommend.bundles]]` entry that the global lockfile does not record,
 and each `[[recommend.plugins]]` entry that the client CLI does not list at user
 scope, it prints `upskill: this project recommends <entry>. Run "<command>".`
 once for each set (at every run with `--repeat`), and prints nothing for a
-malformed manifest, config or lockfile. The cache file has a second top-level
-object, `"recommend": {<project root path>: <state>}`, with the fields
+malformed manifest, config or lockfile. Each value of the entry in the command
+is quoted for a POSIX shell when it needs it, and an entry in which a value
+holds a control character is skipped without output. Besides `scopes` and
+`release`, the cache file has the top-level object
+`"recommend": {<project root path>: <state>}`, with the fields
 `plugins_checked_at` (Unix time in seconds of the last plugin check; the check
 is due after 86 400 seconds, as for rule 1, and uses the 5-second limit of the
 run), `missing_plugins` (the plugin ids that check found missing) and `reported`
 (the ids that the last printed line reported). A plugin check that fails or
-times out keeps the cached state of that id. The state of a project root whose
-directory holds no `upskill.toml` is removed. On save, the plugin check fields
-come from the later check and `reported` from the saving run; a saving run that
-holds no state for the root removes the entry another run wrote, which the next
-run recomputes. The rule 3 statement that the state of a root without a lockfile
-is removed applies to `scopes` only.
+times out keeps the cached state of that id, and a check in which no plugin gave
+an answer is not recorded. The state of a project root whose directory holds no
+`upskill.toml` is removed. On save, the plugin check fields come from the later
+check and `reported` from the saving run; a saving run that holds no state for
+the root removes the entry another run wrote, which the next run recomputes. The
+rule 3 statement that the state of a root without a lockfile is removed applies
+to `scopes` only.
 
 Every failure after argument parsing gives exit code 0; nothing is written to
 stderr. An interrupt (SIGINT) ends the command at once with exit code 0. During
@@ -889,17 +893,17 @@ next session. A temporary file `notice.json.<pid>.tmp` can remain in the cache
 directory. A failed installation of the signal handler is ignored. When no cache
 directory is known (neither an absolute `XDG_CACHE_HOME` nor the home
 directory), the command prints nothing. When the scope roots cannot be
-determined or a lockfile cannot be parsed, it prints no line for any root and
-changes no entry of a root that has a lockfile; the release check still runs,
-can print its line and saves its state. Only a root that is due has its lockfile
-read; when that lockfile cannot be parsed, the command prints no line for any
-root, also not the cached line of a root that is not due. A source that is not
-reachable adds no update, but the entries that earlier checks stored stay in
-`updates` (rule 1) and rule 2 counts them; a failed read or write of the cache
-file is ignored. When the cache directory cannot be written, nothing is stored,
-so the check runs and the line is printed at every session start. With
-`--quiet`, rule 1 and rule 3 apply, and rule 2 prints nothing and leaves
-`reported` unchanged.
+determined or a lockfile cannot be parsed, it prints no update line for any root
+and changes no entry of a root that has a lockfile; the recommendation lines and
+the release check still run, can print their lines and save their state. Only a
+root that is due has its lockfile read; when that lockfile cannot be parsed, the
+command prints no line for any root, also not the cached line of a root that is
+not due. A source that is not reachable adds no update, but the entries that
+earlier checks stored stay in `updates` (rule 1) and rule 2 counts them; a
+failed read or write of the cache file is ignored. When the cache directory
+cannot be written, nothing is stored, so the check runs and the line is printed
+at every session start. With `--quiet`, rule 1 and rule 3 apply, and rule 2
+prints nothing and leaves `reported` unchanged.
 
 An `update` that applies (not `--dry-run`, `--check` or `--notice`) and returns
 its report, with exit code 0, 1 or 130 (an interrupt), removes from `updates`

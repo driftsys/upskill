@@ -94,11 +94,13 @@ targets instead of `McpTarget::ALL`.
 The existing user config ([config.rs](../../src/config.rs);
 `~/.config/upskill/config.yaml` global, `.upskill/config.yaml` project; since
 [AD-0048](0048-project-manifest.md), `config.toml` and the project
-`upskill.toml`) gains a `clients:` list:
+`upskill.toml`) gains a `clients` list:
 
-```yaml
-clients: [claude, opencode]
+```toml
+clients = ["claude", "opencode"]
 ```
+
+Before AD-0048 the list was YAML: `clients: [claude, opencode]`.
 
 Precedence, highest first:
 
