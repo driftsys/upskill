@@ -27,9 +27,10 @@
 //! | `bundle-item`     | error    | §3.7, cross-file (bundle item name that resolves to no item) |
 //!
 //! Discovery: a path argument is either a file (lint that file) or a
-//! directory (walk for `<root>/<name>/{RULE,SKILL,AGENT,COMMAND,HOOK}.md` per
-//! format-spec §2.1, plus any `*.bundle.yaml`). With no paths, the
-//! current directory is used.
+//! directory. The directory walk checks entry files directly in the root, in
+//! `<root>/<name>/`, and in `<root>/<category>/<name>/`.
+//! It also checks bundle files through the shared bundle walk. With no paths,
+//! the current directory is used.
 
 use anyhow::{Context, Result, anyhow};
 use std::fs;
@@ -643,6 +644,17 @@ mod tests {
         format!(
             "---\nschema: 1\nname: {name}\ndescription: a test fixture for the lint module.\n---\n{body}"
         )
+    }
+
+    #[test]
+    fn collision_check_propagates_an_item_walk_error() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("not-a-directory");
+        write(&file, "");
+        let mut findings = Vec::new();
+        let error = check_bundle_item_name_collisions(&file, &mut findings).unwrap_err();
+        assert_eq!(error.to_string(), format!("read_dir {}", file.display()));
+        assert!(findings.is_empty());
     }
 
     #[test]

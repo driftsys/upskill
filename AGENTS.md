@@ -211,9 +211,10 @@ every case after argument parsing, also on an interrupt, writes nothing to
 stderr, never fetches, and keeps for each scope root the time of the last check,
 the updates found and the printed set in `<cache>/upskill/notice.json`
 (`$XDG_CACHE_HOME` when absolute, else `~/.cache`). Before reading the cache, it
-creates `notice.lock` in the same directory. A lock younger than 60 seconds
-makes another run exit silently; expired or future-dated locks are replaced
-after checking that their ownership token still matches the observed file. A
+creates `notice.lock` in the same directory. A lock dated less than 60 seconds
+before or after the current time makes another run exit silently. A lock dated
+at least 60 seconds before or after the current time is removed only if the
+observed ownership token still matches. The run then retries creation once. A
 changed token makes the run exit silently, as for a busy lock. Each run writes a
 unique token and removes the lock on completion only if that token still
 matches. An interrupted run can leave its lock to expire. The token check and

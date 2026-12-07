@@ -23,10 +23,11 @@ use super::install::{
 };
 use super::plan::{self, PlannedItem};
 use super::{
-    AddOptions, AdoptedBeforeFailure, InstallReport, ItemKind, PreviewAction, PreviewItem,
-    TemporaryClone, bundle_item_names, fetch_ssot, owned,
+    AddOptions, AdoptedBeforeFailure, InstallReport, ItemKind, PreviewAction, PreviewBundleChange,
+    PreviewItem, TemporaryClone, bundle_item_names, fetch_ssot, owned,
 };
-use crate::lockfile::{LockedItem, Lockfile, SourceStamp};
+use crate::lockfile::{LockedBundle, LockedItem, Lockfile, SourceStamp};
+use crate::mcp::McpTarget;
 use crate::model::{PackOnlyKind, pack_only_items};
 use crate::plugin::PluginScope;
 use crate::source::InstallSource;
@@ -747,6 +748,13 @@ fn prepare(
         );
     }
     report.excluded = excluded.into_iter().collect();
+    // Keep the resolved bundles for both the preview and the install steps.
+    if !resolved_bundles.is_empty() {
+        report.bundles = resolved_bundles
+            .iter()
+            .map(|rb| rb.bundle.clone())
+            .collect();
+    }
     Ok(PreparedInstall {
         changes,
         label,
@@ -775,16 +783,12 @@ impl PreparedInstall {
         if !self.options.kinds.is_empty() {
             return Vec::new();
         }
-        if self.resolved_bundles.is_empty() {
-            pack_only_items(&self.report.bundles)
-        } else {
-            let bundles: Vec<_> = self
-                .resolved_bundles
-                .iter()
-                .map(|resolved| resolved.bundle.clone())
-                .collect();
-            pack_only_items(&bundles)
-        }
+        pack_only_items(&self.report.bundles)
+    }
+
+    /// The plugin selection of the bundle named `bundle` (#743).
+    pub fn plugin_selection_for(&self, bundle: &str) -> crate::select::ClientSelection {
+        self.options.plugin_selection_for(bundle).clone()
     }
 
     /// Items whose audience shares no client with the consumer selection.
@@ -1123,6 +1127,149 @@ impl PreparedInstall {
         new_items
     }
 
+    /// The bundle records that the install writes, including the provenance
+    /// from other resolutions that this one did not evaluate.
+    fn bundle_records(&self, lock: &Lockfile) -> Vec<LockedBundle> {
+        if self.resolved_bundles.is_empty() {
+            return self
+                .report
+                .bundles
+                .iter()
+                .map(|bundle| LockedBundle {
+                    kinds: self.options.kinds.clone(),
+                    clients: self
+                        .options
+                        .plugin_selection_for(&bundle.name)
+                        .recorded_names(),
+                    name: bundle.name.clone(),
+                    source: self.label.clone(),
+                    git_ref: self.git_ref.clone(),
+                    items: bundle_item_names(bundle),
+                    required_by: Vec::new(),
+                })
+                .collect();
+        }
+
+        self.resolved_bundles
+            .iter()
+            .map(|rb| {
+                let existing = lock.bundles.iter().find(|b| b.name == rb.bundle.name);
+                let required_by = match existing {
+                    Some(existing)
+                        if rb.required_by.is_empty() && self.options.keep_recorded_requirers =>
+                    {
+                        existing.required_by.clone()
+                    }
+                    _ if rb.required_by.is_empty() => Vec::new(),
+                    Some(existing) if existing.required_by.is_empty() => Vec::new(),
+                    Some(existing) => {
+                        let mut merged: BTreeSet<String> = existing
+                            .required_by
+                            .iter()
+                            .filter(|r| {
+                                !self
+                                    .resolved_bundles
+                                    .iter()
+                                    .any(|o| format!("bundle:{}", o.bundle.name) == **r)
+                            })
+                            .cloned()
+                            .collect();
+                        merged.extend(rb.required_by.iter().cloned());
+                        merged.into_iter().collect()
+                    }
+                    None => rb.required_by.clone(),
+                };
+                LockedBundle {
+                    required_by,
+                    clients: self
+                        .options
+                        .plugin_selection_for(&rb.bundle.name)
+                        .recorded_names(),
+                    kinds: match existing {
+                        Some(existing)
+                            if self.options.keep_recorded_requirers
+                                && existing.source == rb.source_label =>
+                        {
+                            existing.kinds.clone()
+                        }
+                        _ => self.options.kinds.clone(),
+                    },
+                    name: rb.bundle.name.clone(),
+                    source: rb.source_label.clone(),
+                    git_ref: rb.git_ref.clone(),
+                    items: bundle_item_names(&rb.bundle),
+                }
+            })
+            .collect()
+    }
+
+    pub fn preview_bundle_changes(&self, lock: &Lockfile) -> Vec<PreviewBundleChange> {
+        let mut changes: Vec<_> = self
+            .bundle_records(lock)
+            .into_iter()
+            .filter(|record| !lock.bundles.contains(record))
+            .map(|record| PreviewBundleChange::RecordBundle { name: record.name })
+            .collect();
+        if !self.options.kinds.is_empty() {
+            return changes;
+        }
+
+        for bundle in &self.report.bundles {
+            for target in McpTarget::ALL {
+                let client = target.name();
+                for (name, entry) in &bundle.plugins {
+                    let declared = match target {
+                        McpTarget::Claude => entry.claude.is_some(),
+                        McpTarget::Copilot => entry.copilot.is_some(),
+                        McpTarget::VsCode => entry.vscode.is_some(),
+                        McpTarget::OpenCode => entry.opencode.is_some(),
+                    };
+                    if declared
+                        && self
+                            .options
+                            .plugin_selection_for(&bundle.name)
+                            .targets_mcp(target)
+                        && !lock
+                            .plugins
+                            .iter()
+                            .any(|record| record.client == client && record.name == *name)
+                    {
+                        changes.push(PreviewBundleChange::InstallPlugin {
+                            name: name.clone(),
+                            client,
+                        });
+                    }
+                }
+                if !self.options.selection.targets_mcp(target) {
+                    continue;
+                }
+                for name in bundle.mcps.keys() {
+                    if !lock
+                        .mcps
+                        .iter()
+                        .any(|record| record.client == client && record.name == *name)
+                    {
+                        changes.push(PreviewBundleChange::AddMcpServer {
+                            name: name.clone(),
+                            client,
+                        });
+                    }
+                }
+            }
+        }
+        // Two bundles can declare the same plugin or MCP server for a
+        // client; the apply writes one record for it, so it is listed once.
+        let mut seen = Vec::new();
+        changes.retain(|change| {
+            let new = !seen.contains(change);
+            if new {
+                seen.push(change.clone());
+            }
+            new
+        });
+        changes
+    }
+
     /// What `commit` would do now, against `lock`. Writes nothing.
     ///
     /// `lock` is the lockfile that `commit` would use: for a `schema: 1`
@@ -1280,18 +1427,19 @@ impl PreparedInstall {
         let provenance = self.requires_provenance();
         let opencode_rules = self.opencode_rule_names();
         let rule_names = self.rule_names();
+        let bundle_records = self.bundle_records(&lock);
         // The lockfile before this install changes it.
         let lock_before = lock.clone();
         let PreparedInstall {
             changes: _,
             label,
-            git_ref,
+            git_ref: _,
             commit: _,
             options,
             requested,
             mut report,
             closure: _closure,
-            resolved_bundles,
+            resolved_bundles: _,
             vanished_bundles: _,
             holds_content: _,
             source_items: _,
@@ -1336,20 +1484,13 @@ impl PreparedInstall {
             .map(|c| (c.kind, c.name.clone()))
             .collect();
 
-        // A bundle-shaped install resolves its items per source above (no bundles
-        // in the per-source reports); attach the resolved bundles so plugin/MCP
-        // install and the lockfile see them with their own sources.
-        if !resolved_bundles.is_empty() {
-            report.bundles = resolved_bundles
-                .iter()
-                .map(|rb| rb.bundle.clone())
-                .collect();
-        }
-
         if options.kinds.is_empty() {
             // -- Plugin installation (ADR-0008) --
+            // -- restricted to the plugin selection (#743) --
             report.plugin_results =
-                install_plugins_from_bundles(&report.bundles, plugin_scope, target);
+                install_plugins_from_bundles(&report.bundles, plugin_scope, target, &|bundle| {
+                    options.plugin_selection_for(bundle).clone()
+                });
 
             // -- MCP server configuration (ADR-0010), restricted to the selection --
             report.mcp_results = install_mcps_from_bundles(
@@ -1417,67 +1558,8 @@ impl PreparedInstall {
                 .collect()
         };
         lock.record_excludes(&options.excludes, &named);
-        if resolved_bundles.is_empty() {
-            // Same-source bundle install (no cross-source provenance): every bundle
-            // came from the entry source.
-            for bundle in &report.bundles {
-                lock.upsert_bundle(crate::lockfile::LockedBundle {
-                    kinds: options.kinds.clone(),
-                    name: bundle.name.clone(),
-                    source: label.clone(),
-                    git_ref: git_ref.clone(),
-                    items: bundle_item_names(bundle),
-                    required_by: Vec::new(),
-                });
-            }
-        } else {
-            // Bundle closure: record each bundle under its OWN source and ref.
-            for rb in &resolved_bundles {
-                // A recorded root stays a root. Otherwise the requirers that
-                // this run resolved are replaced by the ones it found, and the
-                // requirers of other runs are kept.
-                let existing = lock.bundles.iter().find(|b| b.name == rb.bundle.name);
-                let required_by = match existing {
-                    Some(existing)
-                        if rb.required_by.is_empty() && options.keep_recorded_requirers =>
-                    {
-                        existing.required_by.clone()
-                    }
-                    _ if rb.required_by.is_empty() => Vec::new(),
-                    Some(existing) if existing.required_by.is_empty() => Vec::new(),
-                    Some(existing) => {
-                        let mut merged: BTreeSet<String> = existing
-                            .required_by
-                            .iter()
-                            .filter(|r| {
-                                !resolved_bundles
-                                    .iter()
-                                    .any(|o| format!("bundle:{}", o.bundle.name) == **r)
-                            })
-                            .cloned()
-                            .collect();
-                        merged.extend(rb.required_by.iter().cloned());
-                        merged.into_iter().collect()
-                    }
-                    None => rb.required_by.clone(),
-                };
-                lock.upsert_bundle(crate::lockfile::LockedBundle {
-                    required_by,
-                    kinds: match existing {
-                        Some(existing)
-                            if options.keep_recorded_requirers
-                                && existing.source == rb.source_label =>
-                        {
-                            existing.kinds.clone()
-                        }
-                        _ => options.kinds.clone(),
-                    },
-                    name: rb.bundle.name.clone(),
-                    source: rb.source_label.clone(),
-                    git_ref: rb.git_ref.clone(),
-                    items: bundle_item_names(&rb.bundle),
-                });
-            }
+        for record in bundle_records {
+            lock.upsert_bundle(record);
         }
         // Record installed and warn-skipped plugins in the lockfile so that
         // `doctor` can surface skipped ones and verify installed ones.
@@ -2337,6 +2419,7 @@ mod tests {
                 kept_notes: kept,
                 handshake: Vec::new(),
                 adopted: None,
+                bundle_changes: Vec::new(),
                 vanished_bundles: Vec::new(),
             };
             assert!(!preview.has_changes());

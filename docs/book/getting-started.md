@@ -147,13 +147,13 @@ upskill new skill code-review
 ```
 
 This writes `skills/code-review/SKILL.md` with the minimum frontmatter the
-format spec requires (item directories live at one level under the
-source-registry root per format-spec §2.1). Open it, replace the `TODO`
-description and body, then run:
+format spec requires. Item directories can sit directly below the registry root
+or one category level below it. Open the file, replace the `TODO` description
+and body, then run the checks below.
 
 ```bash
 upskill lint --strict   # validate against the format spec
-upskill fmt             # canonicalise YAML frontmatter
+upskill fmt             # format frontmatter and the Markdown body
 ```
 
 You can also scaffold rules (`upskill new rule <name>`) and agents

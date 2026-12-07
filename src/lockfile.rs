@@ -176,6 +176,12 @@ pub struct LockedBundle {
     /// `update` keeps them when the record names the same source.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub kinds: Vec<ItemKind>,
+    /// The clients that the install selected (`--claude`, `--copilot`,
+    /// `--vscode`, `--opencode` or the `clients` setting), to which
+    /// the plugin step limits the plugins of this bundle (#743). Empty: every
+    /// client. A bare `update` keeps them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub clients: Vec<String>,
     /// The bundles whose `requires` reached this bundle, as `bundle:<name>`.
     /// Empty: the user installed this bundle directly (a root bundle), or the
     /// lockfile predates the field. `update` resolves only root bundles and
@@ -1308,6 +1314,7 @@ mod tests {
             git_ref: None,
             items: vec![],
             kinds: vec![],
+            clients: vec![],
             required_by: by.iter().map(|s| s.to_string()).collect(),
         };
         let lock = Lockfile {

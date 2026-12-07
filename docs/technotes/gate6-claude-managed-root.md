@@ -18,7 +18,7 @@ Claude Code 2.1.308 on macOS arm64 uses the
 campaign pins are Codex 0.164.0, Copilot 1.0.103 and OpenCode 2.1.4; none ran a
 control in this packet. Model selection remains private.
 
-The existing `scripts/qualify-plugin-rules.py` builds a new neutral fixture root
+The former `scripts/qualify-plugin-rules.py` built a new neutral fixture root
 outside the repository and documented discovery directories. Its `delivery/`
 managed root contains a local marketplace manifest and one self-contained
 package under `packages/`. Each project has a distinct empty Git root commit and

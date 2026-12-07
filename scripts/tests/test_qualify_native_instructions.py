@@ -43,9 +43,12 @@ class InvokeStateTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             return q.invoke([sys.executable, '-c', code], Path(tmp), timeout, os.environ.copy())
 
-    def test_a_login_message_with_a_failing_exit_is_an_authentication_failure(self):
-        result = self.run_child("import sys; print('Not logged in', file=sys.stderr); sys.exit(1)")
-        self.assertEqual(result['state'], 'authentication_failure')
+    def test_each_login_message_with_a_failing_exit_is_an_authentication_failure(self):
+        for message in ('Not logged in', 'Authentication', 'Unauthorized',
+                        'Login required', 'Please log in'):
+            with self.subTest(message=message):
+                result = self.run_child(f'import sys; print({message!r}, file=sys.stderr); sys.exit(1)')
+                self.assertEqual(result['state'], 'authentication_failure')
 
     def test_a_login_message_on_standard_output_only_is_an_authentication_failure(self):
         result = self.run_child("import sys; print('Not logged in'); sys.exit(1)")
@@ -83,6 +86,22 @@ class CommandLineTests(unittest.TestCase):
 
     def test_smoke_without_the_upskill_flag_is_refused(self):
         self.assertIn('--upskill is required with --smoke', self.run_script('--smoke'))
+
+    def test_run_without_upskill_reports_the_missing_flag_before_checking_the_file(self):
+        error = self.run_script('--smoke', '--run')
+        self.assertIn('--upskill is required with --smoke', error)
+        self.assertNotIn('Traceback', error)
+
+    def test_the_parser_accepts_each_smoke_client(self):
+        for client in ('claude', 'copilot'):
+            with self.subTest(client=client):
+                done = subprocess.run(
+                    [sys.executable, '-I', SCRIPT, '--smoke', '--upskill', 'unused',
+                     '--clients', client, '--scopes', 'project', '--kinds', 'rule'],
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(done.returncode, 0, done.stderr)
+                self.assertEqual(done.stdout, f'{client} rule project not-run -\n')
 
     def test_run_with_a_missing_upskill_file_is_refused(self):
         with tempfile.TemporaryDirectory() as tmp:

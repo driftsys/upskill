@@ -79,10 +79,10 @@ az account (`COPILOT_GITHUB_TOKEN`).
 | 10    | #483, #486, #493       | Write path (mode bits, hard links, empty directory) and summary lines | #720    |
 | 11    | #491, #496, #501       | Line endings, schema-1 adoption, CRLF wording                         | #723    |
 | 12    | #482, #561, #545       | Windows `.\` sources, overlap refusals, opencode plugin removal       | #725    |
-| 13    | #505, #512, #556       | `update` interrupt and message layout                                 | Current |
-| 14    | #566                   | doctor with a bundle-file source, plugin added to a bundle            | Planned |
-| 15    | #594, #600, #630, #697 | Test, script and bootstrap upkeep                                     | Planned |
-| 16    | #476, #485, #625       | Documentation and ADR corrections, last so that they match the code   | Planned |
+| 13    | #505, #512, #556       | `update` interrupt and message layout                                 | #729    |
+| 14    | #566                   | doctor with a bundle-file source, plugin added to a bundle            | #732    |
+| 15    | #594, #600, #630, #697 | Test, script and bootstrap upkeep                                     | #736    |
+| 16    | #476, #485, #625       | Documentation and ADR corrections, last so that they match the code   | Current |
 
 The driver may split slice 9 or slice 10 when review pass 1 returns many
 findings. Each issue's latest triage comment (#624) is authoritative over its

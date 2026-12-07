@@ -5,7 +5,6 @@ clients; no credentials are read or copied. See `just smoke`.
 Without --run, the script lists the cells and starts no client; --run makes
 paid model calls. Without --smoke, the script exits with a usage error."""
 import argparse
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -28,7 +27,7 @@ def invoke(command, cwd, timeout, env):
         try:
             stdout, stderr = process.communicate(timeout=timeout)
         except subprocess.TimeoutExpired:
-            return {'state': 'timeout', 'response': '', 'sha256': None}
+            return {'state': 'timeout'}
         finally:
             # The child owns this new session. Reap it and stop any surviving
             # descendants before returning or propagating cancellation.
@@ -39,19 +38,15 @@ def invoke(command, cwd, timeout, env):
             process.communicate()
         result = subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
     except FileNotFoundError:
-        return {'state': 'unavailable', 'response': '', 'sha256': None}
+        return {'state': 'unavailable'}
     except subprocess.TimeoutExpired:
-        return {'state': 'timeout', 'response': '', 'sha256': None}
+        return {'state': 'timeout'}
     output = result.stdout + result.stderr
-    digest = hashlib.sha256(output.encode()).hexdigest()
     lower = output.lower()
     state = 'success' if result.returncode == 0 else 'failure'
     if state != 'success' and any(term in lower for term in ('not logged in', 'authentication', 'unauthorized', 'login required', 'please log in')):
         state = 'authentication_failure'
-    # The result holds the raw stdout and stderr of the client, a hash of them
-    # and a diagnostic category. The smoke code never prints the raw output.
-    reason = next((label for label, terms in {'permission_denied': ('operation not permitted', 'permission denied'), 'network_failure': ('connection refused', 'failed to connect', 'network', 'dns'), 'authentication_failure': ('not logged in', 'authentication', 'unauthorized', 'login required'), 'configuration_error': ('invalid', 'unknown option', 'unexpected argument')}.items() if any(term in lower for term in terms)), None)
-    return {'state': state, 'stdout': result.stdout, 'stderr': result.stderr, 'sha256': digest, 'exit_code': result.returncode, 'diagnostic_category': reason}
+    return {'state': state, 'stdout': result.stdout, 'stderr': result.stderr, 'exit_code': result.returncode}
 
 
 SMOKE_CLIENTS = ('claude', 'copilot')
@@ -222,8 +217,8 @@ def save_global_lockfile(home):
 
 def restore_global_lockfile(home, saved):
     """Return the global lockfile to the state that `save_global_lockfile`
-    recorded. `add` adopts a `schema: 1` lockfile to `schema: 2` and writes the
-    copy `.v1`, and an older upskill cannot read `schema: 2`."""
+    recorded. `add` adopts a `schema: 1` lockfile to `schema: 3` and writes the
+    copy `.v1`."""
     content, had_v1 = saved
     lock = Path(home) / '.upskill-lock.json'
     if content is None:

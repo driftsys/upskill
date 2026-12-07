@@ -1,6 +1,6 @@
 # SSOT-to-client generation pipeline
 
-**Status**: Proposed (2026-05-01)
+**Status**: Accepted (2026-05-01)
 
 ## Context
 
@@ -181,10 +181,10 @@ Plays the same role as `package-lock.json` — guarantees deterministic
 regeneration on another developer's machine and in CI for project scope, and
 across-repo continuity for global scope.
 
-The file is schema-versioned. Implementations refuse higher schema versions with
-a clear upgrade message and a reset offer. There is no separate `~/.upskill/`
-directory — the home-directory state is the same flat dotfile shape (see issue
-#110 / PR #120).
+The file is schema-versioned. upskill refuses a lockfile with a higher schema
+version and reports an error asking the user to upgrade upskill. The
+home-directory state uses the same flat dotfile shape (see issue #110 / PR
+#120).
 
 ## Consequences
 

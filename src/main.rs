@@ -15,10 +15,11 @@ use upskill::model::PackOnlyKind;
 use upskill::notice;
 use upskill::pipeline::{
     DoctorReport, DoctorScopes, GitRemote, InstallReport, ItemKind, ListedBundle, ListedItem,
-    OrphanReason, PluginResult, PreviewAction, RemoveFilter, RemoveReport, ScopedCheck, ScopedList,
-    SkippedSource, SourceDecision, SourcePreview, SourceResult, SourceStatus, UpdateObserver,
-    UpdateReport, UpdateStatus, check_scopes, doctor_scopes, install_with_lockfile_cancellable,
-    installed_names, list_scopes, remove, remove_temporary_clones, update,
+    OrphanReason, PluginResult, PreviewAction, PreviewBundleChange, RemoveFilter, RemoveReport,
+    ScopedCheck, ScopedList, SkippedSource, SourceDecision, SourcePreview, SourceResult,
+    SourceStatus, UpdateObserver, UpdateReport, UpdateStatus, check_scopes, doctor_scopes,
+    install_with_lockfile_cancellable, installed_names, list_scopes, remove,
+    remove_temporary_clones, update,
 };
 use upskill::plugin::PluginScope;
 use upskill::scaffold::{NewKind, ScaffoldReport, scaffold};
@@ -432,6 +433,8 @@ fn run_add(args: AddArgs) -> i32 {
         kinds,
         source_kinds: Default::default(),
         item_clients: Default::default(),
+        plugin_selection: selection.clone(),
+        bundle_plugin_selections: Default::default(),
         selection,
         keep_unwithheld_edits: false,
         keep_recorded_excludes: false,
@@ -1414,7 +1417,10 @@ const NOTICE_TIME_LIMIT: Duration = Duration::from_secs(5);
 /// [`install_notice_signal_handler`]). A failed step prints nothing and writes
 /// nothing to stderr. Under `--quiet`, the checks and the cache update run,
 /// and no line is printed or marked as reported.
-/// A run exits without output when another run holds a lock younger than 60 seconds.
+/// A run exits without output if it finds a lock dated less than 60 seconds
+/// before or after the current time. For a lock dated at least 60 seconds
+/// before or after the current time, it checks the observed token before
+/// removing the lock, then retries creation once.
 fn run_update_notice(repeat: bool) -> i32 {
     let _ = notice_lines(repeat);
     EXIT_SUCCESS
@@ -1895,10 +1901,11 @@ fn print_block(preview: &SourcePreview, blocks: &mut usize) {
     }
 }
 
-/// The lines of the block of one source, without colour: the source label,
-/// one line per item that is not up to date, one `write` line per
-/// hand-shake file, `up to date` when there is no such line, then one
-/// `kept modified file` line per note.
+/// The block of one source, without colour. The source label comes first,
+/// followed by item lines and removal hints, audience skips, removed and
+/// updated bundle records, plugin and MCP server lines, and hand-shake file
+/// lines. The block says `up to date` when there are none of these lines.
+/// The block ends with one `kept modified file` line per note.
 ///
 /// An item line names each modified file that is kept, each file that
 /// `--force` replaces or deletes, and for `skip` each file that causes the
@@ -1961,12 +1968,26 @@ fn render_block(preview: &SourcePreview) -> Vec<String> {
             "remove", preview.source
         ));
     }
+    for change in &preview.bundle_changes {
+        lines.push(match change {
+            PreviewBundleChange::RecordBundle { name } => {
+                format!("  {:<8} bundle {name}   lockfile record", "update")
+            }
+            PreviewBundleChange::InstallPlugin { name, client } => {
+                format!("  install plugin {name} ({client})")
+            }
+            PreviewBundleChange::AddMcpServer { name, client } => {
+                format!("  add MCP server {name} ({client})")
+            }
+        });
+    }
     for path in &preview.handshake {
         lines.push(format!("  {:<8} {}", "write", path.display()));
     }
     if preview.items.is_empty()
         && preview.details.selection_skipped.is_empty()
         && preview.handshake.is_empty()
+        && preview.bundle_changes.is_empty()
         && preview.vanished_bundles.is_empty()
     {
         lines.push("  up to date".to_string());
@@ -3888,6 +3909,7 @@ mod tests {
             kept_notes: Vec::new(),
             handshake: Vec::new(),
             adopted: None,
+            bundle_changes: Vec::new(),
             vanished_bundles: Vec::new(),
         }
     }
