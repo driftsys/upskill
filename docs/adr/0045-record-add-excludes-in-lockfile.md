@@ -1,7 +1,7 @@
 # AD-0045 — Record the excludes of `add` in the lockfile
 
-Status: **accepted**; decision 5 amended on 2026-11-23 (see the end of this
-record). Resolves bullet 4 of
+Status: **accepted**; decision 5 amended on 2026-11-23 and, with decision 8, on
+2026-12-09 (see the end of this record). Resolves bullet 4 of
 [#570](https://github.com/driftsys/upskill/issues/570). Related:
 [#598](https://github.com/driftsys/upskill/issues/598). The behaviour is
 specified in

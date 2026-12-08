@@ -446,8 +446,10 @@ fn failed_exclude_removal_keeps_the_lock_entry() {
         );
         assert!(result.stdout.is_empty(), "{result:?}");
         if schema == 1 {
-            // The adoption is saved before the first move.
+            // The adoption is saved before the first move, without the
+            // exclude of the failed run.
             assert_eq!(env.lock()["schema"], 3);
+            assert!(env.lock()["excludes"].is_null());
             assert_eq!(fs::read_to_string(&backup_path).unwrap(), before);
         } else {
             assert_eq!(fs::read_to_string(&lock_path).unwrap(), before);
@@ -2241,4 +2243,55 @@ fn update_tracks_a_dependency_bundles_members_across_root_kind_restrictions() {
 
     assert!(!has_lock_item(&env.lock(), "member"));
     assert!(!env.installed("member"));
+}
+
+#[test]
+fn update_recovers_a_killed_exclusion() {
+    let (env, reg) = setup_killed_exclusion(3);
+    write_skill(&reg, "d", "", "second");
+    env.run(&["update", "--yes"]);
+    assert_skill_body(&env, "d", "second");
+    let dir = env.consumer().join(".claude/skills/d");
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
+    assert_eq!(fs::read_dir(dir.join("references")).unwrap().count(), 1);
+}
+
+#[test]
+fn a_plugin_waits_for_the_save_of_the_exclusion() {
+    let env = Env::new();
+    let reg = env.registry("reg");
+    write_skill(&reg, "a", "", "first");
+    write_skill(&reg, "d", "", "excluded");
+    write_bundle(&reg, "b.bundle.yaml", &["a", "d"]);
+    let bundle = reg.join("b.bundle.yaml");
+    env.run(&["add", s(&bundle)]);
+    let yaml = fs::read_to_string(&bundle).unwrap();
+    let bin = env.registry("empty-bin");
+    let args = ["add", s(&bundle), "--exclude", "d"];
+    let stage = env.consumer().join(".upskill-lock.json.tmp");
+
+    // The final save fails after the files were moved.
+    fs::write(
+        &bundle,
+        format!("{yaml}mcps:\n  srv:\n    local:\n      command: npx\n"),
+    )
+    .unwrap();
+    fs::create_dir(&stage).unwrap();
+    env.command(&args).env("PATH", &bin).assert().failure();
+    assert!(!env.consumer().join(".mcp.json").exists());
+    assert_skill_body(&env, "d", "excluded");
+    fs::remove_dir(&stage).unwrap();
+
+    // A bundle with a plugin and no MCP server. Without the `claude` CLI the
+    // plugin is recorded as skipped.
+    fs::write(
+        &bundle,
+        format!(
+            "{yaml}plugins:\n  p:\n    claude:\n      source: example/plugins\n      marketplace: m\n      plugin: p\n"
+        ),
+    )
+    .unwrap();
+    env.command(&args).env("PATH", &bin).assert().success();
+    assert!(!env.installed("d"));
+    assert_eq!(env.lock()["plugins"][0]["name"], "p", "{:#}", env.lock());
 }

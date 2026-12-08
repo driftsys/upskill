@@ -974,14 +974,15 @@ hand-shake files before the final save, and it installs plugins and configures
 MCP servers after that save, then saves their records. A failed removal
 therefore leaves no plugin or MCP server change. A hand-shake file that cannot
 be written, or a global `opencode.json` that cannot be parsed and that the run
-must read, makes the run fail and restores the files.
+must read, makes the run fail and restores the files of the item. Hand-shake
+files that the run already wrote in the project scope stay.
 
 An `--exclude` name that matches no item of the entry source and no item that
 the resolver skipped is a usage error (exit code 2) that writes nothing, so the
 lockfile is unchanged. `add` and `update` print `excluded <kind> <name>` on
 stderr, once for each item that an exclude kept out of the run; `--quiet` hides
-the line, and `update` prints it with `--dry-run` too. `doctor` reports nothing
-about excludes.
+the line, and `update` prints it with `--dry-run` too. `doctor` has no check for
+the excludes themselves.
 
 A destination that exists and is not a regular file (for example a directory or
 a symbolic link) normally fails the command before any file of that source is
@@ -2422,21 +2423,22 @@ Limits of the global scope:
   global opencode config file, not to `$HOME/opencode.json`. For each rule that
   is installed for opencode, the `instructions` array of that file lists the
   absolute path of the generated file, `$HOME/.agents/rules/<name>/RULE.md`;
-  opencode expands no `**` glob in the global config. `remove` deletes the entry
-  of a removed rule, and `update` writes the entries of the rules it installs
-  and deletes those of the rules that left the source, and an install that
-  records a rule for fewer clients deletes the entry of that rule. An `add` or
-  `update` also deletes a stale entry (`doctor` reports it): an entry for a rule
-  that the lockfile records for other clients than opencode. `remove` keeps such
-  an entry. Other entries of the file are kept; `doctor` reports an entry of the
-  same form for a name that the lockfile does not record, and upskill does not
-  delete it. The rules step reads and parses the file whenever the run installs
-  an opencode rule or deletes an entry, so a file that is not strict JSON (for
-  example one with comments) fails such an `add` or `update`. `remove` ignores
-  that error and leaves the entry in the file. When the lockfile records a rule
-  for other clients than opencode, `add` and `update` (not `remove`) also read
-  the file to find an entry of that rule (see `doctor`, stale rule entries); a
-  file that cannot be read as JSON adds no deletion and no error there.
+  opencode expands no `**` glob in the global config. `remove` and
+  `add --exclude` delete the entry of a rule that they remove, and `update`
+  writes the entries of the rules it installs and deletes those of the rules
+  that left the source, and an install that records a rule for fewer clients
+  deletes the entry of that rule. An `add` or `update` also deletes a stale
+  entry (`doctor` reports it): an entry for a rule that the lockfile records for
+  other clients than opencode. `remove` keeps such an entry. Other entries of
+  the file are kept; `doctor` reports an entry of the same form for a name that
+  the lockfile does not record, and upskill does not delete it. The rules step
+  reads and parses the file whenever the run installs an opencode rule or
+  deletes an entry, so a file that is not strict JSON (for example one with
+  comments) fails such an `add` or `update`. `remove` ignores that error and
+  leaves the entry in the file. When the lockfile records a rule for other
+  clients than opencode, `add` and `update` (not `remove`) also read the file to
+  find an entry of that rule (see `doctor`, stale rule entries); a file that
+  cannot be read as JSON adds no deletion and no error there.
 
 All output is **copy** (not symlink) — Windows portability without Developer
 Mode.

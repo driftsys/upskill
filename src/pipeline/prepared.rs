@@ -1618,7 +1618,8 @@ impl PreparedInstall {
                 return save_final();
             }
             // A hand-shake write that fails after the save would report a
-            // failed command although the removal is recorded.
+            // failed command although the removal is recorded. In the project
+            // scope, the files written before a failure stay.
             match plugin_scope {
                 PluginScope::Project => {
                     ensure_project_handshake(target, installs_rules(&rule_names, &lock))?;

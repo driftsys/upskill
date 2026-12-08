@@ -1057,7 +1057,8 @@ fn closure_source_kinds(
 ///   states of paths recorded only in `pending`. An interrupted new item
 ///   gets its pending file findings here. Rerun the same command to complete it.
 /// - **leftover files** (advisory) — unrecorded stage and exclusion temporary
-///   files in recorded output directories.
+///   files in recorded output directories and in the output directories of
+///   the recorded exclude names.
 /// - **earlier layout** — for the global scope only: recorded entry files
 ///   and resources at the earlier Copilot paths, or existing earlier outputs
 ///   inferred for an item with no file records. `upskill update --global`

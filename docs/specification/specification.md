@@ -760,14 +760,15 @@ and it installs plugins and configures MCP servers after that save, then saves
 their records. A failed removal therefore leaves no plugin or MCP server change.
 A hand-shake file that cannot be written, or a global `opencode.json` that
 cannot be parsed and that the run must read, makes the run fail and restores the
-files.
+files of the item. Hand-shake files that the run already wrote in the project
+scope stay.
 
 An `--exclude` name that matches no item of the entry source and no item that
 the resolver skipped is a usage error (exit code 2) that writes nothing, so the
 lockfile is unchanged. `add` and `update` print `excluded <kind> <name>` on
 stderr, once for each item that an exclude kept out of the run; `--quiet` hides
-the line, and `update` prints it with `--dry-run` too. `doctor` reports nothing
-about excludes.
+the line, and `update` prints it with `--dry-run` too. `doctor` has no check for
+the excludes themselves.
 
 `update --check` reports, for each selected scope, the sources that have a newer
 version. It changes no file, does not fetch and conflicts with `--dry-run`,
@@ -1720,28 +1721,28 @@ scope-specific files are:
   global scope upskill writes, for each rule that the run writes for opencode,
   the absolute path `<home>/.agents/rules/<name>/RULE.md` to the `instructions`
   array of the global opencode config, and no glob, because opencode expands no
-  `**` there (ADR-0008, issue #581). `remove` deletes the entry of a removed
-  rule, `update` writes the entries of the rules it installs and deletes those
-  of the rules that left the source, an install that records a rule for fewer
-  clients deletes the entry of that rule, an `add` or `update` deletes a stale
-  entry (an entry for a rule that the lockfile records for other clients than
-  opencode, which `remove` keeps), and `doctor` reports a missing entry and a
-  stale entry. `doctor` also reports an entry of the same form for a name that
-  the lockfile does not record; upskill keeps that entry, and keeps every entry
-  that it does not delete as described above. The rules step reads and parses
-  the file whenever the run installs an opencode rule or deletes an entry, so a
-  file that is not strict JSON fails such an `add` or `update` (`remove` ignores
-  that error and leaves the entry), and `add` and `update` (not `remove`) read
-  it also to find a stale entry when the lockfile records a rule for other
-  clients than opencode (a file that cannot be read as JSON adds no deletion and
-  no error there); the plugin and MCP steps read it when the run writes an entry
-  of theirs. The plugin and MCP writers of both scopes use the opencode config
-  file of the scope: the project root in the project scope, and
-  `$XDG_CONFIG_HOME/opencode/` (when set and absolute) or `~/.config/opencode/`
-  in the global scope. `doctor`, `update` and `remove` use the file of the scope
-  whose lockfile they work on, not the scope that an entry of that lockfile
-  records. A trial with opencode 2.1.4 confirmed that opencode reads
-  `~/.config/opencode/opencode.json` and ignores `~/opencode.json`. The
+  `**` there (ADR-0008, issue #581). `remove` and `add --exclude` delete the
+  entry of a rule that they remove, `update` writes the entries of the rules it
+  installs and deletes those of the rules that left the source, an install that
+  records a rule for fewer clients deletes the entry of that rule, an `add` or
+  `update` deletes a stale entry (an entry for a rule that the lockfile records
+  for other clients than opencode, which `remove` keeps), and `doctor` reports a
+  missing entry and a stale entry. `doctor` also reports an entry of the same
+  form for a name that the lockfile does not record; upskill keeps that entry,
+  and keeps every entry that it does not delete as described above. The rules
+  step reads and parses the file whenever the run installs an opencode rule or
+  deletes an entry, so a file that is not strict JSON fails such an `add` or
+  `update` (`remove` ignores that error and leaves the entry), and `add` and
+  `update` (not `remove`) read it also to find a stale entry when the lockfile
+  records a rule for other clients than opencode (a file that cannot be read as
+  JSON adds no deletion and no error there); the plugin and MCP steps read it
+  when the run writes an entry of theirs. The plugin and MCP writers of both
+  scopes use the opencode config file of the scope: the project root in the
+  project scope, and `$XDG_CONFIG_HOME/opencode/` (when set and absolute) or
+  `~/.config/opencode/` in the global scope. `doctor`, `update` and `remove` use
+  the file of the scope whose lockfile they work on, not the scope that an entry
+  of that lockfile records. A trial with opencode 2.1.4 confirmed that opencode
+  reads `~/.config/opencode/opencode.json` and ignores `~/opencode.json`. The
   `XDG_CONFIG_HOME` location is used when set and absolute. In the trials of
   issue #581, opencode loaded the `instructions` of that location; no trial
   tested the plugin or MCP entries there. A `plugin_uri` plugin is written to
