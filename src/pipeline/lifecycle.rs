@@ -2704,7 +2704,10 @@ pub fn update(
 
             // Keep a dependency omitted during preparation if it is still
             // present outside the recorded bundles and either the current
-            // lockfile or the projection identifies it as orphaned.
+            // lockfile or the projection identifies it as orphaned. The bundles
+            // are those recorded before the run: an earlier source of the run
+            // can already have saved a new member list, and the result must
+            // not depend on the source order.
             let retained_dependencies: std::collections::BTreeSet<_> = current
                 .items
                 .iter()
@@ -2715,7 +2718,7 @@ pub fn update(
                 })
                 .filter(|entry| {
                     let name = entry.source_name.as_ref().unwrap_or(&entry.name);
-                    !current.bundles.iter().any(|bundle| {
+                    !lock.bundles.iter().any(|bundle| {
                         bundle.source == source_label && bundle.may_list(entry.kind, name)
                     })
                 })
@@ -2832,7 +2835,7 @@ pub fn update(
                 bundle_changes: prepared.preview_bundle_changes(&current),
                 adopted,
                 vanished_bundles: droppable_vanished(
-                    &current,
+                    &prepared.project_records(&current),
                     &source_label,
                     prepared.vanished_bundles(),
                     &source_entries

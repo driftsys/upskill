@@ -2009,3 +2009,125 @@ fn update_tracks_a_dependency_bundles_members_across_root_kind_restrictions() {
     assert!(!has_lock_item(&env.lock(), "member"));
     assert!(!env.installed("member"));
 }
+
+/// A root bundle of `dep` lists `d`; `req` has a root bundle that requires
+/// it, and two skills that require `d`.
+#[test]
+fn update_removes_a_dropped_bundle_member_in_either_source_order() {
+    for (dep_name, req_name) in [("a-dep", "z-req"), ("z-dep", "a-req")] {
+        let env = Env::new();
+        let dep = env.registry(dep_name);
+        let req = env.registry(req_name);
+        write_skill(&dep, "d", "", "dependency");
+        write_skill(&dep, "anchor", "", "bundle member");
+        write_bundle(&dep, "b.bundle.yaml", &["anchor", "d"]);
+        write_skill(&req, "r", &cross_requires(&dep), "requirer");
+        write_skill(&req, "s", &cross_requires(&dep), "second requirer");
+        write_skill(&req, "t", "", "member of the requiring bundle");
+        write_bundle(&req, "top.bundle.yaml", &["t"]);
+        let top = req.join("top.bundle.yaml");
+        let yaml = fs::read_to_string(&top).unwrap();
+        fs::write(
+            &top,
+            format!("{yaml}requires:\n  - name: b\n    source: {}\n", s(&dep)),
+        )
+        .unwrap();
+        env.run(&["add", s(&req), "r", "s"]);
+        env.run(&["add", s(&dep), "b"]);
+        env.run(&["add", s(&req), "top"]);
+
+        write_bundle(&dep, "b.bundle.yaml", &["anchor"]);
+        fs::remove_dir_all(req.join("r")).unwrap();
+        write_skill(&req, "s", "", "no longer requires d");
+        let dry = stdout_of(&env.run(&["update", "--dry-run"]));
+        assert!(
+            dry.lines()
+                .any(|line| line.split_whitespace().take(3).eq(["remove", "skill", "d"])),
+            "{dep_name}: {dry}"
+        );
+        env.run(&["update", "--yes"]);
+
+        assert!(!env.installed("d"), "{dep_name}");
+        assert!(!has_lock_item(&env.lock(), "d"), "{dep_name}");
+        assert!(env.installed("anchor") && env.installed("s"), "{dep_name}");
+    }
+}
+
+#[test]
+fn update_treats_a_hidden_and_a_visible_dropped_dependency_alike() {
+    for name in [".d", "d"] {
+        let env = Env::new();
+        let dep = env.registry("a-dep");
+        let req = env.registry("z-req");
+        write_skill(&dep, name, "", "dependency");
+        write_skill(&dep, "x", "", "member of the dependency bundle");
+        write_skill(&dep, "unrelated", "", "never requested");
+        write_bundle(&dep, "b.bundle.yaml", &["x"]);
+        write_skill(
+            &req,
+            "r",
+            &format!(
+                "requires:\n  skills: [{{ name: {name}, source: {} }}]\n",
+                s(&dep)
+            ),
+            "requirer",
+        );
+        write_skill(&req, "t", "", "member of the requiring bundle");
+        write_bundle(&req, "top.bundle.yaml", &["t"]);
+        let top = req.join("top.bundle.yaml");
+        let yaml = fs::read_to_string(&top).unwrap();
+        fs::write(
+            &top,
+            format!("{yaml}requires:\n  - name: b\n    source: {}\n", s(&dep)),
+        )
+        .unwrap();
+        env.run(&["add", s(&req), "top"]);
+        env.run(&["add", s(&req), "r"]);
+        assert!(env.installed(name) && env.installed("x"));
+
+        write_skill(&req, "r", "", "no longer requires it");
+        env.run(&["update", "--yes"]);
+
+        let lock = env.lock();
+        assert!(!env.installed(name), "{name}");
+        assert!(!has_lock_item(&lock, name), "{name}");
+        assert!(!env.installed("unrelated"), "{name}");
+        assert!(env.installed("x"), "{name}");
+    }
+}
+
+#[test]
+fn update_previews_a_vanished_bundle_with_the_new_membership() {
+    let env = Env::new();
+    let reg = env.registry("reg");
+    write_skill(&reg, "shared", "", "member of two bundles");
+    write_skill(&reg, "anchor", "", "selected item");
+    fs::write(
+        reg.join("shared/RULE.md"),
+        "---\nname: shared\ndescription: Test rule.\n---\nRule body.\n",
+    )
+    .unwrap();
+    write_bundle(&reg, "skills.bundle.yaml", &["shared"]);
+    fs::write(
+        reg.join("ruleset.bundle.yaml"),
+        "schema: 1\nname: ruleset\ndescription: Test bundle.\nitems:\n  rules: [shared]\n",
+    )
+    .unwrap();
+    write_bundle(&reg, "third.bundle.yaml", &["anchor"]);
+    env.run(&["add", s(&reg), "skills", "--kind", "skill"]);
+    env.run(&["add", s(&reg), "ruleset", "--kind", "rule"]);
+    env.run(&["add", s(&reg), "third", "--kind", "skill"]);
+    fs::remove_file(reg.join("skills.bundle.yaml")).unwrap();
+    write_bundle(&reg, "third.bundle.yaml", &["anchor", "shared"]);
+
+    let dry = stdout_of(&env.run(&["update", "anchor", "--dry-run"]));
+    env.run(&["update", "anchor", "--yes"]);
+    let lock = env.lock();
+    let kept = lock["bundles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|bundle| bundle["name"] == "skills");
+    assert!(!kept, "{lock:#}");
+    assert!(dry.contains("skills"), "{dry}");
+}

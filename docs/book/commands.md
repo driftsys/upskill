@@ -743,9 +743,9 @@ lockfile are independent of their requirers. For a directory source, `update`
 also requests orphaned dependencies outside its recorded bundles. When the run's
 planned removals and refreshed requirements leave such a dependency orphaned,
 `update` keeps it while its source still contains it, even in a hidden
-directory. This does not depend on source order when the requirements change;
-when a recorded bundle of another source also stops listing the dependency in
-the same run, the order can still matter (#712). The next update can refresh the
+directory. A dependency that a bundle of its source listed before the run
+follows that bundle, also when the bundle stops listing it in this run. The
+result does not depend on the source order. The next update can refresh the
 newly orphaned dependency. `update` also installs replacements identified by the
 rename rule below, but no unrelated item of the source. It applies a kind
 restriction only when every root bundle of the source (a recorded bundle of the
