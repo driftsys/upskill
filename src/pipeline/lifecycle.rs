@@ -2545,10 +2545,10 @@ pub fn update(
             }
         }
         // A requirer can disappear or drop a requirement later in the run.
-        // Use the refreshed requirements of all prepared sources to protect
-        // the dependencies that keep a requirer before the first removal: a
-        // requirer that the run removes, and one that it did not evaluate (its
-        // source is skipped, not selected, or restricted to other kinds).
+        // Refresh the requirements from all prepared sources, and keep each
+        // dependency that still has a recorded requirer. Such a requirer is
+        // removed by the run, or was not evaluated (for example its source is
+        // skipped or restricted to other kinds).
         let still_required: std::collections::BTreeSet<_> = {
             let mut projected = lock.clone();
             for (_, _, prepared) in &prepared_sources {

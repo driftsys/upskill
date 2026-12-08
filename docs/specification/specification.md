@@ -535,38 +535,39 @@ has the matching read bit (owner, group, other). A `skip` item and a
   applied, the reinstall covers the named items, the items that a named item
   requires (from the same source or from another one). For a directory source
   with recorded bundles, it reinstalls the bundle members and requests the items
-  outside those bundles that are marked `direct` or have no recorded requirers,
-  with their `requires` closure. An item listed by a recorded bundle of its
-  source follows that bundle even when marked `direct`. When a root bundle
-  record restricts kinds, membership also requires a matching kind. `update`
-  preserves a bundle's recorded kinds when the record names the same source. In
-  a full `update`, a dependency bundle (a recorded bundle with `required_by`) is
-  resolved through the `requires:` of its root bundles, and its entries join the
-  block of the source that resolves them (§2.6). An orphaned dependency has a
-  nonempty `required_by` list, no installed requirer and no `direct` flag.
-  `doctor` reports it and `update` requests it unless a recorded bundle of its
-  source lists it. If planned removals and refreshed requirements leave a
-  dependency outside the recorded bundles orphaned, the run keeps it while its
-  source still provides it, including in a hidden directory. A later update can
-  refresh the newly orphaned dependency. A dependency also stays when a recorded
-  requirer was not evaluated, for example because the source of the requirer
-  cannot be fetched. A dependency that a bundle of its source listed before the
-  run follows that bundle: when the bundle stops listing it and no item of the
-  run requires it, `update` removes it. The result does not depend on the source
-  order. The reinstall also covers replacements identified by the rename rule
-  below, but no unrelated item of the source. It applies a kind restriction only
-  when every root bundle of the source (a recorded bundle of the source that is
-  not a dependency bundle, §2.6) has recorded kinds, using their union together
-  with the kinds of each dependency bundle that these roots reach. The kinds of
-  a dependency bundle are the union of the recorded kinds of the root bundles
-  that reach it, from any source; the kinds recorded on the dependency bundle
-  itself are not used. Under the restriction, the update takes from each source
-  only the kinds of the bundles of that source: the root bundles for the source
-  itself, and the dependency bundles for each other source. With one
-  unrestricted root bundle of the source, no kind restriction applies; a
-  dependency bundle without kinds adds no kind and does not remove the
-  restriction. An entry of a dependency bundle that joins the source is part of
-  it for this rule. Every lockfile entry of that source whose kind is outside
+  outside those bundles that the command line names, that are marked `direct` or
+  that have no recorded requirers, with their `requires` closure. An item listed
+  by a recorded bundle of its source follows that bundle even when marked
+  `direct`. When a root bundle record restricts kinds, membership also requires
+  a matching kind. `update` preserves a bundle's recorded kinds when the record
+  names the same source. In a full `update`, a dependency bundle (a recorded
+  bundle with `required_by`) is resolved through the `requires:` of its root
+  bundles, and its entries join the block of the source that resolves them
+  (§2.6). An orphaned dependency has a nonempty `required_by` list, no installed
+  requirer and no `direct` flag. `doctor` reports it and `update` requests it
+  unless a recorded bundle of its source lists it. If planned removals and
+  refreshed requirements leave a dependency outside the recorded bundles
+  orphaned, the run keeps it while its source still provides it, including in a
+  hidden directory. A later update can refresh the newly orphaned dependency. A
+  dependency that no bundle of its source listed before the run also stays when
+  a recorded requirer was not evaluated, for example because the source of the
+  requirer cannot be fetched. A dependency that a bundle of its source listed
+  before the run follows that bundle: when the bundle stops listing it and no
+  item of the run requires it, `update` removes it. The result does not depend
+  on the source order. The reinstall also covers replacements identified by the
+  rename rule below, but no unrelated item of the source. It applies a kind
+  restriction only when every root bundle of the source (a recorded bundle of
+  the source that is not a dependency bundle, §2.6) has recorded kinds, using
+  their union together with the kinds of each dependency bundle that these roots
+  reach. The kinds of a dependency bundle are the union of the recorded kinds of
+  the root bundles that reach it, from any source; the kinds recorded on the
+  dependency bundle itself are not used. Under the restriction, the update takes
+  from each source only the kinds of the bundles of that source: the root
+  bundles for the source itself, and the dependency bundles for each other
+  source. With one unrestricted root bundle of the source, no kind restriction
+  applies; a dependency bundle without kinds adds no kind and does not remove
+  the restriction. An entry of a dependency bundle that joins the source is part
+  of it for this rule. Every lockfile entry of that source whose kind is outside
   the restriction is left untouched and reported as up to date, regardless of
   bundle membership or `required_by`, unless its source is skipped. In that case
   it is reported as skipped with the cause of its source, also when the source

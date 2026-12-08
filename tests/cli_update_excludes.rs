@@ -2129,7 +2129,7 @@ fn update_previews_a_vanished_bundle_with_the_new_membership() {
         .iter()
         .any(|bundle| bundle["name"] == "skills");
     assert!(!kept, "{lock:#}");
-    assert!(dry.contains("skills"), "{dry}");
+    assert!(announces_bundle_drop(&dry, "skills"), "{dry}");
 }
 
 /// `dep` has a dependency bundle `b` and the skill `d` outside it; `req` has a
@@ -2183,8 +2183,95 @@ fn update_keeps_a_dependency_whose_requirer_is_not_reachable() {
     }
     fs::write(&lock_path, lock.to_string()).unwrap();
 
-    let _ = env.command(&["update", "--yes"]).output().unwrap();
+    let out = env.command(&["update", "--yes"]).output().unwrap();
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(text.contains("source not reachable"), "{text}");
+    assert!(
+        text.lines()
+            .any(|line| line.contains("skill d ") && line.contains("up to date")),
+        "{text}"
+    );
     assert!(env.installed("d") && env.installed("r"));
     assert!(has_lock_item(&env.lock(), "d"));
     assert_eq!(required_by(&env, "d"), serde_json::json!(["skill:r"]));
+}
+
+/// Whether a preview lists the removal of the record of bundle `name`.
+fn announces_bundle_drop(dry: &str, name: &str) -> bool {
+    dry.lines().any(|line| {
+        line.split_whitespace()
+            .take(3)
+            .eq(["remove", "bundle", name])
+    })
+}
+
+#[test]
+fn update_keeps_a_dependency_whose_requirer_is_outside_the_kind_restriction() {
+    let env = Env::new();
+    let dep = env.registry("a-dep");
+    let req = env.registry("z-req");
+    write_skill(&dep, "d", "", "dependency");
+    write_skill(&dep, "x", "", "bundle member");
+    write_bundle(&dep, "b.bundle.yaml", &["x"]);
+    write_skill(&req, "r", &cross_requires(&dep), "requirer");
+    write_foo_rule(&req);
+    fs::write(
+        req.join("rb.bundle.yaml"),
+        "schema: 1\nname: rb\ndescription: Test bundle.\nitems:\n  rules: [foo]\n",
+    )
+    .unwrap();
+    env.run(&["add", s(&req), "r"]);
+    env.run(&["add", s(&req), "rb", "--kind", "rule"]);
+    env.run(&["add", s(&dep), "b"]);
+
+    env.run(&["update", "--yes"]);
+    assert_skill_body(&env, "d", "dependency");
+    assert_eq!(required_by(&env, "d"), serde_json::json!(["skill:r"]));
+}
+
+#[test]
+fn update_previews_a_vanished_bundle_that_stays_recorded() {
+    // The surviving bundle loses the member in the same run.
+    let env = Env::new();
+    let reg = env.registry("reg");
+    write_skill(&reg, "shared", "", "member of two bundles");
+    write_skill(&reg, "anchor", "", "selected item");
+    write_bundle(&reg, "old.bundle.yaml", &["shared"]);
+    write_bundle(&reg, "third.bundle.yaml", &["anchor", "shared"]);
+    env.run(&["add", s(&reg), "old"]);
+    env.run(&["add", s(&reg), "third"]);
+    fs::remove_file(reg.join("old.bundle.yaml")).unwrap();
+    write_bundle(&reg, "third.bundle.yaml", &["anchor"]);
+    assert_vanished_bundle_stays(&env, "anchor");
+
+    // The member loses its only requirer in the same run.
+    let env = Env::new();
+    let reg = env.registry("reg");
+    write_skill(&reg, "shared", "", "member of the vanished bundle");
+    write_skill(&reg, "r", "requires:\n  skills: [shared]\n", "requirer");
+    write_bundle(&reg, "old.bundle.yaml", &["shared"]);
+    env.run(&["add", s(&reg), "old"]);
+    env.run(&["add", s(&reg), "r"]);
+    fs::remove_file(reg.join("old.bundle.yaml")).unwrap();
+    write_skill(&reg, "r", "", "requires nothing");
+    assert_vanished_bundle_stays(&env, "r");
+}
+
+fn assert_vanished_bundle_stays(env: &Env, name: &str) {
+    let dry = stdout_of(&env.run(&["update", name, "--dry-run"]));
+    assert!(!announces_bundle_drop(&dry, "old"), "{dry}");
+    env.run(&["update", name, "--yes"]);
+    let lock = env.lock();
+    assert!(
+        lock["bundles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|bundle| bundle["name"] == "old"),
+        "{lock:#}"
+    );
 }
