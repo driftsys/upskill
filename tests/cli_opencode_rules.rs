@@ -227,6 +227,33 @@ fn global_add_restores_the_config_if_the_final_exclusion_save_fails() {
     assert_eq!(fs::read(env.config()).unwrap(), b"{}");
 }
 
+#[cfg(unix)]
+#[test]
+fn a_failed_global_exclusion_keeps_a_dangling_config_link() {
+    let env = Env::new();
+    let source = env.source.to_str().unwrap();
+    let config = env.config();
+    let missing = env.home.join("not-mounted/opencode.json");
+    fs::create_dir_all(config.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(&missing, &config).unwrap();
+    let args = [
+        "add",
+        source,
+        "--exclude",
+        "rule-b",
+        "--opencode",
+        "--global",
+    ];
+
+    env.run(&args, None).failure();
+    assert_eq!(fs::read_link(&config).unwrap(), missing);
+
+    fs::create_dir(missing.parent().unwrap()).unwrap();
+    env.run(&args, None).success();
+    assert!(missing.is_file());
+    assert_eq!(fs::read_link(&config).unwrap(), missing);
+}
+
 #[test]
 fn global_add_follows_an_absolute_xdg_config_home() {
     let env = Env::new();

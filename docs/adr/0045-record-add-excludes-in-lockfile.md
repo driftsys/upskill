@@ -87,7 +87,8 @@ How a later `add` changes the set:
    scope with no items, and `list --json` has an `excludes` key for each scope
    that has at least one exclude and omits the key when the list is empty.
 8. `remove` records no exclude and prunes none. `doctor` has no check for
-   excludes.
+   excludes, except that it searches the output directories of the recorded
+   names for leftover temporary files.
 9. The lockfile schema number is 3. `load` reads `schema` 1, 2 and 3, and every
    save writes `schema: 3`; a `schema: 2` file has the same shape and is written
    back as `schema: 3` without other change. The reason: upskill v0.9.2 and

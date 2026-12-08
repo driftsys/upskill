@@ -747,18 +747,20 @@ files are named `.upskill-excluded-*.tmp`. In recorded output directories, and
 in the output directories of the recorded exclude names, `doctor` lists them in
 `leftover_files`. `remove` cleans them up in the removed item's own directories.
 Other leftovers need manual cleanup. When an item installs a file at the path of
-a directory that holds only such leftovers, the install deletes them. The
-temporary name depends only on the file name, so a process that is killed after
-the move and before the final save can be undone: the next `add`, applied
-`update` of a source with changes, or `remove` renames a recorded file that is
-absent back from its temporary name, when the content of the temporary file
-matches the record. Running the same `add --exclude` again then completes the
-removal. With `--exclude` names, `add` writes the hand-shake files before the
-final save, and it installs plugins and configures MCP servers after that save,
-then saves their records. A failed removal therefore leaves no plugin or MCP
-server change. A hand-shake file that cannot be written, or a global
-`opencode.json` that cannot be parsed and that the run must change, makes the
-run fail and restores the files.
+a directory that holds only temporary files of upskill, the install deletes
+them. The temporary name depends only on the file name, so a process that is
+killed after the move and before the final save can be undone: the next `add`,
+applied `update` of a source with changes, or `remove` renames a recorded file
+that is absent back from its temporary name, when the content of the temporary
+file matches the record. Running the same `add --exclude` again then completes
+the removal. This recovery does not write a deleted global opencode instruction
+entry again; `doctor` reports the missing entry and `update --global` writes it.
+With `--exclude` names, `add` writes the hand-shake files before the final save,
+and it installs plugins and configures MCP servers after that save, then saves
+their records. A failed removal therefore leaves no plugin or MCP server change.
+A hand-shake file that cannot be written, or a global `opencode.json` that
+cannot be parsed and that the run must read, makes the run fail and restores the
+files.
 
 An `--exclude` name that matches no item of the entry source and no item that
 the resolver skipped is a usage error (exit code 2) that writes nothing, so the

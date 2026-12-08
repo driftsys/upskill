@@ -755,15 +755,38 @@ fn a_killed_exclusion_is_undone_by_another_add() {
     assert_eq!(fs::read_dir(dir.join("references")).unwrap().count(), 1);
 }
 
+/// A rule is a file in a kind directory, whose temporary files `remove` does
+/// not clean up: only the recovery finds it.
 #[test]
 fn remove_after_a_killed_exclusion_leaves_no_file() {
-    let (env, _) = setup_killed_exclusion(3);
+    use sha2::{Digest, Sha256};
+
+    let env = Env::new();
+    let reg = env.registry("reg");
+    write_foo_rule(&reg);
+    env.run(&["add", s(&reg), "foo"]);
+    let rules = env.consumer().join(".claude/rules");
+    let [entry] = &fs::read_dir(&rules)
+        .unwrap()
+        .map(|file| file.unwrap())
+        .collect::<Vec<_>>()[..]
+    else {
+        panic!("expected one rule file");
+    };
+    let hash: String = Sha256::digest(entry.file_name().as_encoded_bytes())
+        .iter()
+        .take(8)
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    let temporary = rules.join(format!(".upskill-excluded-{hash}.tmp"));
+    fs::rename(entry.path(), &temporary).unwrap();
+
     common::upskill_cmd(&env.tmp.path().join("home"))
         .current_dir(env.consumer())
-        .args(["remove", "d", "--project"])
+        .args(["remove", "foo", "--project"])
         .assert()
         .success();
-    assert!(!env.installed("d"));
+    assert!(!temporary.exists() && !entry.path().exists());
 }
 
 #[test]

@@ -256,7 +256,9 @@ pub(super) fn apply_plan(
 /// or is not a directory, a component on the way to the file is not a
 /// directory, or the file exists and is not a regular file. A blocking
 /// regular file, or a directory that holds only regular files, is accepted
-/// when those files are stale recorded files of the same item. An empty
+/// when those files are stale recorded files of the same item. A blocking
+/// directory can also hold unrecorded temporary files of upskill, which the
+/// write deletes. An empty
 /// directory at a destination is accepted when this item already records
 /// that destination in `files` or `pending`. See `check_writable`.
 pub(super) fn decide_plan(
@@ -1232,7 +1234,7 @@ pub(super) fn check_no_item_symlink(target: &Path, rel: &Path) -> Result<()> {
 }
 
 /// Check for a planned file `rel`, run before any change on disk.
-/// `stale` holds the regular files of the same item that the write loop
+/// `stale` holds the regular files of the same item, or temporary files, that the write loop
 /// deletes, followed by the removal of directories left empty, before it
 /// writes `rel`. `stale_paths` also holds the stale paths that are already
 /// absent. The check judges `rel` against the state after that.

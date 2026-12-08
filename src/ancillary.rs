@@ -427,11 +427,15 @@ pub(crate) fn commit_with_opencode_global_rules(
         return Ok(());
     };
     let Some((contents, saved)) = backup else {
-        return match std::fs::remove_file(&path) {
-            Err(cause) if cause.kind() != std::io::ErrorKind::NotFound => {
-                Err(err.context(format!("cannot remove {}: {cause}", path.display())))
-            }
-            _ => Err(err),
+        // Delete the created file. When the path is a symbolic link of the
+        // user, delete its target and keep the link. A path that does not
+        // resolve holds no created file.
+        let Ok(created) = path.canonicalize() else {
+            return Err(err);
+        };
+        return match std::fs::remove_file(created) {
+            Err(cause) => Err(err.context(format!("cannot remove {}: {cause}", path.display()))),
+            Ok(()) => Err(err),
         };
     };
     let Err(cause) = std::fs::write(&path, contents) else {
