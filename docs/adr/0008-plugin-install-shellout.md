@@ -213,17 +213,19 @@ Decision:
   `<project>/opencode.json`.
 - `add` and `update` write the entry of each rule that the run installs for
   opencode. `remove --global` deletes the entry of each rule that it removes,
-  and `update --global` deletes the entry of each rule that left its source; an
-  error of such a deletion is ignored, as for the plugin entry. An install that
-  records a rule for fewer clients, so that the lockfile no longer lists
-  opencode for it, deletes the entry of that rule; an error there is reported,
-  as for a write. A rule whose generated file was modified is still installed
-  for opencode, and `update` writes its missing entry. upskill deletes the entry
-  of a rule that it removes in that operation, and `add` and `update` (not
-  `remove`) delete the entry of a rule that the lockfile records for other
-  clients than opencode (an earlier run can have saved the lockfile and then
-  failed to edit the file). An entry of the same form for a name that the
-  lockfile does not record at all is kept, because its origin is unknown;
+  `add --global --exclude` deletes the entry of each installed rule that it
+  removes (an error there fails the command and restores the rule), and
+  `update --global` deletes the entry of each rule that left its source; an
+  error of a deletion by `remove` or `update` is ignored, as for the plugin
+  entry. An install that records a rule for fewer clients, so that the lockfile
+  no longer lists opencode for it, deletes the entry of that rule; an error
+  there is reported, as for a write. A rule whose generated file was modified is
+  still installed for opencode, and `update` writes its missing entry. upskill
+  deletes the entry of a rule that it removes in that operation, and `add` and
+  `update` (not `remove`) delete the entry of a rule that the lockfile records
+  for other clients than opencode (an earlier run can have saved the lockfile
+  and then failed to edit the file). An entry of the same form for a name that
+  the lockfile does not record at all is kept, because its origin is unknown;
   `doctor` reports it. The rules step reads and parses the file whenever the run
   installs an opencode rule (to find out whether the entry is present), or
   deletes an entry. A run that installs no opencode rule and deletes no entry

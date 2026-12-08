@@ -190,7 +190,7 @@ pub(super) fn save_schema1_adoption(target: &Path, adopted: &Lockfile) -> Result
 
 /// True when `name` is not empty and every component is a plain name.
 /// An inner `/` (for example `a/b`) is allowed.
-fn is_safe_name(name: &str) -> bool {
+pub(super) fn is_safe_name(name: &str) -> bool {
     !name.is_empty()
         && Path::new(name)
             .components()

@@ -19,6 +19,7 @@ use super::ItemKind;
 use super::hash::content_hash;
 #[cfg(test)]
 use super::hash::sha256_hex;
+use super::lifecycle::{recorded_file_paths, temporary_files};
 use super::output::in_item_layout;
 use super::owned::{FileState, classify, rel_to_record};
 use super::plan::{PlannedFile, PlannedItem};
@@ -255,7 +256,9 @@ pub(super) fn apply_plan(
 /// or is not a directory, a component on the way to the file is not a
 /// directory, or the file exists and is not a regular file. A blocking
 /// regular file, or a directory that holds only regular files, is accepted
-/// when those files are stale recorded files of the same item. An empty
+/// when those files are stale recorded files of the same item. A blocking
+/// directory can also hold unrecorded temporary files of upskill, which the
+/// write deletes. An empty
 /// directory at a destination is accepted when this item already records
 /// that destination in `files` or `pending`. See `check_writable`.
 pub(super) fn decide_plan(
@@ -274,6 +277,7 @@ pub(super) fn decide_plan(
         .iter()
         .flat_map(|item| item.files.iter().map(|file| file.rel.as_path()))
         .collect();
+    let recorded_paths = recorded_file_paths(lock);
     for item in planned {
         let mut files = Vec::with_capacity(item.files.len());
         for file in &item.files {
@@ -341,6 +345,17 @@ pub(super) fn decide_plan(
                 stale_files.insert(rel.clone());
             }
         }
+        // Temporary files of an earlier run inside a directory that this
+        // item replaces with a file. They are deleted like stale files.
+        let blocking: Vec<PathBuf> = item
+            .files
+            .iter()
+            .filter(|file| {
+                fs::symlink_metadata(target.join(&file.rel)).is_ok_and(|meta| meta.is_dir())
+            })
+            .flat_map(|file| temporary_files(target, [file.rel.clone()], &recorded_paths))
+            .collect();
+        stale_files.extend(blocking.iter().cloned());
         let mut replace_directories = BTreeSet::new();
         for file in &item.files {
             let path = rel_to_record(&file.rel)?;
@@ -351,7 +366,7 @@ pub(super) fn decide_plan(
             }
         }
 
-        let mut delete = Vec::new();
+        let mut delete = blocking;
         let mut case_replacements = BTreeMap::new();
         let mut takeovers = Vec::new();
         let mut kept = Vec::new();
@@ -1219,7 +1234,7 @@ pub(super) fn check_no_item_symlink(target: &Path, rel: &Path) -> Result<()> {
 }
 
 /// Check for a planned file `rel`, run before any change on disk.
-/// `stale` holds the regular files of the same item that the write loop
+/// `stale` holds the regular files of the same item, or temporary files, that the write loop
 /// deletes, followed by the removal of directories left empty, before it
 /// writes `rel`. `stale_paths` also holds the stale paths that are already
 /// absent. The check judges `rel` against the state after that.

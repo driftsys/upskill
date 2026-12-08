@@ -401,70 +401,57 @@ pub(crate) fn commit_with_opencode_global_rules(
     let Some(write) = opencode_global_rules_pending(&path, root, add, remove)? else {
         return commit();
     };
-    let (path, backup, permissions) = match write.action {
+    // Write in place, as every other config write does: a symbolic or hard
+    // link to a managed dotfile stays a link, also after a rollback.
+    let backup = match write.action {
         AncillaryAction::Updated => {
-            // Respect a read-only config, even on systems that allow its
-            // replacement, and update the referent of a symlink.
-            let path = path
-                .canonicalize()
-                .with_context(|| format!("resolve {}", path.display()))?;
+            // A read-only config fails here, before it is changed.
             let file = std::fs::OpenOptions::new()
                 .write(true)
                 .open(&path)
                 .with_context(|| format!("write {}", path.display()))?;
             let mode = file.metadata()?.permissions();
+            let real = path
+                .canonicalize()
+                .with_context(|| format!("resolve {}", path.display()))?;
             let contents =
                 std::fs::read(&path).with_context(|| format!("read {}", path.display()))?;
-            let backup = stage_opencode_config(&path, &contents, Some(mode.clone()))?;
-            (path, Some(backup), Some(mode))
+            let saved = stage_opencode_config(&real, &contents, Some(mode))?;
+            Some((contents, saved))
         }
-        AncillaryAction::Created => {
-            let parent = path.parent().context("missing opencode config parent")?;
-            std::fs::create_dir_all(parent)
-                .with_context(|| format!("create dir {}", parent.display()))?;
-            (path, None, None)
-        }
+        AncillaryAction::Created => None,
         AncillaryAction::Preserved => unreachable!("a pending write always changes the config"),
     };
-    let staged = stage_opencode_config(&path, write.content.as_bytes(), permissions)?;
-    if backup.is_some() {
-        staged
-            .persist(&path)
-            .with_context(|| format!("write {}", path.display()))?;
-    } else {
-        staged
-            .persist_noclobber(&path)
-            .with_context(|| format!("create {}", path.display()))?;
-    }
 
-    if let Err(err) = commit() {
-        return match backup {
-            Some(backup) => match backup.persist(&path) {
-                Ok(_) => Err(err),
-                Err(failed) => {
-                    let cause = failed.error;
-                    let saved = failed.file.into_temp_path().keep().with_context(|| {
-                        format!(
-                            "preserve the backup of {} after a failed restore ({cause})",
-                            path.display()
-                        )
-                    })?;
-                    Err(err.context(format!(
-                        "cannot restore {} from {}: {cause}",
-                        path.display(),
-                        saved.display()
-                    )))
-                }
-            },
-            None => match std::fs::remove_file(&path) {
-                Ok(()) => Err(err),
-                Err(cause) => {
-                    Err(err.context(format!("cannot remove {}: {cause}", path.display())))
-                }
-            },
+    let Err(err) = write.apply().map(drop).and_then(|()| commit()) else {
+        return Ok(());
+    };
+    let Some((contents, saved)) = backup else {
+        // Delete the created file. When the path is a symbolic link of the
+        // user, delete its target and keep the link. A path that does not
+        // resolve holds no created file.
+        let Ok(created) = path.canonicalize() else {
+            return Err(err);
         };
-    }
-    Ok(())
+        return match std::fs::remove_file(created) {
+            Err(cause) => Err(err.context(format!("cannot remove {}: {cause}", path.display()))),
+            Ok(()) => Err(err),
+        };
+    };
+    let Err(cause) = std::fs::write(&path, contents) else {
+        return Err(err);
+    };
+    let saved = saved.into_temp_path().keep().with_context(|| {
+        format!(
+            "preserve the backup of {} after a failed restore ({cause})",
+            path.display()
+        )
+    })?;
+    Err(err.context(format!(
+        "cannot restore {} from {}: {cause}",
+        path.display(),
+        saved.display()
+    )))
 }
 
 fn stage_opencode_config(

@@ -654,7 +654,8 @@ pub struct DoctorReport {
         serialize_with = "serialize_relative_paths"
     )]
     pub unreadable_earlier_layout: Vec<PathBuf>,
-    /// Stage and exclusion temporary files in recorded output directories.
+    /// Stage and exclusion temporary files in recorded output directories and
+    /// in the output directories of the recorded exclude names.
     /// Advisory.
     #[serde(serialize_with = "serialize_relative_paths")]
     pub leftover_files: Vec<PathBuf>,

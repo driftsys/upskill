@@ -1,7 +1,7 @@
 # AD-0045 — Record the excludes of `add` in the lockfile
 
-Status: **accepted**; decision 5 amended on 2026-11-23 (see the end of this
-record). Resolves bullet 4 of
+Status: **accepted**; decision 5 amended on 2026-11-23 and, with decision 8, on
+2026-12-09 (see the end of this record). Resolves bullet 4 of
 [#570](https://github.com/driftsys/upskill/issues/570). Related:
 [#598](https://github.com/driftsys/upskill/issues/598). The behaviour is
 specified in
@@ -87,7 +87,8 @@ How a later `add` changes the set:
    scope with no items, and `list --json` has an `excludes` key for each scope
    that has at least one exclude and omits the key when the list is empty.
 8. `remove` records no exclude and prunes none. `doctor` has no check for
-   excludes.
+   excludes, except that it searches the output directories of the recorded
+   names for leftover temporary files.
 9. The lockfile schema number is 3. `load` reads `schema` 1, 2 and 3, and every
    save writes `schema: 3`; a `schema: 2` file has the same shape and is written
    back as `schema: 3` without other change. The reason: upskill v0.9.2 and
@@ -184,3 +185,25 @@ installed by name. `update` uses it to decide which items stay, but `doctor`
 
 A lockfile from which an earlier `add --exclude` already deleted links is not
 repaired: the deleted links do not return.
+
+## Amendment: order of the exclude removal (2026-12-09)
+
+Decision 5 does not state the order of the removal. The order is:
+
+1. Save the pending journal of the run and write the planned outputs.
+2. Rename each file of the excluded items to
+   `.upskill-excluded-<16 hex digits>.tmp` in its own directory. The digits come
+   from the SHA-256 of the file name.
+3. Write the hand-shake files.
+4. Save the lockfile without the removed items. This save commits the removal.
+5. Delete the temporary files.
+6. Install plugins, configure MCP servers, and save their records.
+
+A failure in steps 2 to 4 renames the files back. After a kill in these steps,
+the lockfile still records the files, and the next command that changes an item
+renames each absent recorded file back when the content of its temporary file
+matches the recorded hash (#714).
+
+Alternative not taken: a journal of the moves in the lockfile. The fixed
+temporary name and the recorded hash hold the same information, so the lockfile
+schema does not change.
