@@ -252,7 +252,7 @@ fn source_key(label: &str) -> String {
 /// (see `apply::execute_plan`), then stages the removal of items newly
 /// excluded by the command. The final save records the new items, bundles,
 /// plugins, MCP servers, excludes and removals. With excludes of the command,
-/// a second save records the plugins and MCP servers. Existing lockfile entries
+/// the plugins and MCP servers, if any, are recorded by a second save instead. Existing lockfile entries
 /// for the same `(kind, name)` are replaced, except that their
 /// `required_by` is refreshed (`prepared::refresh_required_by`), as is
 /// `required_by` of every other entry unless a kind restriction limits the

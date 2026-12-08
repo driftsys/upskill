@@ -2266,6 +2266,9 @@ fn a_plugin_waits_for_the_save_of_the_exclusion() {
     let bundle = reg.join("b.bundle.yaml");
     env.run(&["add", s(&bundle)]);
     let yaml = fs::read_to_string(&bundle).unwrap();
+    let with_plugin = format!(
+        "{yaml}plugins:\n  p:\n    claude:\n      source: example/plugins\n      marketplace: m\n      plugin: p\n"
+    );
     let bin = env.registry("empty-bin");
     let args = ["add", s(&bundle), "--exclude", "d"];
     let stage = env.consumer().join(".upskill-lock.json.tmp");
@@ -2273,24 +2276,29 @@ fn a_plugin_waits_for_the_save_of_the_exclusion() {
     // The final save fails after the files were moved.
     fs::write(
         &bundle,
-        format!("{yaml}mcps:\n  srv:\n    local:\n      command: npx\n"),
+        format!("{with_plugin}mcps:\n  srv:\n    local:\n      command: npx\n"),
     )
     .unwrap();
     fs::create_dir(&stage).unwrap();
-    env.command(&args).env("PATH", &bin).assert().failure();
+    // A `claude` CLI that leaves a marker when it runs.
+    let fake = env.registry("fake-bin");
+    let marker = env.tmp.path().join("claude-ran");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let claude = fake.join("claude");
+        fs::write(&claude, format!("#!/bin/sh\n: > '{}'\n", s(&marker))).unwrap();
+        fs::set_permissions(&claude, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    env.command(&args).env("PATH", &fake).assert().failure();
+    assert!(!marker.exists());
     assert!(!env.consumer().join(".mcp.json").exists());
     assert_skill_body(&env, "d", "excluded");
     fs::remove_dir(&stage).unwrap();
 
     // A bundle with a plugin and no MCP server. Without the `claude` CLI the
     // plugin is recorded as skipped.
-    fs::write(
-        &bundle,
-        format!(
-            "{yaml}plugins:\n  p:\n    claude:\n      source: example/plugins\n      marketplace: m\n      plugin: p\n"
-        ),
-    )
-    .unwrap();
+    fs::write(&bundle, with_plugin).unwrap();
     env.command(&args).env("PATH", &bin).assert().success();
     assert!(!env.installed("d"));
     assert_eq!(env.lock()["plugins"][0]["name"], "p", "{:#}", env.lock());

@@ -1148,6 +1148,8 @@ fn a_malformed_global_config_restores_an_excluded_rule_of_another_client() {
     let source = env.source.to_str().unwrap();
     env.run(&["add", source, "rule-b", "--claude", "--global"], None)
         .success();
+    let rule = env.home.join(".claude/rules/rule-b.md");
+    let before = fs::read(&rule).unwrap();
     let config = env.config();
     fs::create_dir_all(config.parent().unwrap()).unwrap();
     fs::write(&config, "not json").unwrap();
@@ -1177,8 +1179,7 @@ fn a_malformed_global_config_restores_an_excluded_rule_of_another_client() {
             .any(|item| item["name"] == "rule-b"),
         "{lock:#}"
     );
-    let rules = env.home.join(".claude/rules");
-    assert!(fs::read_dir(rules).unwrap().count() == 1);
+    assert_eq!(fs::read(&rule).unwrap(), before);
 }
 
 /// The rollback deletes the config that the run created: the file, or the
