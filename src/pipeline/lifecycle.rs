@@ -1938,7 +1938,7 @@ fn repair_missing_plugins(
 /// reinstall covers the selected entries, the entries that a selected item
 /// requires (from this source or from another one). A directory source with
 /// recorded bundles resolves the bundles and requests items outside them that
-/// are marked `direct` or have no recorded requirers. It also requests orphaned
+/// are named, are marked `direct` or have no recorded requirers. It also requests orphaned
 /// dependencies outside those bundles. When the planned removals and refreshed
 /// requirements of the run leave a dependency orphaned, it is kept while its
 /// source still contains it, including in a hidden directory. The next update
@@ -2360,7 +2360,7 @@ pub fn update(
             //
             // Bundle-file sources resolve as a whole. Directory sources with
             // recorded bundles resolve those bundles and request other items
-            // that are direct, have no recorded requirers, or meet doctor's
+            // that are named, direct, have no recorded requirers, or meet doctor's
             // orphan condition (#613). A member of a recorded bundle follows
             // its bundle.
             // The recorded excludes apply to what the source pulls in, not to
@@ -2389,6 +2389,8 @@ pub fn update(
                     .filter_map(|(entry, (kind, name))| {
                         let requests_item = (entry.direct
                             || entry.required_by.is_empty()
+                            // A name of the command line is a request.
+                            || !names.is_empty()
                             || lock.is_orphaned_dependency(entry))
                             && !recorded_bundles
                                 .iter()
@@ -2598,19 +2600,11 @@ pub fn update(
             }
         }
         // A requirer can disappear or drop a requirement later in the run.
-        // Use the removals and refreshed requirements of all prepared sources
-        // to protect newly orphaned dependencies before the first removal.
-        let planned_removals: std::collections::BTreeSet<String> = prepared_sources
-            .iter()
-            .zip(&plans)
-            .flat_map(|((_, entries, _), plan)| {
-                entries
-                    .iter()
-                    .filter(|entry| !plan.contains(&(entry.kind, entry.name.clone())))
-                    .map(|entry| format!("{}:{}", entry.kind, entry.name))
-            })
-            .collect();
-        let projected_orphans: std::collections::BTreeSet<_> = {
+        // Refresh the requirements from all prepared sources, and list each
+        // dependency that still has a recorded requirer. Such a requirer is
+        // removed by the run, or was not evaluated (for example its source is
+        // skipped or restricted to other kinds).
+        let still_required: std::collections::BTreeSet<_> = {
             let mut projected = lock.clone();
             for (_, _, prepared) in &prepared_sources {
                 prepared.refresh_required_by(&mut projected);
@@ -2618,11 +2612,7 @@ pub fn update(
             projected
                 .items
                 .iter()
-                .filter(|entry| {
-                    projected.is_orphaned_dependency_except(entry, |requirer| {
-                        planned_removals.contains(requirer)
-                    })
-                })
+                .filter(|entry| !entry.required_by.is_empty())
                 .map(|entry| (entry.kind, entry.name.clone()))
                 .collect()
         };
@@ -2759,7 +2749,11 @@ pub fn update(
 
             // Keep a dependency omitted during preparation if it is still
             // present outside the recorded bundles and either the current
-            // lockfile or the projection identifies it as orphaned.
+            // lockfile identifies it as orphaned or the projection keeps a
+            // requirer. The bundles
+            // are those recorded before the run: an earlier source of the run
+            // can already have saved a new member list, and the result must
+            // not depend on the source order.
             let retained_dependencies: std::collections::BTreeSet<_> = current
                 .items
                 .iter()
@@ -2770,13 +2764,13 @@ pub fn update(
                 })
                 .filter(|entry| {
                     let name = entry.source_name.as_ref().unwrap_or(&entry.name);
-                    !current.bundles.iter().any(|bundle| {
+                    !lock.bundles.iter().any(|bundle| {
                         bundle.source == source_label && bundle.may_list(entry.kind, name)
                     })
                 })
                 .filter(|entry| {
                     current.is_orphaned_dependency(entry)
-                        || projected_orphans.contains(&(entry.kind, entry.name.clone()))
+                        || still_required.contains(&(entry.kind, entry.name.clone()))
                 })
                 .map(|entry| (entry.kind, entry.name.clone()))
                 .collect();
@@ -2887,7 +2881,7 @@ pub fn update(
                 bundle_changes: prepared.preview_bundle_changes(&current),
                 adopted,
                 vanished_bundles: droppable_vanished(
-                    &current,
+                    &prepared.project_records(&current),
                     &source_label,
                     prepared.vanished_bundles(),
                     &source_entries

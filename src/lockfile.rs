@@ -383,21 +383,9 @@ impl Lockfile {
     /// True when a dependency has recorded requirers and none of them is
     /// installed. Direct installs are independent of their requirers.
     pub fn is_orphaned_dependency(&self, entry: &LockedItem) -> bool {
-        self.is_orphaned_dependency_except(entry, |_| false)
-    }
-
-    /// The same check with the requirers scheduled for removal ignored.
-    pub(crate) fn is_orphaned_dependency_except(
-        &self,
-        entry: &LockedItem,
-        removed: impl Fn(&str) -> bool,
-    ) -> bool {
         !entry.direct
             && !entry.required_by.is_empty()
             && entry.required_by.iter().all(|requirer| {
-                if removed(requirer) {
-                    return true;
-                }
                 let Some((kind, name)) = requirer.split_once(':') else {
                     return true;
                 };

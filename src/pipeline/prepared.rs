@@ -258,10 +258,9 @@ fn prepare(
     // entries of the source that a dependency bundle lists
     // (`direct_requests`), stay installed while the source still holds them;
     // a name that matches nothing in the source is dropped from the request,
-    // so that the item is removed as no longer in the source. `nothing_left` marks a request
-    // that was not empty and has nothing left: the run installs nothing and
-    // must not fall back to the whole source (an empty request means the
-    // whole source).
+    // so that the item is removed as no longer in the source. `nothing_left` marks an update
+    // that requests no item: it installs nothing outside its bundles and must
+    // not fall back to the whole source, as an empty request of `add` does.
     let present_items: Vec<String>;
     let mut nothing_left = false;
     // The `(kind, name)` pairs requested by recovery of direct items.
@@ -289,8 +288,7 @@ fn prepare(
             })
             .cloned()
             .collect();
-        nothing_left =
-            present_items.is_empty() && (!wanted.is_empty() || !vanished_bundles.is_empty());
+        nothing_left = present_items.is_empty();
         &present_items
     } else {
         items
@@ -1268,6 +1266,17 @@ impl PreparedInstall {
             new
         });
         changes
+    }
+
+    /// The bundle and requirement records of `lock` after a commit of this
+    /// plan. New items are not added.
+    pub fn project_records(&self, lock: &Lockfile) -> Lockfile {
+        let mut projected = lock.clone();
+        self.refresh_required_by(&mut projected);
+        for record in self.bundle_records(lock) {
+            projected.upsert_bundle(record);
+        }
+        projected
     }
 
     /// What `commit` would do now, against `lock`. Writes nothing.
