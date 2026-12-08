@@ -1883,7 +1883,7 @@ fn repair_missing_plugins(
 /// reinstall covers the selected entries, the entries that a selected item
 /// requires (from this source or from another one). A directory source with
 /// recorded bundles resolves the bundles and requests items outside them that
-/// are marked `direct` or have no recorded requirers. It also requests orphaned
+/// are named, are marked `direct` or have no recorded requirers. It also requests orphaned
 /// dependencies outside those bundles. When the planned removals and refreshed
 /// requirements of the run leave a dependency orphaned, it is kept while its
 /// source still contains it, including in a hidden directory. The next update
@@ -2305,7 +2305,7 @@ pub fn update(
             //
             // Bundle-file sources resolve as a whole. Directory sources with
             // recorded bundles resolve those bundles and request other items
-            // that are direct, have no recorded requirers, or meet doctor's
+            // that are named, direct, have no recorded requirers, or meet doctor's
             // orphan condition (#613). A member of a recorded bundle follows
             // its bundle.
             // The recorded excludes apply to what the source pulls in, not to
@@ -2545,7 +2545,7 @@ pub fn update(
             }
         }
         // A requirer can disappear or drop a requirement later in the run.
-        // Refresh the requirements from all prepared sources, and keep each
+        // Refresh the requirements from all prepared sources, and list each
         // dependency that still has a recorded requirer. Such a requirer is
         // removed by the run, or was not evaluated (for example its source is
         // skipped or restricted to other kinds).

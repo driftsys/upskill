@@ -2170,18 +2170,7 @@ fn update_keeps_a_dependency_whose_requirer_is_not_reachable() {
     let dep = env.registry("a-dep");
     let req = env.registry("z-req");
     dependency_bundle_setup(&env, &dep, &req);
-    // Record the requiring source as a git source that cannot be fetched.
-    let lock_path = env.consumer().join(".upskill-lock.json");
-    let mut lock = env.lock();
-    let local = format!("local:{}", s(&req));
-    for list in ["items", "bundles"] {
-        for record in lock[list].as_array_mut().unwrap() {
-            if record["source"] == local.as_str() {
-                record["source"] = serde_json::json!("https://127.0.0.1:1/none.git");
-            }
-        }
-    }
-    fs::write(&lock_path, lock.to_string()).unwrap();
+    make_unreachable(&env, &req);
 
     let out = env.command(&["update", "--yes"]).output().unwrap();
     let text = format!(
@@ -2227,6 +2216,8 @@ fn update_keeps_a_dependency_whose_requirer_is_outside_the_kind_restriction() {
     env.run(&["add", s(&req), "r"]);
     env.run(&["add", s(&req), "rb", "--kind", "rule"]);
     env.run(&["add", s(&dep), "b"]);
+    // The restricted run does not evaluate `r`.
+    write_skill(&req, "r", "", "requires nothing");
 
     env.run(&["update", "--yes"]);
     assert_skill_body(&env, "d", "dependency");
@@ -2274,4 +2265,38 @@ fn assert_vanished_bundle_stays(env: &Env, name: &str) {
             .any(|bundle| bundle["name"] == "old"),
         "{lock:#}"
     );
+}
+
+fn make_unreachable(env: &Env, req: &Path) {
+    // Record the requiring source as a git source that cannot be fetched.
+    let lock_path = env.consumer().join(".upskill-lock.json");
+    let mut lock = env.lock();
+    let local = format!("local:{}", s(req));
+    for list in ["items", "bundles"] {
+        for record in lock[list].as_array_mut().unwrap() {
+            if record["source"] == local.as_str() {
+                record["source"] = serde_json::json!("https://127.0.0.1:1/none.git");
+            }
+        }
+    }
+    fs::write(&lock_path, lock.to_string()).unwrap();
+}
+
+/// The bundle rule wins over a requirer that the run did not evaluate.
+#[test]
+fn update_removes_a_dropped_bundle_member_whose_requirer_is_not_reachable() {
+    let env = Env::new();
+    let dep = env.registry("a-dep");
+    let req = env.registry("z-req");
+    write_skill(&dep, "d", "", "dependency");
+    write_skill(&dep, "x", "", "bundle member");
+    write_bundle(&dep, "b.bundle.yaml", &["x", "d"]);
+    write_skill(&req, "r", &cross_requires(&dep), "requirer");
+    env.run(&["add", s(&req), "r"]);
+    env.run(&["add", s(&dep), "b"]);
+    write_bundle(&dep, "b.bundle.yaml", &["x"]);
+    make_unreachable(&env, &req);
+
+    let _ = env.command(&["update", "--yes"]).output().unwrap();
+    assert!(!env.installed("d") && env.installed("r") && env.installed("x"));
 }
