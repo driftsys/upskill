@@ -184,3 +184,25 @@ installed by name. `update` uses it to decide which items stay, but `doctor`
 
 A lockfile from which an earlier `add --exclude` already deleted links is not
 repaired: the deleted links do not return.
+
+## Amendment: order of the exclude removal (2026-12-09)
+
+Decision 5 does not state the order of the removal. The order is:
+
+1. Save the pending journal of the run and write the planned outputs.
+2. Rename each file of the excluded items to
+   `.upskill-excluded-<16 hex digits>.tmp` in its own directory. The digits come
+   from the SHA-256 of the file name.
+3. Write the hand-shake files.
+4. Save the lockfile without the removed items. This save commits the removal.
+5. Delete the temporary files.
+6. Install plugins, configure MCP servers, and save their records.
+
+A failure in steps 2 to 4 renames the files back. After a kill in these steps,
+the lockfile still records the files, and the next command that changes an item
+renames each absent recorded file back when the content of its temporary file
+matches the recorded hash (#714).
+
+Alternative not taken: a journal of the moves in the lockfile. The fixed
+temporary name and the recorded hash hold the same information, so the lockfile
+schema does not change.

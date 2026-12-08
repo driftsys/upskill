@@ -201,6 +201,8 @@ fn global_add_restores_the_config_if_the_final_exclusion_save_fails() {
     let lock_path = env.home.join(".upskill-lock.json");
     let lock_before = fs::read(&lock_path).unwrap();
     let config_before = fs::read(env.config()).unwrap();
+    let linked = env.home.join("dotfile.json");
+    fs::hard_link(env.config(), &linked).unwrap();
     fs::create_dir(lock_path.with_extension("json.tmp")).unwrap();
 
     env.run(
@@ -220,6 +222,9 @@ fn global_add_restores_the_config_if_the_final_exclusion_save_fails() {
     assert_eq!(fs::read(&lock_path).unwrap(), lock_before);
     assert_eq!(fs::read(env.config()).unwrap(), config_before);
     assert!(Path::new(&env.entry("rule-b")).is_file());
+    // The rollback keeps the file, so a hard link to it still matches.
+    fs::write(&linked, "{}").unwrap();
+    assert_eq!(fs::read(env.config()).unwrap(), b"{}");
 }
 
 #[test]

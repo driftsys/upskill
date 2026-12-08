@@ -953,21 +953,26 @@ this run's rules. If a move, that config write, or the final lockfile save
 fails, or if `add` handles an interrupt before that save, it restores the moved
 files and any config it changed for the removal. The lockfile retains the
 excluded items and any pending records already saved. An exclusion-only run
-leaves the lockfile unchanged on failure. The final save records the successful
-removals and the completed install together. `add` then deletes the temporary
-exclusion files. If it cannot delete one, it warns and leaves the unowned file
-for manual cleanup. The cleanup warning does not affect the exit status. The
-temporary files are named `.upskill-excluded-*.tmp`. In recorded output
-directories, `doctor` lists them in `leftover_files`, and `remove` cleans them
-up in the removed item's own directories. Leftovers outside those directories
-need manual cleanup. A leftover file can stop a later install of an item at that
-path. A process that is killed after the move and before the final save leaves
-the moved files under their temporary names: the lockfile still records the
-excluded item, and a later `add --exclude` of that item drops the record and
-leaves the temporary files. The guarantee above covers failures before the final
-save: a hand-shake file write after the save can still fail after the removal is
-recorded. A global `opencode.json` that cannot be parsed makes the run fail and
-restores the files. These limits are tracked in #714.
+leaves a lockfile of the current schema unchanged on failure. The final save
+records the successful removals and the completed install together. `add` then
+deletes the temporary exclusion files. If it cannot delete one, it warns and
+leaves the unowned file for manual cleanup. The cleanup warning does not affect
+the exit status. The temporary files are named `.upskill-excluded-*.tmp`. In
+recorded output directories, and in the output directories of the recorded
+exclude names, `doctor` lists them in `leftover_files`. `remove` cleans them up
+in the removed item's own directories. Other leftovers need manual cleanup. When
+an item installs a file at the path of a directory that holds only such
+leftovers, the install deletes them. The temporary name depends only on the file
+name, so a process that is killed after the move and before the final save can
+be undone: the next `add`, applied `update` of a source with changes, or
+`remove` renames a recorded file that is absent back from its temporary name,
+when the content of the temporary file matches the record. Running the same
+`add --exclude` again then completes the removal. With `--exclude` names, `add`
+writes the hand-shake files before the final save, and it installs plugins and
+configures MCP servers after that save, then saves their records. A failed
+removal therefore leaves no plugin or MCP server change. A hand-shake file that
+cannot be written, or a global `opencode.json` that cannot be parsed and that
+the run must change, makes the run fail and restores the files.
 
 An `--exclude` name that matches no item of the entry source and no item that
 the resolver skipped is a usage error (exit code 2) that writes nothing, so the
@@ -1535,7 +1540,8 @@ scope. Each scope has the following findings.
 - **Leftover temporary files** — unrecorded regular files in recorded output
   directories named `.upskill-stage-<16 hex digits>` or
   `.upskill-excluded-*.tmp`. `remove` cleans them up in the removed item's own
-  output directories. This finding is advisory.
+  output directories. This finding is advisory. Output directories of the
+  recorded exclude names are also scanned.
 - **Missing rule entries** (global scope only) — a rule that the lockfile
   records for opencode, and whose absolute path is not in the `instructions`
   array of the global opencode config. opencode does not load such a rule.
@@ -2314,7 +2320,9 @@ that its source no longer contains is removed by `update` with the rules of
    hashes of a planned path are dropped), and save the lockfile with the bundle,
    plugin and MCP records from the install. This save also records the excludes
    and drops the entries of removed excluded items. After the save, delete the
-   files moved aside for exclusions.
+   files moved aside for exclusions. With `--exclude`, the hand-shake files are
+   written before this save; plugins and MCP servers follow it, and a second
+   save records them.
 
 If the command fails or is stopped between steps 2 and 4, the lockfile keeps the
 `pending` records. A file that holds the bytes of its `pending` record or of its
@@ -2343,33 +2351,34 @@ supported.
 A `schema: 1` lockfile is still read. The first `add`, `update` or `remove`
 adopts it before writing planned outputs or removing items with `remove`. An
 `add --exclude` adopts in memory and saves the adoption with the pending journal
-when one is needed, or with the final lockfile save. Adoption keeps a copy of
-the old lockfile as `.upskill-lock.json.v1` (when that file already exists, from
-an earlier adoption, it is kept unchanged and not replaced), records the content
-hash of each existing file in the item's current project-layout plan for each
-client, saves the lockfile as `schema: 3`, and prints the adopted paths to
-stderr. Adoption uses the recorded source folder when available. It records only
-the legacy entrypoints when the source is missing, unreadable, or has not been
-fetched, the item is missing from the source, the name does not identify a
-unique item, or planning that item fails. A hand-written file beside the planned
-files stays unrecorded. If you edited a file at a planned path before adoption,
-its current content becomes the baseline. A later update or removal can replace
-or delete it. For an item that still has at least one file, `doctor` therefore
-no longer reports the other outputs of that item that were already missing
-before adoption. The adopted paths are printed also when the command fails after
-the adoption was saved. `update --dry-run` and `doctor` do not adopt, and
-neither does a `remove` that fails because a name is not in the lockfile, or a
-`remove` that is refused because the source directory of another installed item
-overlaps a file that it would delete, or because the recorded local source of an
-item that stays installed exists and cannot be read. An `add` does not adopt
-when it is refused because a source item overlaps an output path of the run or
-contains a recorded file of an item from another source, because an item
-conflicts with an item installed from another source, because two items would
-install under one name, or because an installed name is empty, `.` or `..` or
-contains a path separator. An `update` refused for one of these reasons does not
-adopt, because it checks every source before it adopts, and neither does an
-`update` whose first source is a directory that resolves to no item and no
-bundle file while the lockfile records items from it.
+when one is needed, or else before it moves the first excluded file. Adoption
+keeps a copy of the old lockfile as `.upskill-lock.json.v1` (when that file
+already exists, from an earlier adoption, it is kept unchanged and not
+replaced), records the content hash of each existing file in the item's current
+project-layout plan for each client, saves the lockfile as `schema: 3`, and
+prints the adopted paths to stderr. Adoption uses the recorded source folder
+when available. It records only the legacy entrypoints when the source is
+missing, unreadable, or has not been fetched, the item is missing from the
+source, the name does not identify a unique item, or planning that item fails. A
+hand-written file beside the planned files stays unrecorded. If you edited a
+file at a planned path before adoption, its current content becomes the
+baseline. A later update or removal can replace or delete it. For an item that
+still has at least one file, `doctor` therefore no longer reports the other
+outputs of that item that were already missing before adoption. The adopted
+paths are printed also when the command fails after the adoption was saved.
+`update --dry-run` and `doctor` do not adopt, and neither does a `remove` that
+fails because a name is not in the lockfile, or a `remove` that is refused
+because the source directory of another installed item overlaps a file that it
+would delete, or because the recorded local source of an item that stays
+installed exists and cannot be read. An `add` does not adopt when it is refused
+because a source item overlaps an output path of the run or contains a recorded
+file of an item from another source, because an item conflicts with an item
+installed from another source, because two items would install under one name,
+or because an installed name is empty, `.` or `..` or contains a path separator.
+An `update` refused for one of these reasons does not adopt, because it checks
+every source before it adopts, and neither does an `update` whose first source
+is a directory that resolves to no item and no bundle file while the lockfile
+records items from it.
 
 ## Per-client output paths
 
