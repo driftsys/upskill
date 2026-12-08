@@ -1,5 +1,130 @@
 # Changelog
 
+## [0.10.0] (2026-12-08)
+
+### Bug Fixes
+
+- **update:** make bundle membership independent of source order ([#712])
+  ([#749]) ([68bc5a9]), closes [#712]
+- **add:** make the exclude removal survive a killed process ([#714]) ([#748])
+  ([aeba49b]), closes [#714]
+- **update:** keep permissions and recover the write path after an interrupt or
+  on Windows ([#722]) ([#747]) ([1223697])
+- **add, update:** limit bundle plugin installs to the selected clients ([#743])
+  ([#744]) ([0c3ca95])
+- bootstrap token on stdin with one retry, notice lock clock skew, and test and
+  doc upkeep ([#594], [#600], [#630], [#697]) ([#736]) ([d64a87f])
+- **update:** ask for a plugin, MCP server or bundle record that a bundle adds
+  ([#566]) ([#732]) ([32d9ca1])
+- **update:** remove the temporary clone on Ctrl-C at the question, and print
+  skipped sources first ([#505], [#512], [#556]) ([#729]) ([4c93f18])
+- **add:** accept Windows relative sources, refuse an outer source over another
+  source, and keep global opencode modules ([#482], [#561], [#545]) ([#725])
+  ([7e289e2])
+- **update:** compare text files with line endings normalised, and adopt only
+  planned files ([#491], [#496], [#501]) ([#723]) ([6f21ccf])
+- **update:** keep permission bits, replace an empty directory at a recorded
+  path, and count written files ([#483], [#486], [#493]) ([#720]) ([04120dc])
+- **plugin:** install a Copilot plugin when its marketplace is already
+  registered from the same source ([#718]) ([#719]) ([ff2c1b7])
+- **doctor:** report pending-only paths, leftover temporary files and unrecorded
+  earlier global files ([#498], [#519], [#520]) ([#716]) ([6a64885])
+- **add:** remove an excluded item before the lockfile save ([#614], [#618])
+  ([#713]) ([e2ae113])
+- **update:** resolve requires of a hidden item, and keep direct items and
+  orphans across sources ([#693], [#694], [#628]) ([#711]) ([5441340])
+- **doctor:** report an MCP record of a removed bundle once, and remove it per
+  bundle ([#674], [#675]) ([#707]) ([92da683])
+
+### Features
+
+- **config:** project manifest upskill.toml with recommended global bundles and
+  plugins ([#734]) ([557f42a]), refs [#731], [#727]
+
+### Documentation
+
+- correct format, lint, doctor, ADR status and add statements ([#476], [#485],
+  [#625]) ([#739]) ([ba1e52d])
+
+### BREAKING CHANGES
+
+- upgrade the whole team before committing a migrated upskill.toml, because an
+  older upskill reads only .upskill/config.yaml and, without it, generates for
+  every client.
+
+[0.10.0]: https://github.com/driftsys/upskill/compare/v0.9.9...v0.10.0
+[68bc5a9]: https://github.com/driftsys/upskill/commit/68bc5a9
+[#712]: https://github.com/driftsys/upskill/issues/712
+[#749]: https://github.com/driftsys/upskill/issues/749
+[aeba49b]: https://github.com/driftsys/upskill/commit/aeba49b
+[#714]: https://github.com/driftsys/upskill/issues/714
+[#748]: https://github.com/driftsys/upskill/issues/748
+[1223697]: https://github.com/driftsys/upskill/commit/1223697
+[#722]: https://github.com/driftsys/upskill/issues/722
+[#747]: https://github.com/driftsys/upskill/issues/747
+[0c3ca95]: https://github.com/driftsys/upskill/commit/0c3ca95
+[#743]: https://github.com/driftsys/upskill/issues/743
+[#744]: https://github.com/driftsys/upskill/issues/744
+[d64a87f]: https://github.com/driftsys/upskill/commit/d64a87f
+[#594]: https://github.com/driftsys/upskill/issues/594
+[#600]: https://github.com/driftsys/upskill/issues/600
+[#630]: https://github.com/driftsys/upskill/issues/630
+[#697]: https://github.com/driftsys/upskill/issues/697
+[#736]: https://github.com/driftsys/upskill/issues/736
+[32d9ca1]: https://github.com/driftsys/upskill/commit/32d9ca1
+[#566]: https://github.com/driftsys/upskill/issues/566
+[#732]: https://github.com/driftsys/upskill/issues/732
+[4c93f18]: https://github.com/driftsys/upskill/commit/4c93f18
+[#505]: https://github.com/driftsys/upskill/issues/505
+[#512]: https://github.com/driftsys/upskill/issues/512
+[#556]: https://github.com/driftsys/upskill/issues/556
+[#729]: https://github.com/driftsys/upskill/issues/729
+[7e289e2]: https://github.com/driftsys/upskill/commit/7e289e2
+[#482]: https://github.com/driftsys/upskill/issues/482
+[#561]: https://github.com/driftsys/upskill/issues/561
+[#545]: https://github.com/driftsys/upskill/issues/545
+[#725]: https://github.com/driftsys/upskill/issues/725
+[6f21ccf]: https://github.com/driftsys/upskill/commit/6f21ccf
+[#491]: https://github.com/driftsys/upskill/issues/491
+[#496]: https://github.com/driftsys/upskill/issues/496
+[#501]: https://github.com/driftsys/upskill/issues/501
+[#723]: https://github.com/driftsys/upskill/issues/723
+[04120dc]: https://github.com/driftsys/upskill/commit/04120dc
+[#483]: https://github.com/driftsys/upskill/issues/483
+[#486]: https://github.com/driftsys/upskill/issues/486
+[#493]: https://github.com/driftsys/upskill/issues/493
+[#720]: https://github.com/driftsys/upskill/issues/720
+[ff2c1b7]: https://github.com/driftsys/upskill/commit/ff2c1b7
+[#718]: https://github.com/driftsys/upskill/issues/718
+[#719]: https://github.com/driftsys/upskill/issues/719
+[6a64885]: https://github.com/driftsys/upskill/commit/6a64885
+[#498]: https://github.com/driftsys/upskill/issues/498
+[#519]: https://github.com/driftsys/upskill/issues/519
+[#520]: https://github.com/driftsys/upskill/issues/520
+[#716]: https://github.com/driftsys/upskill/issues/716
+[e2ae113]: https://github.com/driftsys/upskill/commit/e2ae113
+[#614]: https://github.com/driftsys/upskill/issues/614
+[#618]: https://github.com/driftsys/upskill/issues/618
+[#713]: https://github.com/driftsys/upskill/issues/713
+[5441340]: https://github.com/driftsys/upskill/commit/5441340
+[#693]: https://github.com/driftsys/upskill/issues/693
+[#694]: https://github.com/driftsys/upskill/issues/694
+[#628]: https://github.com/driftsys/upskill/issues/628
+[#711]: https://github.com/driftsys/upskill/issues/711
+[92da683]: https://github.com/driftsys/upskill/commit/92da683
+[#674]: https://github.com/driftsys/upskill/issues/674
+[#675]: https://github.com/driftsys/upskill/issues/675
+[#707]: https://github.com/driftsys/upskill/issues/707
+[557f42a]: https://github.com/driftsys/upskill/commit/557f42a
+[#734]: https://github.com/driftsys/upskill/issues/734
+[#731]: https://github.com/driftsys/upskill/issues/731
+[#727]: https://github.com/driftsys/upskill/issues/727
+[ba1e52d]: https://github.com/driftsys/upskill/commit/ba1e52d
+[#476]: https://github.com/driftsys/upskill/issues/476
+[#485]: https://github.com/driftsys/upskill/issues/485
+[#625]: https://github.com/driftsys/upskill/issues/625
+[#739]: https://github.com/driftsys/upskill/issues/739
+
 ## [0.9.9] (2026-11-30)
 
 ### Documentation
