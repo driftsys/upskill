@@ -2334,6 +2334,8 @@ pub fn update(
                     .filter_map(|(entry, (kind, name))| {
                         let requests_item = (entry.direct
                             || entry.required_by.is_empty()
+                            // A name of the command line is a request.
+                            || !names.is_empty()
                             || lock.is_orphaned_dependency(entry))
                             && !recorded_bundles
                                 .iter()
@@ -2543,19 +2545,11 @@ pub fn update(
             }
         }
         // A requirer can disappear or drop a requirement later in the run.
-        // Use the removals and refreshed requirements of all prepared sources
-        // to protect newly orphaned dependencies before the first removal.
-        let planned_removals: std::collections::BTreeSet<String> = prepared_sources
-            .iter()
-            .zip(&plans)
-            .flat_map(|((_, entries, _), plan)| {
-                entries
-                    .iter()
-                    .filter(|entry| !plan.contains(&(entry.kind, entry.name.clone())))
-                    .map(|entry| format!("{}:{}", entry.kind, entry.name))
-            })
-            .collect();
-        let projected_orphans: std::collections::BTreeSet<_> = {
+        // Use the refreshed requirements of all prepared sources to protect
+        // the dependencies that keep a requirer before the first removal: a
+        // requirer that the run removes, and one that it did not evaluate (its
+        // source is skipped, not selected, or restricted to other kinds).
+        let still_required: std::collections::BTreeSet<_> = {
             let mut projected = lock.clone();
             for (_, _, prepared) in &prepared_sources {
                 prepared.refresh_required_by(&mut projected);
@@ -2563,11 +2557,7 @@ pub fn update(
             projected
                 .items
                 .iter()
-                .filter(|entry| {
-                    projected.is_orphaned_dependency_except(entry, |requirer| {
-                        planned_removals.contains(requirer)
-                    })
-                })
+                .filter(|entry| !entry.required_by.is_empty())
                 .map(|entry| (entry.kind, entry.name.clone()))
                 .collect()
         };
@@ -2704,7 +2694,8 @@ pub fn update(
 
             // Keep a dependency omitted during preparation if it is still
             // present outside the recorded bundles and either the current
-            // lockfile or the projection identifies it as orphaned. The bundles
+            // lockfile identifies it as orphaned or the projection keeps a
+            // requirer. The bundles
             // are those recorded before the run: an earlier source of the run
             // can already have saved a new member list, and the result must
             // not depend on the source order.
@@ -2724,7 +2715,7 @@ pub fn update(
                 })
                 .filter(|entry| {
                     current.is_orphaned_dependency(entry)
-                        || projected_orphans.contains(&(entry.kind, entry.name.clone()))
+                        || still_required.contains(&(entry.kind, entry.name.clone()))
                 })
                 .map(|entry| (entry.kind, entry.name.clone()))
                 .collect();

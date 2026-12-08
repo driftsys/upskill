@@ -1269,19 +1269,9 @@ impl PreparedInstall {
     }
 
     /// The bundle and requirement records of `lock` after a commit of this
-    /// plan. The items that `lock` does not record are added without a check
-    /// for conflicts on disk.
+    /// plan. New items are not added.
     pub fn project_records(&self, lock: &Lockfile) -> Lockfile {
         let mut projected = lock.clone();
-        for item in self.new_items(lock) {
-            if !lock
-                .items
-                .iter()
-                .any(|i| i.kind == item.kind && i.name == item.name)
-            {
-                projected.upsert(item);
-            }
-        }
         self.refresh_required_by(&mut projected);
         for record in self.bundle_records(lock) {
             projected.upsert_bundle(record);

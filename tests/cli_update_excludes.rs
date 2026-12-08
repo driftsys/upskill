@@ -2131,3 +2131,60 @@ fn update_previews_a_vanished_bundle_with_the_new_membership() {
     assert!(!kept, "{lock:#}");
     assert!(dry.contains("skills"), "{dry}");
 }
+
+/// `dep` has a dependency bundle `b` and the skill `d` outside it; `req` has a
+/// bundle `top` that requires `b`, and the skill `r` that requires `d`.
+fn dependency_bundle_setup(env: &Env, dep: &Path, req: &Path) {
+    write_skill(dep, "d", "", "dependency");
+    write_skill(dep, "x", "", "member of the dependency bundle");
+    write_bundle(dep, "b.bundle.yaml", &["x"]);
+    write_skill(req, "r", &cross_requires(dep), "requirer");
+    write_skill(req, "t", "", "member of the requiring bundle");
+    write_bundle(req, "top.bundle.yaml", &["t"]);
+    let top = req.join("top.bundle.yaml");
+    let yaml = fs::read_to_string(&top).unwrap();
+    fs::write(
+        &top,
+        format!("{yaml}requires:\n  - name: b\n    source: {}\n", s(dep)),
+    )
+    .unwrap();
+    env.run(&["add", s(req), "top"]);
+    env.run(&["add", s(req), "r"]);
+}
+
+#[test]
+fn update_of_a_named_dependency_refreshes_it() {
+    let env = Env::new();
+    let dep = env.registry("a-dep");
+    let req = env.registry("z-req");
+    dependency_bundle_setup(&env, &dep, &req);
+    write_skill(&dep, "d", "", "refreshed");
+    env.run(&["update", "d", "--yes"]);
+    assert_skill_body(&env, "d", "refreshed");
+    assert_eq!(required_by(&env, "d"), serde_json::json!(["skill:r"]));
+}
+
+#[test]
+fn update_keeps_a_dependency_whose_requirer_is_not_reachable() {
+    let env = Env::new();
+    let dep = env.registry("a-dep");
+    let req = env.registry("z-req");
+    dependency_bundle_setup(&env, &dep, &req);
+    // Record the requiring source as a git source that cannot be fetched.
+    let lock_path = env.consumer().join(".upskill-lock.json");
+    let mut lock = env.lock();
+    let local = format!("local:{}", s(&req));
+    for list in ["items", "bundles"] {
+        for record in lock[list].as_array_mut().unwrap() {
+            if record["source"] == local.as_str() {
+                record["source"] = serde_json::json!("https://127.0.0.1:1/none.git");
+            }
+        }
+    }
+    fs::write(&lock_path, lock.to_string()).unwrap();
+
+    let _ = env.command(&["update", "--yes"]).output().unwrap();
+    assert!(env.installed("d") && env.installed("r"));
+    assert!(has_lock_item(&env.lock(), "d"));
+    assert_eq!(required_by(&env, "d"), serde_json::json!(["skill:r"]));
+}

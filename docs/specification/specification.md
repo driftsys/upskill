@@ -547,34 +547,36 @@ has the matching read bit (owner, group, other). A `skip` item and a
   `doctor` reports it and `update` requests it unless a recorded bundle of its
   source lists it. If planned removals and refreshed requirements leave a
   dependency outside the recorded bundles orphaned, the run keeps it while its
-  source still provides it, including in a hidden directory. A dependency that a
-  bundle of its source listed before the run follows that bundle, also when the
-  bundle stops listing it in this run. The result does not depend on the source
-  order. A later update can refresh the newly orphaned dependency. The reinstall
-  also covers replacements identified by the rename rule below, but no unrelated
-  item of the source. It applies a kind restriction only when every root bundle
-  of the source (a recorded bundle of the source that is not a dependency
-  bundle, §2.6) has recorded kinds, using their union together with the kinds of
-  each dependency bundle that these roots reach. The kinds of a dependency
-  bundle are the union of the recorded kinds of the root bundles that reach it,
-  from any source; the kinds recorded on the dependency bundle itself are not
-  used. Under the restriction, the update takes from each source only the kinds
-  of the bundles of that source: the root bundles for the source itself, and the
-  dependency bundles for each other source. With one unrestricted root bundle of
-  the source, no kind restriction applies; a dependency bundle without kinds
-  adds no kind and does not remove the restriction. An entry of a dependency
-  bundle that joins the source is part of it for this rule. Every lockfile entry
-  of that source whose kind is outside the restriction is left untouched and
-  reported as up to date, regardless of bundle membership or `required_by`,
-  unless its source is skipped. In that case it is reported as skipped with the
-  cause of its source, also when the source is skipped later because it requires
-  an item of a skipped source. To update such an item, run
-  `upskill add <source> <item>` again. A `.bundle.yaml` source is reinstalled as
-  a whole. It keeps and refreshes an orphaned dependency that the bundle still
-  provides. `doctor` continues to report it. Recorded bundle names resolve only
-  as bundles. A recorded root bundle that is missing from a directory source is
-  dropped: its record and its plugin records are deleted, even if an item has
-  that name, and the report says
+  source still provides it, including in a hidden directory. A later update can
+  refresh the newly orphaned dependency. A dependency also stays when a recorded
+  requirer was not evaluated, for example because the source of the requirer
+  cannot be fetched. A dependency that a bundle of its source listed before the
+  run follows that bundle: when the bundle stops listing it and no item of the
+  run requires it, `update` removes it. The result does not depend on the source
+  order. The reinstall also covers replacements identified by the rename rule
+  below, but no unrelated item of the source. It applies a kind restriction only
+  when every root bundle of the source (a recorded bundle of the source that is
+  not a dependency bundle, §2.6) has recorded kinds, using their union together
+  with the kinds of each dependency bundle that these roots reach. The kinds of
+  a dependency bundle are the union of the recorded kinds of the root bundles
+  that reach it, from any source; the kinds recorded on the dependency bundle
+  itself are not used. Under the restriction, the update takes from each source
+  only the kinds of the bundles of that source: the root bundles for the source
+  itself, and the dependency bundles for each other source. With one
+  unrestricted root bundle of the source, no kind restriction applies; a
+  dependency bundle without kinds adds no kind and does not remove the
+  restriction. An entry of a dependency bundle that joins the source is part of
+  it for this rule. Every lockfile entry of that source whose kind is outside
+  the restriction is left untouched and reported as up to date, regardless of
+  bundle membership or `required_by`, unless its source is skipped. In that case
+  it is reported as skipped with the cause of its source, also when the source
+  is skipped later because it requires an item of a skipped source. To update
+  such an item, run `upskill add <source> <item>` again. A `.bundle.yaml` source
+  is reinstalled as a whole. It keeps and refreshes an orphaned dependency that
+  the bundle still provides. `doctor` continues to report it. Recorded bundle
+  names resolve only as bundles. A recorded root bundle that is missing from a
+  directory source is dropped: its record and its plugin records are deleted,
+  even if an item has that name, and the report says
   `bundle <name> removed — no longer in source (<source>)`. Its opencode plugin
   entries follow the config cleanup rules of `remove`. Its MCP records are kept,
   because MCP removal is explicit (`remove-mcp`); `doctor` reports them (issue
