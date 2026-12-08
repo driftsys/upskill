@@ -741,29 +741,37 @@ that instruction entry and registers the run's rules in one config write. If a
 move, that config write, or the final lockfile save fails, or if `add` handles
 an interrupt before that save, it restores the moved files and any instruction
 entries changed for the removal. The lockfile retains the excluded items and any
-pending records already saved. An exclusion-only failure leaves the lockfile
-unchanged. The final save records the removal and the completed install
-together. `add` then deletes the temporary exclusion files. A temporary file
-that cannot be deleted is reported as a warning and left unowned for manual
-cleanup. The warning does not affect the exit status. The temporary files are
-named `.upskill-excluded-*.tmp`. In recorded output directories, `doctor` lists
-them in `leftover_files`, and `remove` cleans them up in the removed item's own
-directories. Leftovers outside those directories need manual cleanup. A leftover
-file can stop a later install of an item at that path. A process that is killed
-after the move and before the final save leaves the moved files under their
-temporary names: the lockfile still records the excluded item, and a later
-`add --exclude` of that item drops the record and leaves the temporary files.
-The guarantee above covers failures before the final save: a hand-shake file
-write after the save can still fail after the removal is recorded. A global
-`opencode.json` that cannot be parsed makes the run fail and restores the files.
-These limits are tracked in #714.
+pending records already saved. An exclusion-only failure leaves a lockfile of
+the current schema unchanged. The final save records the removal and the
+completed install together. `add` then deletes the temporary exclusion files. A
+temporary file that cannot be deleted is reported as a warning and left unowned
+for manual cleanup. The warning does not affect the exit status. The temporary
+files are named `.upskill-excluded-*.tmp`. In recorded output directories, and
+in the output directories of the recorded exclude names, `doctor` lists them in
+`leftover_files`. `remove` cleans them up in the removed item's own directories.
+Other leftovers need manual cleanup. When an item installs a file at the path of
+a directory that holds only temporary files of upskill, the install deletes
+them. The temporary name depends only on the file name, so a process that is
+killed after the move and before the final save can be undone: the next `add`,
+applied `update` of a source with changes, or `remove` renames a recorded file
+that is absent back from its temporary name, when the content of the temporary
+file matches the record. Running the same `add --exclude` again then completes
+the removal. This recovery does not write a deleted global opencode instruction
+entry again; `doctor` reports the missing entry and `update --global` writes it.
+With `--exclude` names, `add` writes the hand-shake files before the final save,
+and it installs plugins and configures MCP servers after that save, then saves
+their records. A failed removal therefore leaves no plugin or MCP server change.
+A hand-shake file that cannot be written, or a global `opencode.json` that
+cannot be parsed and that the run must read, makes the run fail and restores the
+files of the item. Hand-shake files that the run already wrote in the project
+scope stay.
 
 An `--exclude` name that matches no item of the entry source and no item that
 the resolver skipped is a usage error (exit code 2) that writes nothing, so the
 lockfile is unchanged. `add` and `update` print `excluded <kind> <name>` on
 stderr, once for each item that an exclude kept out of the run; `--quiet` hides
-the line, and `update` prints it with `--dry-run` too. `doctor` reports nothing
-about excludes.
+the line, and `update` prints it with `--dry-run` too. `doctor` has no check for
+the excludes themselves.
 
 `update --check` reports, for each selected scope, the sources that have a newer
 version. It changes no file, does not fetch and conflicts with `--dry-run`,
@@ -1110,27 +1118,27 @@ is an error, and when the check above refuses it.
   item with a non-empty `pending` record: run the same command again to complete
   it). The `leftover_files` array lists unrecorded regular files named
   `.upskill-stage-<16 hex digits>` or `.upskill-excluded-*.tmp` in recorded
-  output directories. It is advisory. The global scope also reports recorded
-  earlier Copilot paths (`earlier_layout`). Entry files and resources are
-  included. Each item lists every earlier path in `files`. When any are absent,
-  it also lists them in `missing_files`. `upskill update --global` moves
-  unchanged outputs and drops absent paths from the record. Update keeps edited
-  copies by default. Make an unreadable file readable before updating. The scan
-  lists regular files outside the lockfile's coverage under
-  `$HOME/.github/skills`, `$HOME/.github/instructions` and
-  `$HOME/.github/agents` in `unrecorded_earlier_layout`. Ownership comparisons
-  use the on-disk spelling. The scan skips symbolic links and continues past
-  unreadable paths, which it lists in `unreadable_earlier_layout` when present.
-  Both lists are advisory. upskill leaves the unrecorded files in place. Delete
-  them by hand if they are no longer needed. `earlier_layout` and
-  `unrecorded_earlier_layout` are always present in JSON and hold empty arrays
-  in the project scope. The earlier layout paths, leftover file paths and
-  pending file paths in JSON use forward slashes. The global report also
-  includes rules recorded for opencode whose absolute path is missing from the
-  `instructions` array of the global opencode config (`missing_rule_entries`;
-  `upskill update --global` writes them again, also when the file has no
-  `instructions` array; it cannot repair a file that is not strict JSON or whose
-  `instructions` is not an array), and entries of the form
+  output directories and in the output directories of the recorded exclude
+  names. It is advisory. The global scope also reports recorded earlier Copilot
+  paths (`earlier_layout`). Entry files and resources are included. Each item
+  lists every earlier path in `files`. When any are absent, it also lists them
+  in `missing_files`. `upskill update --global` moves unchanged outputs and
+  drops absent paths from the record. Update keeps edited copies by default.
+  Make an unreadable file readable before updating. The scan lists regular files
+  outside the lockfile's coverage under `$HOME/.github/skills`,
+  `$HOME/.github/instructions` and `$HOME/.github/agents` in
+  `unrecorded_earlier_layout`. Ownership comparisons use the on-disk spelling.
+  The scan skips symbolic links and continues past unreadable paths, which it
+  lists in `unreadable_earlier_layout` when present. Both lists are advisory.
+  upskill leaves the unrecorded files in place. Delete them by hand if they are
+  no longer needed. `earlier_layout` and `unrecorded_earlier_layout` are always
+  present in JSON and hold empty arrays in the project scope. The earlier layout
+  paths, leftover file paths and pending file paths in JSON use forward slashes.
+  The global report also includes rules recorded for opencode whose absolute
+  path is missing from the `instructions` array of the global opencode config
+  (`missing_rule_entries`; `upskill update --global` writes them again, also
+  when the file has no `instructions` array; it cannot repair a file that is not
+  strict JSON or whose `instructions` is not an array), and entries of the form
   `<home>/.agents/rules/<name>/RULE.md` in that array for a name that the
   lockfile does not record as an opencode rule (`stale_rule_entries`; for a rule
   that the lockfile records for other clients, `recorded` is `true` and
@@ -1716,28 +1724,28 @@ scope-specific files are:
   global scope upskill writes, for each rule that the run writes for opencode,
   the absolute path `<home>/.agents/rules/<name>/RULE.md` to the `instructions`
   array of the global opencode config, and no glob, because opencode expands no
-  `**` there (ADR-0008, issue #581). `remove` deletes the entry of a removed
-  rule, `update` writes the entries of the rules it installs and deletes those
-  of the rules that left the source, an install that records a rule for fewer
-  clients deletes the entry of that rule, an `add` or `update` deletes a stale
-  entry (an entry for a rule that the lockfile records for other clients than
-  opencode, which `remove` keeps), and `doctor` reports a missing entry and a
-  stale entry. `doctor` also reports an entry of the same form for a name that
-  the lockfile does not record; upskill keeps that entry, and keeps every entry
-  that it does not delete as described above. The rules step reads and parses
-  the file whenever the run installs an opencode rule or deletes an entry, so a
-  file that is not strict JSON fails such an `add` or `update` (`remove` ignores
-  that error and leaves the entry), and `add` and `update` (not `remove`) read
-  it also to find a stale entry when the lockfile records a rule for other
-  clients than opencode (a file that cannot be read as JSON adds no deletion and
-  no error there); the plugin and MCP steps read it when the run writes an entry
-  of theirs. The plugin and MCP writers of both scopes use the opencode config
-  file of the scope: the project root in the project scope, and
-  `$XDG_CONFIG_HOME/opencode/` (when set and absolute) or `~/.config/opencode/`
-  in the global scope. `doctor`, `update` and `remove` use the file of the scope
-  whose lockfile they work on, not the scope that an entry of that lockfile
-  records. A trial with opencode 2.1.4 confirmed that opencode reads
-  `~/.config/opencode/opencode.json` and ignores `~/opencode.json`. The
+  `**` there (ADR-0008, issue #581). `remove` and `add --exclude` delete the
+  entry of a rule that they remove, `update` writes the entries of the rules it
+  installs and deletes those of the rules that left the source, an install that
+  records a rule for fewer clients deletes the entry of that rule, an `add` or
+  `update` deletes a stale entry (an entry for a rule that the lockfile records
+  for other clients than opencode, which `remove` keeps), and `doctor` reports a
+  missing entry and a stale entry. `doctor` also reports an entry of the same
+  form for a name that the lockfile does not record; upskill keeps that entry,
+  and keeps every entry that it does not delete as described above. The rules
+  step reads and parses the file whenever the run installs an opencode rule or
+  deletes an entry, so a file that is not strict JSON fails such an `add` or
+  `update` (`remove` ignores that error and leaves the entry), and `add` and
+  `update` (not `remove`) read it also to find a stale entry when the lockfile
+  records a rule for other clients than opencode (a file that cannot be read as
+  JSON adds no deletion and no error there); the plugin and MCP steps read it
+  when the run writes an entry of theirs. The plugin and MCP writers of both
+  scopes use the opencode config file of the scope: the project root in the
+  project scope, and `$XDG_CONFIG_HOME/opencode/` (when set and absolute) or
+  `~/.config/opencode/` in the global scope. `doctor`, `update` and `remove` use
+  the file of the scope whose lockfile they work on, not the scope that an entry
+  of that lockfile records. A trial with opencode 2.1.4 confirmed that opencode
+  reads `~/.config/opencode/opencode.json` and ignores `~/opencode.json`. The
   `XDG_CONFIG_HOME` location is used when set and absolute. In the trials of
   issue #581, opencode loaded the `instructions` of that location; no trial
   tested the plugin or MCP entries there. A `plugin_uri` plugin is written to
@@ -1823,49 +1831,51 @@ to the planned files and the records of its kept stale files, clears `pending`
 (older `pending` hashes of a planned path are dropped), and saves the lockfile
 with the bundle, plugin and MCP records from the install. The final save also
 records the excludes and drops the entries of removed excluded items. After the
-save, `add` deletes the files moved aside for exclusions. If the command fails
-or is stopped between (2) and (4), the lockfile keeps the `pending` records: a
-file that matches a `pending` or `files` hash is owned, so running the same
-command again, without `--force`, completes the operation, also after a second
-command that failed; `doctor` reports the item as interrupted, and `remove`
-deletes the files of both records. `update` completes an interrupted item also
-when its source did not change: the block of its source has a `complete` line
-for it, and in a terminal without `--yes` that source is asked about as for any
-other change (§2.2). A path of a `pending` record that the command that
-completes the operation does not plan is a stale recorded path: deleted when it
-matches its `pending` or `files` hash, kept and still recorded when modified.
-Before the first write of a run, `add` and `update` (also `update --dry-run`)
-check the `files` and `pending` records of every item in the lockfile of the
-scope, also of items that the run does not select. A recorded path outside the
-layout of its item (§2.3) fails the command with exit code 1, and no file and no
-lockfile is written or deleted. `doctor` uses the path checks of §2.4. Step (4)
-saves promotion with the completed install records. During `update`, removing
-items gone from the source and reconciling vanished bundles and dependencies can
-require later saves. If the process stops after (4) and before those saves, the
-promoted items have no pending record for `doctor` to report. Two upskill
-processes that change one scope at the same time are not supported. `add`,
-`update` and `remove` (not `update --dry-run`, not `doctor`, not a `remove` that
-fails on an unknown name, not a `remove` that is refused because a removed file
-overlaps the source directory of another installed item or because the recorded
-local source of an item that stays installed exists and cannot be read, not an
-`add` or an `update` that is refused for a source item that overlaps an output
-path of the run or that contains a recorded file that the check of §2.1 or §2.2
-compares, for a conflict with another source (only `add`, because `update` does
-not refuse it), for two items with one installed name, or for an installed name
-that is empty, `.` or `..` or that has a path separator, and not an `update`
-whose first source is a directory that resolves to no item and no bundle file
-while the lockfile records items from it) adopt a `schema: 1` lockfile: they
-keep the old bytes as `.upskill-lock.json.v1` (an existing
-`.upskill-lock.json.v1` is kept and not replaced), record the content hash of
-each existing regular file in the item's current project-layout plan for each
-client, save `schema: 3`, and print the adopted paths to stderr. Adoption uses
-the recorded source folder when available. It records only the legacy
-entrypoints when the source is missing, unreadable, or has not been fetched, the
-item is missing from the source, the name does not identify a unique item, or
-planning that item fails. Files beside those outputs stay unrecorded unless the
-plan includes them. For `add --exclude`, the adoption is computed in memory and
-saved with the pending journal if needed, or with the final lockfile save.
-Before that first save, `add` backs up the old lockfile.
+save, `add` deletes the files moved aside for exclusions. With `--exclude`, the
+hand-shake files are written before this save; plugins and MCP servers follow
+it, and a second save records them. If the command fails or is stopped between
+(2) and (4), the lockfile keeps the `pending` records: a file that matches a
+`pending` or `files` hash is owned, so running the same command again, without
+`--force`, completes the operation, also after a second command that failed;
+`doctor` reports the item as interrupted, and `remove` deletes the files of both
+records. `update` completes an interrupted item also when its source did not
+change: the block of its source has a `complete` line for it, and in a terminal
+without `--yes` that source is asked about as for any other change (§2.2). A
+path of a `pending` record that the command that completes the operation does
+not plan is a stale recorded path: deleted when it matches its `pending` or
+`files` hash, kept and still recorded when modified. Before the first write of a
+run, `add` and `update` (also `update --dry-run`) check the `files` and
+`pending` records of every item in the lockfile of the scope, also of items that
+the run does not select. A recorded path outside the layout of its item (§2.3)
+fails the command with exit code 1, and no file and no lockfile is written or
+deleted. `doctor` uses the path checks of §2.4. Step (4) saves promotion with
+the completed install records. During `update`, removing items gone from the
+source and reconciling vanished bundles and dependencies can require later
+saves. If the process stops after (4) and before those saves, the promoted items
+have no pending record for `doctor` to report. Two upskill processes that change
+one scope at the same time are not supported. `add`, `update` and `remove` (not
+`update --dry-run`, not `doctor`, not a `remove` that fails on an unknown name,
+not a `remove` that is refused because a removed file overlaps the source
+directory of another installed item or because the recorded local source of an
+item that stays installed exists and cannot be read, not an `add` or an `update`
+that is refused for a source item that overlaps an output path of the run or
+that contains a recorded file that the check of §2.1 or §2.2 compares, for a
+conflict with another source (only `add`, because `update` does not refuse it),
+for two items with one installed name, or for an installed name that is empty,
+`.` or `..` or that has a path separator, and not an `update` whose first source
+is a directory that resolves to no item and no bundle file while the lockfile
+records items from it) adopt a `schema: 1` lockfile: they keep the old bytes as
+`.upskill-lock.json.v1` (an existing `.upskill-lock.json.v1` is kept and not
+replaced), record the content hash of each existing regular file in the item's
+current project-layout plan for each client, save `schema: 3`, and print the
+adopted paths to stderr. Adoption uses the recorded source folder when
+available. It records only the legacy entrypoints when the source is missing,
+unreadable, or has not been fetched, the item is missing from the source, the
+name does not identify a unique item, or planning that item fails. Files beside
+those outputs stay unrecorded unless the plan includes them. For
+`add --exclude`, the adoption is computed in memory and saved with the pending
+journal if needed, or else before the first excluded file is moved. Before that
+first save, `add` backs up the old lockfile.
 
 Two possible locations:
 

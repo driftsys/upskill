@@ -25,7 +25,7 @@ use super::output::{
     released_resource_base_path, resource_base_path,
 };
 use super::owned::{
-    FileState, Schema1Adoption, adopt_schema1_in_memory, classify, item_clients,
+    FileState, Schema1Adoption, adopt_schema1_in_memory, classify, is_safe_name, item_clients,
     save_schema1_adoption, walk_regular_files, walk_regular_files_with_errors,
 };
 use super::prepared::prepare_update_install;
@@ -142,6 +142,7 @@ pub fn remove(at: &ScopeRoot, filter: RemoveFilter, force: bool) -> Result<Remov
         }
     }
 
+    recover_excluded_files(target, &lock)?;
     remove_items(at, lock, filter, &to_remove, force)
 }
 
@@ -215,16 +216,8 @@ impl ExcludedFiles {
         }
         let full = target.join(&rel);
         let result: Result<()> = (|| {
-            let (file, temporary) = tempfile::Builder::new()
-                .prefix(".upskill-excluded-")
-                .suffix(".tmp")
-                .tempfile_in(full.parent().context("missing parent directory")?)?
-                .keep()?;
-            drop(file);
-            if let Err(err) = fs::rename(&full, &temporary) {
-                let _ = fs::remove_file(temporary);
-                return Err(err.into());
-            }
+            let temporary = excluded_path(&full).context("missing file name")?;
+            fs::rename(&full, &temporary)?;
             self.moved.insert(rel, temporary);
             Ok(())
         })();
@@ -283,6 +276,53 @@ impl ExcludedFiles {
         }
         warnings
     }
+}
+
+/// The temporary name of an excluded file, in the directory of that file.
+/// It depends only on the file name, so that [`recover_excluded_files`] can
+/// find the file again after the process that moved it was killed.
+fn excluded_path(full: &Path) -> Option<PathBuf> {
+    let name = full.file_name()?;
+    let hash = super::hash::sha256_hex(name.as_encoded_bytes());
+    Some(full.with_file_name(format!(".upskill-excluded-{}.tmp", &hash[..16])))
+}
+
+/// Undo the exclusion moves of a process that stopped before the final save.
+/// A recorded file that is absent is renamed back from its temporary name
+/// when the content of the temporary file matches the record. The caller has
+/// checked the recorded paths (see `check_lockfile_records`).
+pub(super) fn recover_excluded_files(target: &Path, lock: &Lockfile) -> Result<()> {
+    for item in &lock.items {
+        for file in item.files.iter().chain(&item.pending) {
+            let Some(rel) = deletable(&file.path) else {
+                continue;
+            };
+            let full = target.join(&rel);
+            let Some(temporary) = excluded_path(&full) else {
+                continue;
+            };
+            let absent = |path: &Path| {
+                fs::symlink_metadata(path)
+                    .is_err_and(|err| err.kind() == std::io::ErrorKind::NotFound)
+            };
+            if !absent(&full) || absent(&temporary) {
+                continue;
+            }
+            check_no_item_symlink_above(target, &rel)?;
+            let matches = fs::symlink_metadata(&temporary).is_ok_and(|meta| meta.is_file())
+                && super::owned::matches_recorded(
+                    &fs::read(&temporary)
+                        .with_context(|| format!("read {}", temporary.display()))?,
+                    &[file.sha256.as_str()],
+                );
+            if matches {
+                fs::rename(&temporary, &full).with_context(|| {
+                    format!("restore {} from {}", full.display(), temporary.display())
+                })?;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The part of `remove` that runs once the items are selected: check, adopt
@@ -560,7 +600,7 @@ fn plan_removal(
     Ok(plan)
 }
 
-fn recorded_file_paths(lock: &Lockfile) -> BTreeSet<PathBuf> {
+pub(super) fn recorded_file_paths(lock: &Lockfile) -> BTreeSet<PathBuf> {
     lock.items
         .iter()
         .flat_map(|item| item.files.iter().chain(&item.pending))
@@ -593,7 +633,7 @@ fn recorded_output_dirs(item: &LockedItem) -> BTreeSet<PathBuf> {
     dirs
 }
 
-fn temporary_files(
+pub(super) fn temporary_files(
     target: &Path,
     dirs: impl IntoIterator<Item = PathBuf>,
     recorded: &BTreeSet<PathBuf>,
@@ -1017,7 +1057,8 @@ fn closure_source_kinds(
 ///   states of paths recorded only in `pending`. An interrupted new item
 ///   gets its pending file findings here. Rerun the same command to complete it.
 /// - **leftover files** (advisory) — unrecorded stage and exclusion temporary
-///   files in recorded output directories.
+///   files in recorded output directories and in the output directories of
+///   the recorded exclude names.
 /// - **earlier layout** — for the global scope only: recorded entry files
 ///   and resources at the earlier Copilot paths, or existing earlier outputs
 ///   inferred for an item with no file records. `upskill update --global`
@@ -1050,7 +1091,21 @@ pub fn doctor(at: &ScopeRoot) -> Result<DoctorReport> {
     let lock = crate::lockfile::Lockfile::load(target)?;
     let mut report = DoctorReport::default();
     let recorded = recorded_file_paths(&lock);
-    let dirs: BTreeSet<_> = lock.items.iter().flat_map(recorded_output_dirs).collect();
+    let mut dirs: BTreeSet<_> = lock.items.iter().flat_map(recorded_output_dirs).collect();
+    // A stopped or failed exclusion cleanup leaves files of an item that the
+    // lockfile no longer records.
+    for name in lock.excludes.iter().filter(|name| is_safe_name(name)) {
+        for kind in [ItemKind::Rule, ItemKind::Skill, ItemKind::Agent] {
+            for client in ALL_CLIENTS {
+                dirs.insert(resource_base_path(at.scope, kind, client, name));
+                dirs.extend(
+                    output_path(at.scope, kind, client, name)
+                        .parent()
+                        .map(Path::to_path_buf),
+                );
+            }
+        }
+    }
     report.leftover_files = temporary_files(target, dirs, &recorded);
     let earlier_files = if at.scope == Scope::Global {
         scan_earlier_global_files(target, &mut report.unreadable_earlier_layout)

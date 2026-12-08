@@ -190,12 +190,13 @@ array and MCP servers to the `mcp` map of the scope's config. In opencode 2.1.4,
 `plugins` array in both scopes. In the global scope upskill also writes, for
 each rule that is installed for opencode, the absolute path of the rule's
 generated file (`<home>/.agents/rules/<name>/RULE.md`) to its `instructions`
-array, because opencode expands no `**` glob there; `remove` deletes the entry,
-`update` writes the entries of the rules it installs and deletes those of rules
-that left the source, `add` and `update` delete the entry of a rule that the
-lockfile records for other clients than opencode (`remove` keeps it), and
-`doctor` reports a missing entry, such a stale entry, and an entry of the same
-form for a name that the lockfile does not record, which upskill keeps
+array, because opencode expands no `**` glob there; `remove` and `add --exclude`
+delete the entry of a rule that they remove, `update` writes the entries of the
+rules it installs and deletes those of rules that left the source, `add` and
+`update` delete the entry of a rule that the lockfile records for other clients
+than opencode (`remove` keeps it), and `doctor` reports a missing entry, such a
+stale entry, and an entry of the same form for a name that the lockfile does not
+record, which upskill keeps
 ([ADR-0008](docs/adr/0008-plugin-install-shellout.md), issue #581).
 
 Without a scope flag, `add` stops outside a git repo (exit 2); `update`,

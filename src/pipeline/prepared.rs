@@ -1373,6 +1373,8 @@ impl PreparedInstall {
         interrupted: &dyn Fn() -> bool,
     ) -> Result<InstallReport> {
         let mut lock = Lockfile::load(target)?;
+        apply::check_lockfile_records(target, &lock)?;
+        super::lifecycle::recover_excluded_files(target, &lock)?;
         let mut adoption_saved = own_excludes.is_empty();
         let adopted = if adoption_saved {
             owned::adopt_schema1(target, &mut lock, |label| self.adoption_source_root(label))?
@@ -1493,21 +1495,11 @@ impl PreparedInstall {
             .map(|c| (c.kind, c.name.clone()))
             .collect();
 
-        if options.kinds.is_empty() {
-            // -- Plugin installation (ADR-0008) --
-            // -- restricted to the plugin selection (#743) --
-            report.plugin_results =
-                install_plugins_from_bundles(&report.bundles, plugin_scope, target, &|bundle| {
-                    options.plugin_selection_for(bundle).clone()
-                });
-
-            // -- MCP server configuration (ADR-0010), restricted to the selection --
-            report.mcp_results = install_mcps_from_bundles(
-                &report.bundles,
-                plugin_scope,
-                target,
-                &options.selection,
-            );
+        // With exclusions, plugins and MCP servers wait until the removal is
+        // saved, so a failed removal leaves no unrecorded client change.
+        let excluding = !commit.own_excludes.is_empty();
+        if options.kinds.is_empty() && !excluding {
+            install_bundle_extras(&mut report, &options, plugin_scope, target);
         }
 
         // `required_by` of every entry, also of a skipped or kept item, gets
@@ -1570,34 +1562,7 @@ impl PreparedInstall {
         for record in bundle_records {
             lock.upsert_bundle(record);
         }
-        // Record installed and warn-skipped plugins in the lockfile so that
-        // `doctor` can surface skipped ones and verify installed ones.
-        record_plugin_results(&mut lock, &report.plugin_results, plugin_scope);
-        // Record configured and warn-skipped MCP servers in the lockfile.
-        for mr in &report.mcp_results {
-            use crate::lockfile::McpInstallStatus;
-            use crate::plugin::PluginOutcome;
-
-            let status = match &mr.outcome {
-                PluginOutcome::Success => McpInstallStatus::Installed,
-                PluginOutcome::CliNotFound => McpInstallStatus::Skipped,
-                // ManualInstructions and UnsupportedVersion are unused for
-                // MCP; Failed is transient.
-                PluginOutcome::ManualInstructions
-                | PluginOutcome::UnsupportedVersion { .. }
-                | PluginOutcome::Failed { .. } => continue,
-            };
-            lock.upsert_mcp(crate::lockfile::LockedMcp {
-                name: mr.name.clone(),
-                client: mr.client.clone(),
-                scope: match plugin_scope {
-                    PluginScope::Project => Some("project".into()),
-                    PluginScope::User => Some("user".into()),
-                },
-                bundle: mr.bundle.clone(),
-                status,
-            });
-        }
+        record_bundle_extras(&mut lock, &report, plugin_scope);
         // A conflicting opencode rule was skipped and gets no entry.
         let written: BTreeSet<_> = opencode_rules
             .into_iter()
@@ -1610,12 +1575,16 @@ impl PreparedInstall {
             .collect();
         let mut staged = super::lifecycle::ExcludedFiles::default();
         let finalized = (|| {
-            let mut sync_before_save = false;
-            if !commit.own_excludes.is_empty() {
+            if excluding {
                 anyhow::ensure!(
                     !(commit.interrupted)(),
                     "interrupted before applying exclusions"
                 );
+                // The records of a schema-1 lockfile exist only in memory.
+                // Save them first: recovery after a kill needs them.
+                if Lockfile::load(target)?.needs_adoption() {
+                    (commit.save_lock)(&lock_before)?;
+                }
                 // Use the ownership records after applying the plan so a file
                 // transferred to another item is no longer an exclusion target.
                 super::lifecycle::stage_excluded_files(
@@ -1640,16 +1609,13 @@ impl PreparedInstall {
                 // Keep required_by links to the removed items so doctor can
                 // identify their orphaned dependencies.
                 lock.items.retain(|item| {
-                    let removed = report
+                    !report
                         .removed_excluded
-                        .contains(&(item.kind, item.name.clone()));
-                    sync_before_save |=
-                        removed && item.is_opencode_rule() && plugin_scope == PluginScope::User;
-                    !removed
+                        .contains(&(item.kind, item.name.clone()))
                 });
             }
             let mut save_final = || {
-                if !commit.own_excludes.is_empty() {
+                if excluding {
                     anyhow::ensure!(
                         !(commit.interrupted)(),
                         "interrupted before saving exclusions"
@@ -1657,20 +1623,28 @@ impl PreparedInstall {
                 }
                 (commit.save_lock)(&lock)
             };
-            if sync_before_save {
-                let dropped = dropped_opencode_rules(&lock_before, &lock, Some(target));
-                crate::ancillary::commit_with_opencode_global_rules(
-                    target, &written, &dropped, save_final,
-                )?;
-            } else {
-                save_final()?;
+            if !excluding {
+                return save_final();
             }
-            Ok(sync_before_save)
+            // A hand-shake write that fails after the save would report a
+            // failed command although the removal is recorded. In the project
+            // scope, the files written before a failure stay.
+            match plugin_scope {
+                PluginScope::Project => {
+                    ensure_project_handshake(target, installs_rules(&rule_names, &lock))?;
+                    save_final()
+                }
+                PluginScope::User => {
+                    let dropped = dropped_opencode_rules(&lock_before, &lock, Some(target));
+                    crate::ancillary::commit_with_opencode_global_rules(
+                        target, &written, &dropped, save_final,
+                    )
+                }
+            }
         })();
-        let opencode_synced = match finalized {
-            Ok(synced) => synced,
-            Err(error) => return Err(staged.restore(target, error)),
-        };
+        if let Err(error) = finalized {
+            return Err(staged.restore(target, error));
+        }
         report.exclusion_cleanup_warnings = staged.finish(target);
         // An empty-file plan can succeed without creating a lockfile entry.
         // Only persisted entries with files confirm a rename replacement.
@@ -1681,29 +1655,23 @@ impl PreparedInstall {
             .map(|item| (item.kind, item.name.clone()))
             .collect();
 
+        if excluding {
+            if options.kinds.is_empty() {
+                install_bundle_extras(&mut report, &options, plugin_scope, target);
+                if !report.plugin_results.is_empty() || !report.mcp_results.is_empty() {
+                    record_bundle_extras(&mut lock, &report, plugin_scope);
+                    (commit.save_lock)(&lock)?;
+                }
+            }
+            return Ok(report);
+        }
+
         // A rule that the run skipped and that had no entry is not installed
         // and registers no rule location (#494).
         let has_rules = installs_rules(&rule_names, &lock);
         match plugin_scope {
-            PluginScope::Project => {
-                // Per ADR-0003 / format-spec §7.5: ensure the Claude Code
-                // bridge file exists at the consumer-project root. Created
-                // once with `@AGENTS.md` content, never overwritten —
-                // protects user customisations.
-                crate::ancillary::ensure_claude_bridge(target)?;
-                // Per ADR-0003 / format-spec §7.5: when the install includes
-                // a rule, register the opencode.json `instructions[]` glob so
-                // opencode picks up generated rules under `.agents/rules/`.
-                // Idempotent; preserves other keys.
-                crate::ancillary::ensure_opencode_rules_registered(target, has_rules)?;
-                // Per ADR-0003: when the install includes a rule, register
-                // `.github/instructions`, the Copilot rule path of the project
-                // scope, in `.vscode/settings.json`'s
-                // `chat.instructionsFilesLocations`, where VS Code Copilot
-                // picks up the generated `<name>.instructions.md` files.
-                crate::ancillary::ensure_vscode_instructions_registered(target, has_rules)?;
-            }
-            PluginScope::User if !opencode_synced => {
+            PluginScope::Project => ensure_project_handshake(target, has_rules)?,
+            PluginScope::User => {
                 // The global scope writes no `CLAUDE.md` and no
                 // `.vscode/settings.json` (#518): Claude Code reads
                 // `~/.claude/rules` and Copilot CLI reads
@@ -1717,10 +1685,78 @@ impl PreparedInstall {
                 let dropped = dropped_opencode_rules(&lock_before, &lock, Some(target));
                 crate::ancillary::sync_opencode_global_rules(target, &written, &dropped)?;
             }
-            PluginScope::User => {}
         }
 
         Ok(report)
+    }
+}
+
+/// Write the hand-shake files of the project scope.
+fn ensure_project_handshake(target: &Path, has_rules: bool) -> Result<()> {
+    // Per ADR-0003 / format-spec §7.5: ensure the Claude Code
+    // bridge file exists at the consumer-project root. Created
+    // once with `@AGENTS.md` content, never overwritten —
+    // protects user customisations.
+    crate::ancillary::ensure_claude_bridge(target)?;
+    // Per ADR-0003 / format-spec §7.5: when the install includes
+    // a rule, register the opencode.json `instructions[]` glob so
+    // opencode picks up generated rules under `.agents/rules/`.
+    // Idempotent; preserves other keys.
+    crate::ancillary::ensure_opencode_rules_registered(target, has_rules)?;
+    // Per ADR-0003: when the install includes a rule, register
+    // `.github/instructions`, the Copilot rule path of the project
+    // scope, in `.vscode/settings.json`'s
+    // `chat.instructionsFilesLocations`, where VS Code Copilot
+    // picks up the generated `<name>.instructions.md` files.
+    crate::ancillary::ensure_vscode_instructions_registered(target, has_rules)?;
+    Ok(())
+}
+
+/// Install the plugins (ADR-0008) and the MCP servers (ADR-0010) of the
+/// resolved bundles, each restricted to its selection (#743).
+fn install_bundle_extras(
+    report: &mut InstallReport,
+    options: &AddOptions,
+    plugin_scope: PluginScope,
+    target: &Path,
+) {
+    report.plugin_results =
+        install_plugins_from_bundles(&report.bundles, plugin_scope, target, &|bundle| {
+            options.plugin_selection_for(bundle).clone()
+        });
+    report.mcp_results =
+        install_mcps_from_bundles(&report.bundles, plugin_scope, target, &options.selection);
+}
+
+/// Record the results of [`install_bundle_extras`] in `lock`.
+fn record_bundle_extras(lock: &mut Lockfile, report: &InstallReport, plugin_scope: PluginScope) {
+    // Record installed and warn-skipped plugins in the lockfile so that
+    // `doctor` can surface skipped ones and verify installed ones.
+    record_plugin_results(lock, &report.plugin_results, plugin_scope);
+    // Record configured and warn-skipped MCP servers in the lockfile.
+    for mr in &report.mcp_results {
+        use crate::lockfile::McpInstallStatus;
+        use crate::plugin::PluginOutcome;
+
+        let status = match &mr.outcome {
+            PluginOutcome::Success => McpInstallStatus::Installed,
+            PluginOutcome::CliNotFound => McpInstallStatus::Skipped,
+            // ManualInstructions and UnsupportedVersion are unused for
+            // MCP; Failed is transient.
+            PluginOutcome::ManualInstructions
+            | PluginOutcome::UnsupportedVersion { .. }
+            | PluginOutcome::Failed { .. } => continue,
+        };
+        lock.upsert_mcp(crate::lockfile::LockedMcp {
+            name: mr.name.clone(),
+            client: mr.client.clone(),
+            scope: match plugin_scope {
+                PluginScope::Project => Some("project".into()),
+                PluginScope::User => Some("user".into()),
+            },
+            bundle: mr.bundle.clone(),
+            status,
+        });
     }
 }
 

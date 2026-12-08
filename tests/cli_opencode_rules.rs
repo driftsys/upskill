@@ -201,6 +201,8 @@ fn global_add_restores_the_config_if_the_final_exclusion_save_fails() {
     let lock_path = env.home.join(".upskill-lock.json");
     let lock_before = fs::read(&lock_path).unwrap();
     let config_before = fs::read(env.config()).unwrap();
+    let linked = env.home.join("dotfile.json");
+    fs::hard_link(env.config(), &linked).unwrap();
     fs::create_dir(lock_path.with_extension("json.tmp")).unwrap();
 
     env.run(
@@ -220,6 +222,36 @@ fn global_add_restores_the_config_if_the_final_exclusion_save_fails() {
     assert_eq!(fs::read(&lock_path).unwrap(), lock_before);
     assert_eq!(fs::read(env.config()).unwrap(), config_before);
     assert!(Path::new(&env.entry("rule-b")).is_file());
+    // The rollback keeps the file, so a hard link to it still matches.
+    fs::write(&linked, "{}").unwrap();
+    assert_eq!(fs::read(env.config()).unwrap(), b"{}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_failed_global_exclusion_keeps_a_dangling_config_link() {
+    let env = Env::new();
+    let source = env.source.to_str().unwrap();
+    let config = env.config();
+    let missing = env.home.join("not-mounted/opencode.json");
+    fs::create_dir_all(config.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(&missing, &config).unwrap();
+    let args = [
+        "add",
+        source,
+        "--exclude",
+        "rule-b",
+        "--opencode",
+        "--global",
+    ];
+
+    env.run(&args, None).failure();
+    assert_eq!(fs::read_link(&config).unwrap(), missing);
+
+    fs::create_dir(missing.parent().unwrap()).unwrap();
+    env.run(&args, None).success();
+    assert!(missing.is_file());
+    assert_eq!(fs::read_link(&config).unwrap(), missing);
 }
 
 #[test]
@@ -1108,4 +1140,83 @@ fn remove_keeps_a_stale_entry_of_another_rule() {
         instructions_of(&env),
         serde_json::json!([env.entry("rule-a")])
     );
+}
+
+#[test]
+fn a_malformed_global_config_restores_an_excluded_rule_of_another_client() {
+    let env = Env::new();
+    let source = env.source.to_str().unwrap();
+    env.run(&["add", source, "rule-b", "--claude", "--global"], None)
+        .success();
+    let rule = env.home.join(".claude/rules/rule-b.md");
+    let before = fs::read(&rule).unwrap();
+    let config = env.config();
+    fs::create_dir_all(config.parent().unwrap()).unwrap();
+    fs::write(&config, "not json").unwrap();
+
+    env.run(
+        &[
+            "add",
+            source,
+            "rule-a",
+            "--exclude",
+            "rule-b",
+            "--opencode",
+            "--global",
+        ],
+        None,
+    )
+    .failure()
+    .stderr(predicates::str::contains("opencode.json"));
+
+    assert_eq!(fs::read(&config).unwrap(), b"not json");
+    let lock = read_json(&env.home.join(".upskill-lock.json"));
+    assert!(
+        lock["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["name"] == "rule-b"),
+        "{lock:#}"
+    );
+    assert_eq!(fs::read(&rule).unwrap(), before);
+}
+
+/// The rollback deletes the config that the run created: the file, or the
+/// target of a link that the user made.
+#[test]
+fn a_failed_exclusion_save_deletes_the_config_that_it_created() {
+    let linked: &[bool] = if cfg!(unix) { &[false, true] } else { &[false] };
+    for &linked in linked {
+        let env = Env::new();
+        env.add_global(None);
+        let source = env.source.to_str().unwrap();
+        let config = env.config();
+        fs::remove_file(&config).unwrap();
+        let target = env.home.join("dotfiles/opencode.json");
+        fs::create_dir(target.parent().unwrap()).unwrap();
+        #[cfg(unix)]
+        if linked {
+            std::os::unix::fs::symlink(&target, &config).unwrap();
+        }
+        fs::create_dir(env.home.join(".upskill-lock.json.tmp")).unwrap();
+
+        env.run(
+            &[
+                "add",
+                source,
+                "rule-a",
+                "--exclude",
+                "rule-b",
+                "--opencode",
+                "--global",
+            ],
+            None,
+        )
+        .failure()
+        .stderr(predicates::str::contains(".upskill-lock.json.tmp"));
+
+        assert!(!config.exists() && !target.exists());
+        assert_eq!(fs::symlink_metadata(&config).is_ok(), linked);
+    }
 }
