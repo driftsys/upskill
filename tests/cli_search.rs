@@ -164,7 +164,7 @@ fn search_reads_the_registries_of_an_old_yaml_config_with_a_note() {
         .assert()
         .stderr(
             is_match(
-                r"note: reading \S*\.upskill/config\.yaml; .* converts it to \S*upskill\.toml",
+                r"note: reading \S*\.upskill[/\\]config\.yaml; .* converts it to \S*upskill\.toml",
             )
             .unwrap(),
         )
@@ -178,7 +178,7 @@ fn search_reads_the_registries_of_an_old_yaml_config_with_a_note() {
         .current_dir(cwd.path())
         .args(["search", "rust", "--registry", "mine"])
         .assert()
-        .stderr(is_match(r"warning: \S*\.upskill/config\.yaml is no longer read; move its keys to \S*upskill\.toml").unwrap())
+        .stderr(is_match(r"warning: \S*\.upskill[/\\]config\.yaml is no longer read; move its keys to \S*upskill\.toml").unwrap())
         .stderr(contains("registry 'mine' not found"));
 }
 
@@ -198,7 +198,7 @@ fn index_reads_the_registries_of_an_old_global_yaml_config() {
         .assert()
         .stderr(
             is_match(
-                r"note: reading \S*upskill/config\.yaml; .* converts it to \S*upskill/config\.toml",
+                r"note: reading \S*upskill[/\\]config\.yaml; .* converts it to \S*upskill[/\\]config\.toml",
             )
             .unwrap(),
         )
