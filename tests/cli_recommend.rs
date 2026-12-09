@@ -950,3 +950,29 @@ fn doctor_json_keys_follow_the_documented_order() {
         serde_json::json!(["cursor"])
     );
 }
+
+/// An unreadable global lockfile skips the bundle check with a note (#742).
+/// Without `--project`, the check of the global scope fails first.
+#[test]
+fn doctor_notes_an_unreadable_global_lockfile() {
+    let e = env();
+    write_manifest(&e.repo, BUNDLE_MANIFEST);
+    fs::write(e.home.join(".upskill-lock.json"), "{ not json").unwrap();
+    let out = doctor(&e, &e.repo, &["--project"]);
+    assert!(out.status.success());
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let note = stdout
+        .lines()
+        .find(|line| line.contains("recommended bundles of"))
+        .unwrap_or_else(|| panic!("{stdout}"));
+    assert!(
+        note.contains("not checked") && note.contains(".upskill-lock.json"),
+        "{stdout}"
+    );
+    assert!(!stdout.contains(BUNDLE_COMMAND), "{stdout}");
+
+    let out = doctor(&e, &e.repo, &["--project", "--json"]);
+    let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let error = json["manifest"]["lockfile_error"].as_str().unwrap();
+    assert!(error.contains(".upskill-lock.json"), "{error}");
+}

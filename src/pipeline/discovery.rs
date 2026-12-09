@@ -270,9 +270,11 @@ pub(crate) fn normalize_lexically(path: &Path) -> PathBuf {
 
 /// Quote `word` for a POSIX shell with single quotes when it holds a
 /// character other than a letter, a digit or one of `_-./:@%+=,~` (on
-/// Windows also `\\`, the path separator).
+/// Windows also `\\`, the path separator), or when it starts with `~`, which
+/// the shell would expand to a home directory.
 pub(crate) fn shell_quote(word: &str) -> String {
     let plain = !word.is_empty()
+        && !word.starts_with('~')
         && word.chars().all(|c| {
             c.is_ascii_alphanumeric() || "_-./:@%+=,~".contains(c) || (cfg!(windows) && c == '\\')
         });
@@ -874,6 +876,23 @@ fn is_entrypoint(fname: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn shell_quote_quotes_a_leading_tilde() {
+        for word in ["~", "~/skills", "~user"] {
+            let quoted = super::shell_quote(word);
+            assert_eq!(quoted, format!("'{word}'"));
+            #[cfg(unix)]
+            {
+                let out = std::process::Command::new("sh")
+                    .args(["-c", &format!("printf %s {quoted}")])
+                    .output()
+                    .unwrap();
+                assert_eq!(String::from_utf8_lossy(&out.stdout), word);
+            }
+        }
+        assert_eq!(super::shell_quote("a~b"), "a~b");
+    }
+
     use super::*;
 
     #[test]

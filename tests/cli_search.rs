@@ -147,3 +147,23 @@ fn search_unreachable_registry_exits_one() {
         .code(1)
         .stderr(contains("error:"));
 }
+
+/// An old YAML config file is read with a note, and not converted (#740).
+#[test]
+fn search_reads_the_registries_of_an_old_yaml_config_with_a_note() {
+    let cwd = tempdir().expect("must create temp dir");
+    let home = cwd.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    let old = cwd.path().join(".upskill/config.yaml");
+    fs::create_dir_all(old.parent().unwrap()).unwrap();
+    fs::write(&old, "registries:\n  - name: mine\n    source: ./missing\n").unwrap();
+
+    common::upskill_cmd(&home)
+        .current_dir(cwd.path())
+        .args(["search", "rust", "--registry", "mine"])
+        .assert()
+        .stderr(contains("note: reading").and(contains("config.yaml")))
+        .stderr(contains("registry 'mine' not found").not());
+    assert!(old.exists());
+    assert!(!cwd.path().join("upskill.toml").exists());
+}

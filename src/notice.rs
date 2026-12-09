@@ -45,7 +45,10 @@
 //! applies that state of a root on save: the plugin check fields come from the
 //! later check, `reported` from the saving run. A saving run whose state lacks
 //! the root removes the root's entry, which can erase the entry that another
-//! run just wrote; the next run recomputes it.
+//! run just wrote; the next run recomputes it. Between two notice runs that
+//! continue without the run lock, the `reported` of one run can replace or
+//! erase the `reported` of the other, so a recommendation line can be printed
+//! a second time, or be left out once (#741).
 //!
 //! Besides the per-root checks, a run looks up the latest upskill release (see
 //! [`refresh_release`]): one `git ls-remote --tags` of the upskill repository

@@ -323,6 +323,27 @@ fn terminal_update_reports_an_unreachable_source_once_before_the_question() {
     );
 }
 
+/// The skip line is printed once also when a later source fails: the error
+/// path does not print it again (#730).
+#[test]
+fn terminal_update_that_fails_after_a_skip_prints_the_skip_line_once() {
+    let (tmp, home) = two_sources(&["--claude"]);
+    let unreachable = label(tmp.path(), "two");
+    fs::remove_dir_all(tmp.path().join("b")).unwrap();
+    // Source `a` still exists but holds no item, so it fails later.
+    fs::remove_dir_all(tmp.path().join("a")).unwrap();
+    fs::create_dir_all(tmp.path().join("a")).unwrap();
+
+    let result = common::update_in_terminal_merged(tmp.path(), &home, &["--project"], "y\n");
+
+    assert_eq!(result["returncode"], 1, "{result}");
+    let output = stdout(&result);
+    let skip = format!("source `{unreachable}` could not be fetched and was skipped");
+    assert_eq!(output.matches(&skip).count(), 1, "{output}");
+    let error = output.find("resolved to no items").expect("missing error");
+    assert!(output.find(&skip).unwrap() < error, "{output}");
+}
+
 #[test]
 fn a_source_without_a_change_asks_nothing() {
     let (tmp, home) = two_sources(&["--claude"]);

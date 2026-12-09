@@ -2426,6 +2426,9 @@ struct DoctorManifest {
     /// character, such as `recommend.bundles[0]`.
     invalid_entries: Vec<String>,
     missing: Vec<upskill::recommend::Missing>,
+    /// The read error of the global lockfile, which skips the check of the
+    /// recommended bundles (#742).
+    lockfile_error: Option<String>,
 }
 
 /// What `doctor` reports about the global `config.toml`.
@@ -2472,10 +2475,15 @@ fn doctor_manifest() -> anyhow::Result<Option<DoctorManifest>> {
     let unknown_plugin_clients = upskill::manifest::manifest_unknown_plugin_clients(&text);
     let global_root = scope_root(Scope::Global).ok().map(|at| at.root);
     let config = config::load_config(global_root.as_deref(), Some(&root))?;
-    let lock = global_root
+    let loaded = global_root
         .as_deref()
-        .and_then(|global| upskill::lockfile::Lockfile::load(global).ok());
-    let mut missing = if global_root.is_some() && lock.is_none() {
+        .map(upskill::lockfile::Lockfile::load)
+        .transpose();
+    let (lock, lockfile_error) = match loaded {
+        Ok(lock) => (lock, None),
+        Err(err) => (None, Some(format!("{err:#}"))),
+    };
+    let mut missing = if lockfile_error.is_some() {
         Vec::new()
     } else {
         missing_bundles(&manifest.recommend, lock.as_ref())
@@ -2504,6 +2512,7 @@ fn doctor_manifest() -> anyhow::Result<Option<DoctorManifest>> {
         unknown_plugin_clients,
         invalid_entries: upskill::recommend::invalid_entries(&manifest.recommend),
         missing,
+        lockfile_error,
     }))
 }
 
@@ -2519,8 +2528,16 @@ fn print_doctor_manifest(manifest: Option<&DoctorManifest>, config: &DoctorConfi
             || !m.unknown_plugin_clients.is_empty()
             || !m.invalid_entries.is_empty()
             || !m.missing.is_empty()
+            || m.lockfile_error.is_some()
         {
             println!();
+        }
+        if let Some(error) = &m.lockfile_error {
+            println!(
+                "{} the recommended bundles of {} were not checked: {error}",
+                style::dim("note:"),
+                m.path.display()
+            );
         }
         for key in &m.unknown_keys {
             println!(
@@ -2633,6 +2650,8 @@ struct ManifestJson<'a> {
     unknown_plugin_clients: Vec<UnknownPluginClientJson<'a>>,
     invalid_entries: &'a [String],
     missing_recommendations: Vec<MissingJson<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    lockfile_error: Option<&'a str>,
 }
 
 #[derive(serde::Serialize)]
@@ -2675,6 +2694,7 @@ fn print_doctor_json(
                     command: &i.command,
                 })
                 .collect(),
+            lockfile_error: m.lockfile_error.as_deref(),
         }),
         config_unknown_keys: &config.unknown_keys,
         config_unknown_clients: &config.unknown_clients,
@@ -3576,8 +3596,29 @@ fn print_scaffold_report(report: &ScaffoldReport) {
     println!("edit the file and replace the TODO body before publishing.");
 }
 
+/// The configuration of `search` and `index`. These commands convert no
+/// file: an old YAML config file whose replacement does not exist is read in
+/// its place, with a note that names it (#740).
+fn load_registry_config() -> anyhow::Result<config::Config> {
+    let home = home_dir();
+    let project_root = Some(std::path::Path::new("."));
+    let pending = config::migrate::migrate_yaml_configs(home.as_deref(), project_root, true)?;
+    if !style::is_quiet() {
+        for migration in &pending {
+            if let config::migrate::Migration::WouldMigrate { from, to } = migration {
+                eprintln!(
+                    "note: reading {}; `upskill add` or `upskill update` converts it to {}",
+                    from.display(),
+                    to.display()
+                );
+            }
+        }
+    }
+    config::migrate::load_config_previewing(home.as_deref(), project_root)
+}
+
 fn run_search(query: &str, limit: usize, registry: Option<&str>, kind: Option<&str>) -> i32 {
-    let cfg = match config::load_config(home_dir().as_deref(), Some(std::path::Path::new("."))) {
+    let cfg = match load_registry_config() {
         Ok(c) => c,
         Err(err) => {
             print_error_chain(&err);
@@ -3832,7 +3873,7 @@ fn run_index(registry: Option<&str>, clear: bool) -> i32 {
         return EXIT_SUCCESS;
     }
 
-    let cfg = match config::load_config(home_dir().as_deref(), Some(std::path::Path::new("."))) {
+    let cfg = match load_registry_config() {
         Ok(c) => c,
         Err(err) => {
             print_error_chain(&err);
