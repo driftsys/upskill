@@ -894,6 +894,7 @@ mod tests {
         }
         assert_eq!(super::shell_quote("a~b"), "a~b");
     }
+
     #[test]
     fn find_hook_dir_matches_the_frontmatter_name_or_the_folder() {
         let tmp = tempfile::tempdir().unwrap();

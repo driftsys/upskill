@@ -196,10 +196,11 @@ and then deleted. `update --dry-run` changes no file: it prints
 `would migrate <file> to <file>` and previews with the settings of the old file.
 When the new file exists too, upskill leaves both files and prints a warning.
 `search` and `index` convert no file: they read the old file in place of a
-missing new file and print a note that names it on stderr (`--quiet` hides it),
-or the warning above when the new file exists too. Upgrade every team member
-before you commit a migrated `upskill.toml`: an older upskill reads only
-`.upskill/config.yaml` and, without it, generates for every client.
+missing new file and print a note that names it on stderr, or the warning above
+when the new file exists too. In `search` and `index`, `--quiet` hides both.
+Upgrade every team member before you commit a migrated `upskill.toml`: an older
+upskill reads only `.upskill/config.yaml` and, without it, generates for every
+client.
 
 The selection also limits the plugins of a bundle: `add` installs a plugin only
 for the selected clients that the plugin declares, and records the selection in

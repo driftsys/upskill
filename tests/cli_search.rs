@@ -162,10 +162,24 @@ fn search_reads_the_registries_of_an_old_yaml_config_with_a_note() {
         .current_dir(cwd.path())
         .args(["search", "rust", "--registry", "mine"])
         .assert()
-        .stderr(contains("note: reading").and(contains("config.yaml")))
+        .stderr(
+            is_match(
+                r"note: reading \S*\.upskill/config\.yaml; .* converts it to \S*upskill\.toml",
+            )
+            .unwrap(),
+        )
         .stderr(contains("registry 'mine' not found").not());
     assert!(old.exists());
     assert!(!cwd.path().join("upskill.toml").exists());
+
+    // With the new file too, the old file is not read and a warning names both.
+    fs::write(cwd.path().join("upskill.toml"), "").unwrap();
+    common::upskill_cmd(&home)
+        .current_dir(cwd.path())
+        .args(["search", "rust", "--registry", "mine"])
+        .assert()
+        .stderr(is_match(r"warning: \S*\.upskill/config\.yaml is no longer read; move its keys to \S*upskill\.toml").unwrap())
+        .stderr(contains("registry 'mine' not found"));
 }
 
 /// `index` reads an old global YAML config file with a note, and `--quiet`
@@ -182,13 +196,19 @@ fn index_reads_the_registries_of_an_old_global_yaml_config() {
         .current_dir(cwd.path())
         .args(["index", "--registry", "mine"])
         .assert()
-        .stderr(contains("note: reading").and(contains("config.toml")))
+        .stderr(
+            is_match(
+                r"note: reading \S*upskill/config\.yaml; .* converts it to \S*upskill/config\.toml",
+            )
+            .unwrap(),
+        )
         .stderr(contains("registry 'mine' not found").not());
     common::upskill_cmd(&home)
         .current_dir(cwd.path())
         .args(["index", "--registry", "mine", "--quiet"])
         .assert()
-        .stderr(contains("note: reading").not());
+        .stderr(contains("note: reading").not())
+        .stderr(contains("registry 'mine' not found").not());
     assert!(old.exists());
     assert!(!home.join(".config/upskill/config.toml").exists());
 }
