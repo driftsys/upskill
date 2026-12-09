@@ -940,10 +940,13 @@ version bump.
 
 **Removal:** `upskill remove-mcp <name>` unregisters the named server from every
 target it was configured for and drops the matching `LockedMcp` entries from the
-lockfile. Targets with a native remove verb (Claude `claude mcp remove`, Copilot
-`copilot mcp remove`) are CLI-first, falling back to deleting the entry from the
-target's config file when the CLI is absent; VS Code and opencode are
-config-file only.
+lockfile. `upskill remove-mcp <name> --bundle <bundle>` removes only the records
+of the server whose bundle is `<bundle>`, and unregisters the server only from
+the clients of those records; `upskill doctor` prints this form for the MCP
+record of a bundle that is no longer installed. Targets with a native remove
+verb (Claude `claude mcp remove`, Copilot `copilot mcp remove`) are CLI-first,
+falling back to deleting the entry from the target's config file when the CLI is
+absent; VS Code and opencode are config-file only.
 
 **Reconciliation:** `upskill doctor` reconciles each lockfile MCP entry against
 its target. Claude is queried via `claude mcp list`; the config-write targets

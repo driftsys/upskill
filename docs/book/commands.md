@@ -195,6 +195,9 @@ by the next `add` or `update` (it prints `migrated <file> to <file>` on stderr)
 and then deleted. `update --dry-run` changes no file: it prints
 `would migrate <file> to <file>` and previews with the settings of the old file.
 When the new file exists too, upskill leaves both files and prints a warning.
+`search` and `index` convert no file: they read the old file in place of a
+missing new file and print a note that names it on stderr, or the warning above
+when the new file exists too. In `search` and `index`, `--quiet` hides both.
 Upgrade every team member before you commit a migrated `upskill.toml`: an older
 upskill reads only `.upskill/config.yaml` and, without it, generates for every
 client.
@@ -1613,6 +1616,9 @@ an error that names the file, before the scope reports. The notes are:
   `upskill.toml` with a value that holds a control character, written as
   `recommend.bundles[0]`. upskill skips such an entry, and `doctor` prints no
   recommendation for it;
+- the read error of the global lockfile, when it cannot be read: `doctor` then
+  does not check the recommended bundles. Without `--project`, the check of the
+  global scope fails first with exit 1;
 - each old YAML config file that still exists in a reported scope:
   `.upskill/config.yaml` in the project scope and
   `~/.config/upskill/config.yaml` in the global scope.
@@ -1655,12 +1661,14 @@ present only when it applies, in this order after `support`. `manifest` is an
 object with the keys `unknown_keys` (the dotted paths), `unknown_clients` (the
 unknown values of the top-level `clients` list), `unknown_plugin_clients`
 (objects with `plugin` and `client`), `invalid_entries` (such as
-`recommend.bundles[0]`) and `missing_recommendations` (objects with `id` and
-`command`), in this order; it is present when `doctor` read an `upskill.toml`.
-`config_unknown_keys` lists the unknown keys of the global `config.toml` and
-`config_unknown_clients` its unknown `clients` values; each is present when its
-list is not empty. `leftover_configs` lists the paths of the old YAML config
-files that still exist; it is present when the list is not empty.
+`recommend.bundles[0]`), `missing_recommendations` (objects with `id` and
+`command`) and `lockfile_error` (the read error of the global lockfile, present
+only when it cannot be read), in this order; it is present when `doctor` read an
+`upskill.toml`. `config_unknown_keys` lists the unknown keys of the global
+`config.toml` and `config_unknown_clients` its unknown `clients` values; each is
+present when its list is not empty. `leftover_configs` lists the paths of the
+old YAML config files that still exist; it is present when the list is not
+empty.
 
 ```json
 {
