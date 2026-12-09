@@ -876,6 +876,8 @@ fn is_entrypoint(fname: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
     fn shell_quote_quotes_a_leading_tilde() {
         for word in ["~", "~/skills", "~user"] {
@@ -892,9 +894,6 @@ mod tests {
         }
         assert_eq!(super::shell_quote("a~b"), "a~b");
     }
-
-    use super::*;
-
     #[test]
     fn find_hook_dir_matches_the_frontmatter_name_or_the_folder() {
         let tmp = tempfile::tempdir().unwrap();

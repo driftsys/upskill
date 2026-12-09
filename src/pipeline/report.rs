@@ -629,8 +629,9 @@ pub struct DoctorReport {
     pub skipped_plugins: Vec<SkippedPlugin>,
     /// MCP server reconciliation results. Entries are present for every MCP
     /// recorded in the lockfile whose bundle the lockfile records; the other
-    /// records are in `orphaned_mcps` only. `McpDoctorStatus::Ok` entries are included
-    /// so callers can distinguish "checked and fine" from "not checked".
+    /// records are in `orphaned_mcps` only. `McpDoctorStatus::Ok` entries are
+    /// included so callers can distinguish "checked and fine" from "not
+    /// checked".
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mcp_entries: Vec<McpDoctorEntry>,
     /// MCP records whose bundle is not in the lockfile. Advisory — does NOT

@@ -127,11 +127,10 @@ a rewrite.
 - The release binary grows by 133,440 bytes.
 - upskill uses TOML for configuration and YAML for content, as Cargo does.
 - Open debt: #727 (remove the migration code), #737 (one exact plugin list per
-  client), #738 (normalise bundle sources before the lockfile comparison), #740
-  (`search` and `index` do not migrate and print no message for an old YAML
-  config file), #741 (the notice cache can drop an entry when two runs proceed
-  without the lock), #742 (`doctor` prints no note for an unreadable global
-  lockfile).
+  client), #738 (normalise bundle sources before the lockfile comparison). #740
+  and #742 are fixed: `search` and `index` read an old YAML config file with a
+  note, and `doctor` notes an unreadable global lockfile. #741 is documented in
+  the module docs of `notice.rs` as a known race.
 - A repository with a broken `upskill.toml` or `config.toml` fails `add`,
   `update` and `doctor`, which ignored a broken config before, and `search` and
   `index`, which already failed on a broken YAML config.

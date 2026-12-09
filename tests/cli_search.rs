@@ -167,3 +167,28 @@ fn search_reads_the_registries_of_an_old_yaml_config_with_a_note() {
     assert!(old.exists());
     assert!(!cwd.path().join("upskill.toml").exists());
 }
+
+/// `index` reads an old global YAML config file with a note, and `--quiet`
+/// hides the note (#740).
+#[test]
+fn index_reads_the_registries_of_an_old_global_yaml_config() {
+    let cwd = tempdir().expect("must create temp dir");
+    let home = cwd.path().join("home");
+    let old = home.join(".config/upskill/config.yaml");
+    fs::create_dir_all(old.parent().unwrap()).unwrap();
+    fs::write(&old, "registries:\n  - name: mine\n    source: ./missing\n").unwrap();
+
+    common::upskill_cmd(&home)
+        .current_dir(cwd.path())
+        .args(["index", "--registry", "mine"])
+        .assert()
+        .stderr(contains("note: reading").and(contains("config.toml")))
+        .stderr(contains("registry 'mine' not found").not());
+    common::upskill_cmd(&home)
+        .current_dir(cwd.path())
+        .args(["index", "--registry", "mine", "--quiet"])
+        .assert()
+        .stderr(contains("note: reading").not());
+    assert!(old.exists());
+    assert!(!home.join(".config/upskill/config.toml").exists());
+}

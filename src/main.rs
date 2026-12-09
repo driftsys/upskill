@@ -3605,12 +3605,20 @@ fn load_registry_config() -> anyhow::Result<config::Config> {
     let pending = config::migrate::migrate_yaml_configs(home.as_deref(), project_root, true)?;
     if !style::is_quiet() {
         for migration in &pending {
-            if let config::migrate::Migration::WouldMigrate { from, to } = migration {
-                eprintln!(
-                    "note: reading {}; `upskill add` or `upskill update` converts it to {}",
+            match migration {
+                config::migrate::Migration::WouldMigrate { from, to } => eprintln!(
+                    "{} reading {}; `upskill add` or `upskill update` converts it to {}",
+                    style::dim("note:"),
                     from.display(),
                     to.display()
-                );
+                ),
+                config::migrate::Migration::BothExist { old, new } => eprintln!(
+                    "{} {} is no longer read; move its keys to {}",
+                    style::warn("warning:"),
+                    old.display(),
+                    new.display()
+                ),
+                config::migrate::Migration::Migrated { .. } => {}
             }
         }
     }
