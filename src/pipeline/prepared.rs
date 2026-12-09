@@ -1274,7 +1274,7 @@ impl PreparedInstall {
     }
 
     /// The bundle and requirement records of `lock` after a commit of this
-    /// plan, with the new items that are not in `skipped`.
+    /// plan: the planned items that are not in `skipped` replace their records.
     pub fn project_records(
         &self,
         lock: &Lockfile,
@@ -1282,10 +1282,7 @@ impl PreparedInstall {
     ) -> Lockfile {
         let mut projected = lock.clone();
         for item in self.new_items(lock) {
-            let recorded = |i: &LockedItem| i.kind == item.kind && i.name == item.name;
-            if !skipped.contains(&(item.kind, item.name.clone()))
-                && !projected.items.iter().any(recorded)
-            {
+            if !skipped.contains(&(item.kind, item.name.clone())) {
                 projected.upsert(item);
             }
         }

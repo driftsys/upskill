@@ -751,32 +751,33 @@ requirer cannot be fetched. A dependency that a bundle of its source listed
 before the run follows that bundle: when the bundle stops listing it and no item
 of the run requires it, `update` removes it. `update` keeps it when an installed
 item that the run did not evaluate and does not remove requires it, unless the
-run read the source of the dependency and the source no longer holds it. The
-result does not depend on the source order. `update` also installs replacements
-identified by the rename rule below, but no unrelated item of the source. It
-applies a kind restriction only when every root bundle of the source (a recorded
-bundle of the source that is not a dependency bundle, see **Dependency bundles**
-below) has recorded kinds, using their union together with the kinds of each
-dependency bundle that these roots reach. The kinds of a dependency bundle are
-the union of the recorded kinds of the root bundles that reach it, from any
-source; the kinds recorded on the dependency bundle itself are not used. Under
-the restriction, the update takes from each source only the kinds of the bundles
-of that source: the root bundles for the source itself, and the dependency
-bundles for each other source. With one unrestricted root bundle of the source,
-no kind restriction applies; a dependency bundle without kinds adds no kind and
-does not remove the restriction. An entry of a dependency bundle that joins the
-source is part of it for this rule. Every lockfile entry of that source whose
-kind is outside the restriction is left untouched and reported as up to date,
-regardless of bundle membership or `required_by`, unless its source is skipped.
-Such an item is reported as skipped with the cause of its source, also when the
-source is skipped later because it requires an item of a skipped source. To
-update such an item, run `upskill add <source> <item>` again. A `.bundle.yaml`
-source is reinstalled as a whole. An orphaned dependency that the bundle still
-provides is kept and refreshed, and `doctor` continues to report it. Each
-reinstalled entry gets the commit of its own source unless its update is
-skipped. Any other entry keeps its commit. If a recorded root bundle is missing
-from a directory source, for example after a rename, `update` drops its record,
-even if an item has that name, and reports
+run read the source of the dependency and the source no longer holds it. A
+requirer that the rename rule replaces counts as evaluated, also when the
+replacement is blocked. The result does not depend on the source order. `update`
+also installs replacements identified by the rename rule below, but no unrelated
+item of the source. It applies a kind restriction only when every root bundle of
+the source (a recorded bundle of the source that is not a dependency bundle, see
+**Dependency bundles** below) has recorded kinds, using their union together
+with the kinds of each dependency bundle that these roots reach. The kinds of a
+dependency bundle are the union of the recorded kinds of the root bundles that
+reach it, from any source; the kinds recorded on the dependency bundle itself
+are not used. Under the restriction, the update takes from each source only the
+kinds of the bundles of that source: the root bundles for the source itself, and
+the dependency bundles for each other source. With one unrestricted root bundle
+of the source, no kind restriction applies; a dependency bundle without kinds
+adds no kind and does not remove the restriction. An entry of a dependency
+bundle that joins the source is part of it for this rule. Every lockfile entry
+of that source whose kind is outside the restriction is left untouched and
+reported as up to date, regardless of bundle membership or `required_by`, unless
+its source is skipped. Such an item is reported as skipped with the cause of its
+source, also when the source is skipped later because it requires an item of a
+skipped source. To update such an item, run `upskill add <source> <item>` again.
+A `.bundle.yaml` source is reinstalled as a whole. An orphaned dependency that
+the bundle still provides is kept and refreshed, and `doctor` continues to
+report it. Each reinstalled entry gets the commit of its own source unless its
+update is skipped. Any other entry keeps its commit. If a recorded root bundle
+is missing from a directory source, for example after a rename, `update` drops
+its record, even if an item has that name, and reports
 `bundle <name> removed — no longer in source`. A member of that bundle stays
 installed when the source still holds it and you also added it by name (the
 lockfile marks it `direct`), when another recorded bundle that stays lists it,
@@ -853,7 +854,9 @@ its plugin entries as `remove` does (MCP entries are kept for `remove-mcp`), and
 removes each of its items that no remaining bundle provides
 (`removed — no longer in source`). An item that another bundle still provides is
 kept, and an item outside the kind restriction is kept unchanged. An item that
-you also added by name (the lockfile marks it `direct`) stays when the
+an installed item requires is also kept when the run did not evaluate that
+requirer, as described above for a bundle that stops listing an item. An item
+that you also added by name (the lockfile marks it `direct`) stays when the
 dependency is dropped, while its source still holds it. A lockfile entry written
 before upskill recorded `direct` is never direct, so an item that you added by
 name before that change is removed with the dependency; run

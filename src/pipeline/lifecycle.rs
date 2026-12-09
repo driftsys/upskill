@@ -3457,6 +3457,8 @@ fn moved_global_items(
 /// - An installed item that the run did not evaluate and does not remove
 ///   requires it, also when a recorded bundle listed it (issue #750), unless
 ///   the run read the source of the entry and the source no longer holds it.
+///   The old name of an item that the rename rule replaces counts as removed,
+///   also when the replacement is blocked: the run read the replacement.
 ///
 /// A kept entry can be such a requirer itself, so the entries are checked
 /// until none is added.
@@ -3507,7 +3509,7 @@ fn retained_dependencies(
             }
         }
     }
-    let mut removed: std::collections::BTreeSet<String> = sources
+    let mut removed: std::collections::BTreeSet<(ItemKind, String)> = sources
         .iter()
         .flat_map(|(_, entries, prepared)| {
             let planned = prepared.planned_hashes();
@@ -3517,28 +3519,32 @@ fn retained_dependencies(
                 .filter(move |key| !planned.contains_key(key))
         })
         .filter(|key| !retained.contains(key))
-        .map(|(kind, name)| format!("{kind}:{name}"))
         .collect();
-    let installed: std::collections::BTreeSet<String> = lock
-        .items
-        .iter()
-        .map(|i| format!("{}:{}", i.kind, i.name))
-        .collect();
+    let keeps = |label: &String, removed: &std::collections::BTreeSet<(ItemKind, String)>| {
+        let Some((kind, name)) = label.split_once(':') else {
+            return false;
+        };
+        let Ok(kind) = kind.parse::<ItemKind>() else {
+            return false;
+        };
+        let key = (kind, name.to_string());
+        !evaluated.contains(label)
+            && !removed.contains(&key)
+            && lock.items.iter().any(|i| i.kind == kind && i.name == name)
+    };
     loop {
-        let before = unplanned.len();
-        unplanned.retain(|entry| {
-            let keep = entry
-                .required_by
-                .iter()
-                .any(|r| installed.contains(r) && !evaluated.contains(r) && !removed.contains(r));
-            if keep {
-                removed.remove(&format!("{}:{}", entry.kind, entry.name));
-                retained.insert((entry.kind, entry.name.clone()));
-            }
-            !keep
-        });
-        if unplanned.len() == before {
+        let kept: Vec<(ItemKind, String)> = unplanned
+            .iter()
+            .filter(|entry| entry.required_by.iter().any(|r| keeps(r, &removed)))
+            .map(|entry| (entry.kind, entry.name.clone()))
+            .collect();
+        if kept.is_empty() {
             return Ok(retained);
+        }
+        unplanned.retain(|entry| !kept.contains(&(entry.kind, entry.name.clone())));
+        for key in kept {
+            removed.remove(&key);
+            retained.insert(key);
         }
     }
 }
