@@ -672,6 +672,20 @@ pub(super) fn iter_item_dirs_strict(kind_root: &Path) -> Result<Vec<(String, Pat
     walk_item_dirs(kind_root, true)
 }
 
+/// True when the fetched source `root` (a directory or a bundle file) holds
+/// the item `name` (the name in the source) of `kind`.
+pub(super) fn holds_item(root: &Path, kind: ItemKind, name: &str) -> Result<bool> {
+    let root = if is_bundle_file(root) {
+        super::install::bundle_file_root(root)?
+    } else {
+        root.to_path_buf()
+    };
+    Ok(iter_item_dirs_strict(&root)?.iter().any(|(folder, dir)| {
+        let path = dir.join(kind.entrypoint_filename());
+        path.is_file() && probe_effective_name(&path, kind, folder) == name
+    }))
+}
+
 fn walk_item_dirs(kind_root: &Path, strict: bool) -> Result<Vec<(String, PathBuf)>> {
     let exists = if strict {
         match fs::metadata(kind_root) {

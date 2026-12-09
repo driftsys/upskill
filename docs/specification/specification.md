@@ -553,21 +553,25 @@ has the matching read bit (owner, group, other). A `skip` item and a
   a recorded requirer was not evaluated, for example because the source of the
   requirer cannot be fetched. A dependency that a bundle of its source listed
   before the run follows that bundle: when the bundle stops listing it and no
-  item of the run requires it, `update` removes it. The result does not depend
-  on the source order. The reinstall also covers replacements identified by the
-  rename rule below, but no unrelated item of the source. It applies a kind
-  restriction only when every root bundle of the source (a recorded bundle of
-  the source that is not a dependency bundle, §2.6) has recorded kinds, using
-  their union together with the kinds of each dependency bundle that these roots
-  reach. The kinds of a dependency bundle are the union of the recorded kinds of
-  the root bundles that reach it, from any source; the kinds recorded on the
-  dependency bundle itself are not used. Under the restriction, the update takes
-  from each source only the kinds of the bundles of that source: the root
-  bundles for the source itself, and the dependency bundles for each other
-  source. With one unrestricted root bundle of the source, no kind restriction
-  applies; a dependency bundle without kinds adds no kind and does not remove
-  the restriction. An entry of a dependency bundle that joins the source is part
-  of it for this rule. Every lockfile entry of that source whose kind is outside
+  item of the run requires it, `update` removes it. `update` keeps it when an
+  installed item that the run did not evaluate and does not remove requires it,
+  unless the run read the source of the dependency and the source no longer
+  holds it. A requirer that the rename rule replaces counts as evaluated, also
+  when the replacement is blocked. The result does not depend on the source
+  order. The reinstall also covers replacements identified by the rename rule
+  below, but no unrelated item of the source. It applies a kind restriction only
+  when every root bundle of the source (a recorded bundle of the source that is
+  not a dependency bundle, §2.6) has recorded kinds, using their union together
+  with the kinds of each dependency bundle that these roots reach. The kinds of
+  a dependency bundle are the union of the recorded kinds of the root bundles
+  that reach it, from any source; the kinds recorded on the dependency bundle
+  itself are not used. Under the restriction, the update takes from each source
+  only the kinds of the bundles of that source: the root bundles for the source
+  itself, and the dependency bundles for each other source. With one
+  unrestricted root bundle of the source, no kind restriction applies; a
+  dependency bundle without kinds adds no kind and does not remove the
+  restriction. An entry of a dependency bundle that joins the source is part of
+  it for this rule. Every lockfile entry of that source whose kind is outside
   the restriction is left untouched and reported as up to date, regardless of
   bundle membership or `required_by`, unless its source is skipped. In that case
   it is reported as skipped with the cause of its source, also when the source
@@ -1284,26 +1288,28 @@ behaviour:
   opencode entries follow the config cleanup rules of `remove`. Its MCP entries
   are kept. Each of its items that no resolution provides is removed, reported
   as `removed — no longer in source`; an item that another root still reaches is
-  kept. An item that the lockfile marks `direct` (§4) is kept when a dependency
-  bundle that lists it is dropped, as long as its source still holds it. An
-  entry written before the field `direct` existed is never direct: when such an
-  item is also a member of a dropped dependency bundle, it is removed with that
-  bundle, and `upskill add <source> <item>` installs it again. An item outside
-  the kind restriction of the source that resolves it is kept unchanged. When a
-  root source is skipped, the items of its dependency bundles are kept and
-  reported as skipped, unless another resolution of the run provides them. A
-  root bundle that lists no item can drop its `requires:`; its former dependency
-  items are then removed. A root source resolves with the kinds of its root
-  bundles when each of them has recorded kinds, together with the kinds of the
-  dependency bundles that they reach (the union of the recorded kinds of the
-  roots of each dependency bundle); a dependency bundle without kinds adds none.
-  A lockfile written before `required_by` existed records every bundle as a
-  root, so `update` keeps a dependency that its root no longer requires. To drop
-  such a dependency once, run `upskill remove <item>...` with the items of the
-  dependency bundle: removing an item also drops each bundle record that lists
-  it. There is no `remove <bundle-name>` form. Removing and adding the root
-  bundle again does not repair the record, because a bundle recorded without
-  `required_by` keeps none.
+  kept, and so is an item that an installed item requires when the run did not
+  evaluate that requirer (§2.2). An item that the lockfile marks `direct` (§4)
+  is kept when a dependency bundle that lists it is dropped, as long as its
+  source still holds it. An entry written before the field `direct` existed is
+  never direct: when such an item is also a member of a dropped dependency
+  bundle, it is removed with that bundle, and `upskill add <source> <item>`
+  installs it again. An item outside the kind restriction of the source that
+  resolves it is kept unchanged. When a root source is skipped, the items of its
+  dependency bundles are kept and reported as skipped, unless another resolution
+  of the run provides them. A root bundle that lists no item can drop its
+  `requires:`; its former dependency items are then removed. A root source
+  resolves with the kinds of its root bundles when each of them has recorded
+  kinds, together with the kinds of the dependency bundles that they reach (the
+  union of the recorded kinds of the roots of each dependency bundle); a
+  dependency bundle without kinds adds none. A lockfile written before
+  `required_by` existed records every bundle as a root, so `update` keeps a
+  dependency that its root no longer requires. To drop such a dependency once,
+  run `upskill remove <item>...` with the items of the dependency bundle:
+  removing an item also drops each bundle record that lists it. There is no
+  `remove <bundle-name>` form. Removing and adding the root bundle again does
+  not repair the record, because a bundle recorded without `required_by` keeps
+  none.
 - **Removal.** `upskill remove --source <label>` removes every item that came
   from that source, including those introduced via bundles. A
   bundle-name-targeted removal (`remove <bundle-name>` removing only items

@@ -943,6 +943,11 @@ impl PreparedInstall {
         refresh_required_by(lock, &self.requires_provenance())
     }
 
+    /// The label `"kind:name"` of every item whose `requires` this run read.
+    pub fn evaluated_requirers(&self) -> BTreeSet<String> {
+        self.requires_provenance().evaluated.into_iter().collect()
+    }
+
     /// Names of the rules that this install plans, for any client.
     fn rule_names(&self) -> BTreeSet<String> {
         self.report
@@ -1269,9 +1274,23 @@ impl PreparedInstall {
     }
 
     /// The bundle and requirement records of `lock` after a commit of this
-    /// plan. New items are not added.
-    pub fn project_records(&self, lock: &Lockfile) -> Lockfile {
+    /// plan, with the planned items that `lock` does not record and that are
+    /// not in `skipped`. A recorded item keeps its record, whose `required_by`
+    /// the refresh below brings up to date.
+    pub fn project_records(
+        &self,
+        lock: &Lockfile,
+        skipped: &BTreeSet<(ItemKind, String)>,
+    ) -> Lockfile {
         let mut projected = lock.clone();
+        for item in self.new_items(lock) {
+            let recorded = |i: &LockedItem| i.kind == item.kind && i.name == item.name;
+            if !skipped.contains(&(item.kind, item.name.clone()))
+                && !projected.items.iter().any(recorded)
+            {
+                projected.upsert(item);
+            }
+        }
         self.refresh_required_by(&mut projected);
         for record in self.bundle_records(lock) {
             projected.upsert_bundle(record);

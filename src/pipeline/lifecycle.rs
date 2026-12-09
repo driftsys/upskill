@@ -2616,6 +2616,10 @@ pub fn update(
                 .map(|entry| (entry.kind, entry.name.clone()))
                 .collect()
         };
+        // The decision uses the records before the run, so that the result
+        // does not depend on the source order.
+        let retained_dependencies =
+            retained_dependencies(&lock, &prepared_sources, &still_required)?;
         // The bundles that a prepared resolution reaches: a dependency bundle
         // outside this set is dropped once its root sources are applied.
         let reached_bundles: std::collections::BTreeSet<String> = prepared_sources
@@ -2747,34 +2751,6 @@ pub fn update(
                 all.dedup();
             }
 
-            // Keep a dependency omitted during preparation if it is still
-            // present outside the recorded bundles and either the current
-            // lockfile identifies it as orphaned or the projection keeps a
-            // requirer. The bundles
-            // are those recorded before the run: an earlier source of the run
-            // can already have saved a new member list, and the result must
-            // not depend on the source order.
-            let retained_dependencies: std::collections::BTreeSet<_> = current
-                .items
-                .iter()
-                .filter(|entry| entry.source == source_label)
-                .filter(|entry| {
-                    let key = (entry.kind, entry.name.clone());
-                    prepared.changes().present.contains_key(&key) && !new_hashes.contains_key(&key)
-                })
-                .filter(|entry| {
-                    let name = entry.source_name.as_ref().unwrap_or(&entry.name);
-                    !lock.bundles.iter().any(|bundle| {
-                        bundle.source == source_label && bundle.may_list(entry.kind, name)
-                    })
-                })
-                .filter(|entry| {
-                    current.is_orphaned_dependency(entry)
-                        || still_required.contains(&(entry.kind, entry.name.clone()))
-                })
-                .map(|entry| (entry.kind, entry.name.clone()))
-                .collect();
-
             // A blocked replacement keeps the old record and files, so the
             // next update can retry the rename after the conflict is resolved.
             let is_missing = |entry: &crate::lockfile::LockedItem| {
@@ -2872,6 +2848,11 @@ pub fn update(
                     report.details.selection_skipped.push(name.clone());
                 }
             }
+            let skipped_items = items
+                .iter()
+                .filter(|item| item.action == PreviewAction::Skip)
+                .map(|item| (item.kind, item.name.clone()))
+                .collect();
             let preview = SourcePreview {
                 details: details.clone(),
                 source: source_label.clone(),
@@ -2881,7 +2862,7 @@ pub fn update(
                 bundle_changes: prepared.preview_bundle_changes(&current),
                 adopted,
                 vanished_bundles: droppable_vanished(
-                    &prepared.project_records(&current),
+                    &prepared.project_records(&current, &skipped_items),
                     &source_label,
                     prepared.vanished_bundles(),
                     &source_entries
@@ -3466,6 +3447,106 @@ fn moved_global_items(
             moved.then_some((key, kept_old_copy))
         })
         .collect()
+}
+
+/// The `(kind, installed name)` of each entry that no prepared source plans and
+/// that `update` keeps. An entry is kept in two cases:
+///
+/// - Its source still holds it, no bundle of its source that `lock` records
+///   lists it, and `still_required` holds it.
+/// - An installed item that the run did not evaluate and does not remove
+///   requires it, also when a recorded bundle listed it (issue #750), unless
+///   the run read the source of the entry and the source no longer holds it.
+///   The old name of an item that the rename rule replaces counts as removed,
+///   also when the replacement is blocked: the run read the replacement.
+///
+/// A kept entry can be such a requirer itself, so the entries are checked
+/// until none is added.
+fn retained_dependencies(
+    lock: &crate::lockfile::Lockfile,
+    sources: &[(
+        String,
+        Vec<crate::lockfile::LockedItem>,
+        super::prepared::PreparedInstall,
+    )],
+    still_required: &std::collections::BTreeSet<(ItemKind, String)>,
+) -> Result<std::collections::BTreeSet<(ItemKind, String)>> {
+    let evaluated: std::collections::BTreeSet<String> = sources
+        .iter()
+        .flat_map(|(_, _, prepared)| prepared.evaluated_requirers())
+        .collect();
+    let mut retained = std::collections::BTreeSet::new();
+    let mut unplanned = Vec::new();
+    for (label, entries, prepared) in sources {
+        let planned = prepared.planned_hashes();
+        for entry in entries {
+            let key = (entry.kind, entry.name.clone());
+            if planned.contains_key(&key) {
+                continue;
+            }
+            let name = entry.source_name.as_ref().unwrap_or(&entry.name);
+            let listed = lock
+                .bundles
+                .iter()
+                .any(|b| b.source == *label && b.may_list(entry.kind, name));
+            if entry.source == *label
+                && prepared.changes().present.contains_key(&key)
+                && !listed
+                && still_required.contains(&key)
+            {
+                retained.insert(key);
+            } else if !entry.required_by.is_empty() {
+                let root = sources
+                    .iter()
+                    .find_map(|(_, _, p)| p.adoption_source_root(&entry.source));
+                let held = match root {
+                    Some(root) => super::discovery::holds_item(&root, entry.kind, name)?,
+                    None => true,
+                };
+                if held {
+                    unplanned.push(entry);
+                }
+            }
+        }
+    }
+    let mut removed: std::collections::BTreeSet<(ItemKind, String)> = sources
+        .iter()
+        .flat_map(|(_, entries, prepared)| {
+            let planned = prepared.planned_hashes();
+            entries
+                .iter()
+                .map(|e| (e.kind, e.name.clone()))
+                .filter(move |key| !planned.contains_key(key))
+        })
+        .filter(|key| !retained.contains(key))
+        .collect();
+    let keeps = |label: &String, removed: &std::collections::BTreeSet<(ItemKind, String)>| {
+        let Some((kind, name)) = label.split_once(':') else {
+            return false;
+        };
+        let Ok(kind) = kind.parse::<ItemKind>() else {
+            return false;
+        };
+        let key = (kind, name.to_string());
+        !evaluated.contains(label)
+            && !removed.contains(&key)
+            && lock.items.iter().any(|i| i.kind == kind && i.name == name)
+    };
+    loop {
+        let kept: Vec<(ItemKind, String)> = unplanned
+            .iter()
+            .filter(|entry| entry.required_by.iter().any(|r| keeps(r, &removed)))
+            .map(|entry| (entry.kind, entry.name.clone()))
+            .collect();
+        if kept.is_empty() {
+            return Ok(retained);
+        }
+        unplanned.retain(|entry| !kept.contains(&(entry.kind, entry.name.clone())));
+        for key in kept {
+            removed.remove(&key);
+            retained.insert(key);
+        }
+    }
 }
 
 /// The bundles of `names` (vanished from `source`) whose records can be

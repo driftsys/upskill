@@ -2517,23 +2517,430 @@ fn make_unreachable(env: &Env, req: &Path) {
     fs::write(&lock_path, lock.to_string()).unwrap();
 }
 
-/// The bundle rule wins over a requirer that the run did not evaluate.
+/// Updates twice while `req` cannot be fetched: `d` and its requirer `r` stay,
+/// and each run reports the source as not reachable.
+fn assert_unreachable_requirer_keeps_d(env: &Env, req: &Path) {
+    make_unreachable(env, req);
+    for run in ["first", "second"] {
+        let dry = env.command(&["update", "--dry-run"]).output().unwrap();
+        let dry = String::from_utf8_lossy(&dry.stdout).into_owned();
+        let removes_d = dry.lines().any(|line| {
+            let words = line.split_whitespace().take(3);
+            words.eq(["remove", "skill", "d"])
+        });
+        assert!(!removes_d, "{run}: {dry}");
+        assert_unreachable_run_keeps_d(env);
+        assert!(env.installed("r"), "{run}");
+        assert!(env.installed("d"), "{run}");
+        assert!(has_lock_item(&env.lock(), "d"), "{run}");
+    }
+}
+
+/// Runs `update --yes` with a source that cannot be fetched: exit code 1
+/// reports the skipped source, and the run still reports `d` as up to date.
+fn assert_unreachable_run_keeps_d(env: &Env) {
+    let out = env.command(&["update", "--yes"]).output().unwrap();
+    let text =
+        String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{text}");
+    assert!(text.contains("source not reachable"), "{text}");
+    let d_kept = text
+        .lines()
+        .any(|line| line.contains("skill d ") && line.contains("up to date"));
+    assert!(d_kept, "{text}");
+}
+
+/// `dep` has a bundle `b` with the skills `x` and `d`.
+fn write_dep_bundle(dep: &Path) {
+    write_skill(dep, "d", "", "dependency");
+    write_skill(dep, "x", "", "bundle member");
+    write_bundle(dep, "b.bundle.yaml", &["x", "d"]);
+}
+
 #[test]
-fn update_removes_a_dropped_bundle_member_whose_requirer_is_not_reachable() {
+fn update_keeps_a_dropped_bundle_member_whose_requirer_is_not_reachable() {
+    for (dep, req) in [("a-dep", "z-req"), ("z-dep", "a-req")] {
+        let env = Env::new();
+        let dep = env.registry(dep);
+        let req = env.registry(req);
+        write_dep_bundle(&dep);
+        write_skill(&req, "r", &cross_requires(&dep), "requirer");
+        env.run(&["add", s(&req), "r"]);
+        env.run(&["add", s(&dep), "b"]);
+        write_bundle(&dep, "b.bundle.yaml", &["x"]);
+        assert_unreachable_requirer_keeps_d(&env, &req);
+        let lock = env.lock();
+        assert_eq!(lock["bundles"][0]["items"], serde_json::json!(["x"]));
+    }
+}
+
+#[test]
+fn update_keeps_a_member_of_a_vanished_bundle_whose_requirer_is_not_reachable() {
     let env = Env::new();
     let dep = env.registry("a-dep");
     let req = env.registry("z-req");
-    write_skill(&dep, "d", "", "dependency");
-    write_skill(&dep, "x", "", "bundle member");
-    write_bundle(&dep, "b.bundle.yaml", &["x", "d"]);
+    write_dep_bundle(&dep);
+    write_skill(&req, "r", &cross_requires(&dep), "requirer");
+    env.run(&["add", s(&req), "r"]);
+    env.run(&["add", s(&dep), "b"]);
+    fs::remove_file(dep.join("b.bundle.yaml")).unwrap();
+    assert_unreachable_requirer_keeps_d(&env, &req);
+}
+
+#[test]
+fn update_keeps_a_dropped_dependency_bundle_member_whose_requirer_is_not_reachable() {
+    for drop_requires in [false, true] {
+        let env = Env::new();
+        let dep = env.registry("a-dep");
+        let req = env.registry("z-req");
+        let root = env.registry("root");
+        write_dep_bundle(&dep);
+        write_skill(&req, "r", &cross_requires(&dep), "requirer");
+        write_skill(&root, "t", "", "member of the root bundle");
+        write_bundle(&root, "top.bundle.yaml", &["t"]);
+        let top = root.join("top.bundle.yaml");
+        let yaml = fs::read_to_string(&top).unwrap();
+        let requires = format!("{yaml}requires:\n  - name: b\n    source: {}\n", s(&dep));
+        fs::write(&top, requires).unwrap();
+        // `d` is installed through `r`, so it is not direct.
+        env.run(&["add", s(&req), "r"]);
+        env.run(&["add", s(&root), "top"]);
+        if drop_requires {
+            fs::write(&top, yaml).unwrap();
+        } else {
+            write_bundle(&dep, "b.bundle.yaml", &["x"]);
+        }
+        assert_unreachable_requirer_keeps_d(&env, &req);
+        assert_eq!(env.installed("x"), !drop_requires);
+    }
+}
+
+#[test]
+fn update_keeps_a_dropped_bundle_member_whose_retained_requirer_is_not_evaluated() {
+    // `q` (not reachable) requires `r`, and `r` requires the dropped member
+    // `d`. The bundle drops `r` too, or never listed it.
+    for members in [&["x", "d"][..], &["x", "d", "r"]] {
+        let env = Env::new();
+        let dep = env.registry("a-dep");
+        let req = env.registry("z-req");
+        write_dep_bundle(&dep);
+        write_bundle(&dep, "b.bundle.yaml", members);
+        write_skill(&dep, "r", "requires:\n  skills: [d]\n", "middle");
+        let requires_r = cross_requires(&dep).replace("name: d", "name: r");
+        write_skill(&req, "q", &requires_r, "requirer");
+        env.run(&["add", s(&req), "q"]);
+        env.run(&["add", s(&dep), "b"]);
+        assert_eq!(required_by(&env, "r"), serde_json::json!(["skill:q"]));
+        write_bundle(&dep, "b.bundle.yaml", &["x"]);
+        assert_unreachable_requirer_keeps_d(&env, &req);
+    }
+}
+
+#[test]
+fn update_removes_a_dropped_bundle_member_without_a_requirer_to_keep_it() {
+    // The source no longer holds the member.
+    let env = Env::new();
+    let dep = env.registry("a-dep");
+    let req = env.registry("z-req");
+    write_dep_bundle(&dep);
     write_skill(&req, "r", &cross_requires(&dep), "requirer");
     env.run(&["add", s(&req), "r"]);
     env.run(&["add", s(&dep), "b"]);
     write_bundle(&dep, "b.bundle.yaml", &["x"]);
+    fs::remove_dir_all(dep.join("d")).unwrap();
     make_unreachable(&env, &req);
-
     let _ = env.command(&["update", "--yes"]).output().unwrap();
-    assert!(!env.installed("d") && env.installed("r") && env.installed("x"));
+    assert!(!env.installed("d") && env.installed("r"));
+
+    // The run removes the requirer too.
+    let env = Env::new();
+    let reg = env.registry("reg");
+    write_skill(&reg, "d", "", "dependency");
+    write_skill(&reg, "x", "", "bundle member");
+    write_skill(&reg, "r", "requires:\n  skills: [d]\n", "requirer");
+    write_bundle(&reg, "b.bundle.yaml", &["x", "d", "r"]);
+    env.run(&["add", s(&reg), "r"]);
+    env.run(&["add", s(&reg), "b"]);
+    assert_eq!(required_by(&env, "d"), serde_json::json!(["skill:r"]));
+    write_bundle(&reg, "b.bundle.yaml", &["x"]);
+    env.run(&["update", "--yes"]);
+    assert!(!env.installed("d") && !env.installed("r") && env.installed("x"));
+
+    // The run reads the requirer, which requires nothing now. With `--kind`
+    // the recorded requirers of an item outside the plan are not refreshed.
+    for kind in [&[][..], &["--kind", "skill"]] {
+        let env = Env::new();
+        let reg = env.registry("reg");
+        write_skill(&reg, "d", "", "dependency");
+        write_skill(&reg, "r", "requires:\n  skills: [d]\n", "requirer");
+        write_bundle(&reg, "b.bundle.yaml", &["r", "d"]);
+        env.run(&["add", s(&reg), "r"]);
+        env.run(&[&["add", s(&reg), "b"], kind].concat());
+        write_skill(&reg, "r", "", "requires nothing");
+        write_bundle(&reg, "b.bundle.yaml", &["r"]);
+        env.run(&["update", "--yes"]);
+        assert!(!env.installed("d") && env.installed("r"), "{kind:?}");
+    }
+}
+
+/// A bundle of another source with the same member name does not decide the
+/// membership of the item.
+#[test]
+fn update_keeps_a_required_dependency_that_a_bundle_of_another_source_lists() {
+    let env = Env::new();
+    let dep = env.registry("a-dep");
+    let req = env.registry("z-req");
+    let other = env.registry("other");
+    dependency_bundle_setup(&env, &dep, &req);
+    write_skill(&other, "y", "", "only member now");
+    // The record lists `d`; the bundle file no longer does.
+    write_bundle(&other, "o.bundle.yaml", &["y"]);
+    // The requirer disappears in this run, so `d` becomes an orphan.
+    fs::remove_dir_all(req.join("r")).unwrap();
+    let mut lock = env.lock();
+    let mut record = lock["bundles"][0].clone();
+    record["name"] = "o".into();
+    record["source"] = format!("local:{}", s(&other)).into();
+    record["items"] = serde_json::json!(["d"]);
+    record.as_object_mut().unwrap().remove("required_by");
+    lock["bundles"].as_array_mut().unwrap().push(record);
+    fs::write(env.consumer().join(".upskill-lock.json"), lock.to_string()).unwrap();
+
+    env.run(&["update", "--yes"]);
+    assert!(env.installed("d") && !env.installed("r"));
+}
+
+#[test]
+fn update_previews_a_vanished_bundle_whose_member_gets_a_new_requirer() {
+    let env = Env::new();
+    let reg = env.registry("reg");
+    write_skill(&reg, "shared", "", "member of the vanished bundle");
+    write_skill(&reg, "anchor", "", "selected item");
+    write_bundle(&reg, "old.bundle.yaml", &["shared"]);
+    env.run(&["add", s(&reg), "old"]);
+    env.run(&["add", s(&reg), "anchor"]);
+    fs::remove_file(reg.join("old.bundle.yaml")).unwrap();
+    write_skill(&reg, "new", "requires:\n  skills: [shared]\n", "requirer");
+    write_skill(&reg, "anchor", "requires:\n  skills: [new]\n", "selected");
+
+    let dry = stdout_of(&env.run(&["update", "anchor", "--dry-run"]));
+    env.run(&["update", "anchor", "--yes"]);
+    let lock = env.lock();
+    assert!(
+        !lock["bundles"]
+            .as_array()
+            .is_some_and(|bundles| bundles.iter().any(|b| b["name"] == "old")),
+        "{lock:#}"
+    );
+    assert!(announces_bundle_drop(&dry, "old"), "{dry}");
+}
+
+/// `dep` has the bundle `b` with `x` and `d`, `req` has `r` that requires `d`.
+/// Both are installed, and `b` no longer lists `d`.
+fn dropped_member_setup(env: &Env) -> (PathBuf, PathBuf) {
+    let dep = env.registry("a-dep");
+    let req = env.registry("z-req");
+    write_dep_bundle(&dep);
+    write_skill(&req, "r", &cross_requires(&dep), "requirer");
+    env.run(&["add", s(&req), "r"]);
+    env.run(&["add", s(&dep), "b"]);
+    write_bundle(&dep, "b.bundle.yaml", &["x"]);
+    (dep, req)
+}
+
+#[test]
+fn update_keeps_a_dropped_bundle_member_whose_requirer_is_outside_the_kind_restriction() {
+    let env = Env::new();
+    let (_, req) = dropped_member_setup(&env);
+    write_foo_rule(&req);
+    fs::write(
+        req.join("rb.bundle.yaml"),
+        "schema: 1\nname: rb\ndescription: Test bundle.\nitems:\n  rules: [foo]\n",
+    )
+    .unwrap();
+    env.run(&["add", s(&req), "rb", "--kind", "rule"]);
+    // The restricted run does not read `r`.
+    write_skill(&req, "r", "", "requires nothing");
+    env.run(&["update", "--yes"]);
+    assert!(env.installed("r") && env.installed("d"), "{:#}", env.lock());
+}
+
+#[test]
+fn update_of_a_name_keeps_a_dropped_bundle_member_whose_requirer_is_not_selected() {
+    // `update d` does not read `r`, which now requires nothing.
+    let env = Env::new();
+    let (_, req) = dropped_member_setup(&env);
+    write_skill(&req, "r", "", "requires nothing");
+    env.run(&["update", "d", "--yes"]);
+    assert!(env.installed("r") && env.installed("d"), "{:#}", env.lock());
+}
+
+#[test]
+fn update_keeps_a_dropped_member_of_a_bundle_file_source_while_it_holds_it() {
+    for remove_dir in [false, true] {
+        let env = Env::new();
+        let dep = env.registry("a-dep");
+        let req = env.registry("z-req");
+        write_dep_bundle(&dep);
+        write_skill(&req, "r", &cross_requires(&dep), "requirer");
+        let bundle = dep.join("b.bundle.yaml");
+        env.run(&["add", s(&req), "r"]);
+        env.run(&["add", s(&bundle), "--force"]);
+        assert_eq!(required_by(&env, "d"), serde_json::json!(["skill:r"]));
+        let lock = env.lock();
+        assert!(
+            lock_item(&lock, "d")["source"]
+                .as_str()
+                .unwrap()
+                .ends_with(".bundle.yaml")
+        );
+        write_bundle(&dep, "b.bundle.yaml", &["x"]);
+        if remove_dir {
+            fs::remove_dir_all(dep.join("d")).unwrap();
+        }
+        make_unreachable(&env, &req);
+        let out = env.command(&["update", "--yes"]).output().unwrap();
+        assert_eq!(out.status.code(), Some(1), "{remove_dir}");
+        assert_eq!(env.installed("d"), !remove_dir, "{remove_dir}");
+        assert_eq!(env.lock()["bundles"][0]["items"], serde_json::json!(["x"]));
+    }
+}
+
+#[test]
+fn update_keeps_a_dropped_bundle_member_when_one_of_two_requirers_is_not_evaluated() {
+    let env = Env::new();
+    let (dep, req) = dropped_member_setup(&env);
+    write_bundle(&dep, "b.bundle.yaml", &["x", "d"]);
+    write_skill(
+        &dep,
+        "s",
+        "requires:\n  skills: [d]\n",
+        "same-source requirer",
+    );
+    env.run(&["add", s(&dep), "s"]);
+    assert_eq!(
+        required_by(&env, "d"),
+        serde_json::json!(["skill:r", "skill:s"])
+    );
+    write_bundle(&dep, "b.bundle.yaml", &["x"]);
+    write_skill(&dep, "s", "", "requires nothing");
+    make_unreachable(&env, &req);
+    assert_unreachable_run_keeps_d(&env);
+    assert!(env.installed("d") && env.installed("s"), "{:#}", env.lock());
+}
+
+#[test]
+fn update_removes_a_dropped_bundle_member_whose_requirer_is_replaced() {
+    // The rename rule replaces `Guard` with `Warden`, which requires nothing.
+    // A blocked replacement keeps `Guard` installed, but the run read
+    // `Warden`, so `d` is removed in both cases.
+    for blocked in [false, true] {
+        let env = Env::new();
+        let dep = env.registry("a-dep");
+        let req = env.registry("z-req");
+        write_dep_bundle(&dep);
+        let folder = req.join("guard");
+        fs::create_dir_all(&folder).unwrap();
+        let rule = |name: &str, requires: &str| {
+            format!(
+                "---\nschema: 1\nname: {name}\ndescription: Requirer.\n{requires}---\n\nBody.\n"
+            )
+        };
+        fs::write(folder.join("RULE.md"), rule("Guard", &cross_requires(&dep))).unwrap();
+        env.run(&["add", s(&req), "Guard"]);
+        env.run(&["add", s(&dep), "b"]);
+        assert_eq!(required_by(&env, "d"), serde_json::json!(["rule:Guard"]));
+        write_bundle(&dep, "b.bundle.yaml", &["x"]);
+        fs::write(folder.join("RULE.md"), rule("Warden", "")).unwrap();
+        if blocked {
+            let dest = env.consumer().join(".claude/rules/Warden.md");
+            fs::create_dir_all(dest.parent().unwrap()).unwrap();
+            fs::write(dest, "Unmanaged file.\n").unwrap();
+        }
+        let out = env.command(&["update", "--yes"]).output().unwrap();
+        let text = String::from_utf8_lossy(&out.stdout).into_owned()
+            + &String::from_utf8_lossy(&out.stderr);
+        assert!(!env.installed("d"), "{blocked}: {text}");
+        assert_eq!(has_lock_item(&env.lock(), "Guard"), blocked, "{text}");
+        assert_eq!(has_lock_item(&env.lock(), "Warden"), !blocked, "{text}");
+    }
+}
+
+/// `shared` keeps its recorded requirer of another source when a skipped new
+/// item of the run also requires it, so the preview and the run both drop the
+/// vanished bundle.
+#[test]
+fn update_previews_a_vanished_bundle_whose_member_keeps_a_recorded_requirer() {
+    let env = Env::new();
+    let reg = env.registry("reg");
+    let other = env.registry("z-other");
+    write_skill(&reg, "shared", "", "member of the vanished bundle");
+    write_skill(&reg, "anchor", "", "selected item");
+    write_bundle(&reg, "old.bundle.yaml", &["shared"]);
+    let requires = format!(
+        "requires:\n  skills: [{{ name: shared, source: {} }}]\n",
+        s(&reg)
+    );
+    write_skill(&other, "r", &requires, "requirer of another source");
+    env.run(&["add", s(&other), "r"]);
+    env.run(&["add", s(&reg), "old"]);
+    env.run(&["add", s(&reg), "anchor"]);
+    fs::remove_file(reg.join("old.bundle.yaml")).unwrap();
+    write_skill(&reg, "new", "requires:\n  skills: [shared]\n", "requirer");
+    write_skill(&reg, "anchor", "requires:\n  skills: [new]\n", "selected");
+    let block = env.consumer().join(".claude/skills/new");
+    fs::create_dir_all(&block).unwrap();
+    fs::write(block.join("SKILL.md"), "user file\n").unwrap();
+
+    let dry = env
+        .command(&["update", "anchor", "--dry-run"])
+        .output()
+        .unwrap();
+    let dry = String::from_utf8_lossy(&dry.stdout).into_owned();
+    let _ = env
+        .command(&["update", "anchor", "--yes"])
+        .output()
+        .unwrap();
+    let lock = env.lock();
+    let kept = lock["bundles"]
+        .as_array()
+        .is_some_and(|bundles| bundles.iter().any(|b| b["name"] == "old"));
+    assert!(!kept, "{lock:#}");
+    assert!(announces_bundle_drop(&dry, "old"), "{dry}");
+}
+
+#[test]
+fn update_previews_a_vanished_bundle_whose_new_requirer_is_skipped() {
+    let env = Env::new();
+    let reg = env.registry("reg");
+    write_skill(&reg, "shared", "", "member of the vanished bundle");
+    write_skill(&reg, "anchor", "", "selected item");
+    write_bundle(&reg, "old.bundle.yaml", &["shared"]);
+    env.run(&["add", s(&reg), "old"]);
+    env.run(&["add", s(&reg), "anchor"]);
+    fs::remove_file(reg.join("old.bundle.yaml")).unwrap();
+    write_skill(&reg, "new", "requires:\n  skills: [shared]\n", "requirer");
+    write_skill(&reg, "anchor", "requires:\n  skills: [new]\n", "selected");
+    // An unmanaged file blocks `new`, so nothing requires `shared`.
+    let block = env.consumer().join(".claude/skills/new");
+    fs::create_dir_all(&block).unwrap();
+    fs::write(block.join("SKILL.md"), "user file\n").unwrap();
+
+    let dry = env
+        .command(&["update", "anchor", "--dry-run"])
+        .output()
+        .unwrap();
+    let dry = String::from_utf8_lossy(&dry.stdout).into_owned();
+    let _ = env
+        .command(&["update", "anchor", "--yes"])
+        .output()
+        .unwrap();
+    let lock = env.lock();
+    let kept = lock["bundles"]
+        .as_array()
+        .is_some_and(|bundles| bundles.iter().any(|b| b["name"] == "old"));
+    assert!(kept, "{lock:#}");
+    assert!(!announces_bundle_drop(&dry, "old"), "{dry}");
 }
 
 #[test]

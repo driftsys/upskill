@@ -169,11 +169,15 @@ which is a cascade removal. The filter now also takes an entry whose
 `required_by` is not empty, names no requirer that the lockfile records, and is
 listed by no recorded bundle of the source. A member of a recorded bundle
 follows its bundle: when the bundle no longer lists it in the source, `update`
-removes it as `no longer in source`, as it did before. This is the `doctor`
+removes it as `no longer in source`, as it did before, unless an installed item
+that the run did not evaluate and does not remove requires it, while the source
+of the member still holds it
+([#750](https://github.com/driftsys/upskill/issues/750)). This is the `doctor`
 condition for an orphaned dependency, shared as
 `Lockfile::is_orphaned_dependency`. An entry that still has an installed
-requirer keeps the earlier behaviour: when that requirer no longer requires the
-entry in the source, `update` still removes the entry as `no longer in source`.
+requirer that the run evaluates keeps the earlier behaviour: when that requirer
+no longer requires the entry in the source, `update` still removes the entry as
+`no longer in source`.
 
 Known limit: `doctor` cannot tell an item installed by name before it was
 required (`add e`, then `add d`) from a pure dependency. After the exclude of
