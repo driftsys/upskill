@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.10.1] (2026-12-09)
+
+### Bug Fixes
+
+- **update:** keep a dropped bundle member that an unevaluated item requires
+  ([#750]) ([#753]) ([2076267])
+
+[0.10.1]: https://github.com/driftsys/upskill/compare/v0.10.0...v0.10.1
+[2076267]: https://github.com/driftsys/upskill/commit/2076267
+[#750]: https://github.com/driftsys/upskill/issues/750
+[#753]: https://github.com/driftsys/upskill/issues/753
+
 ## [0.10.0] (2026-12-08)
 
 ### Bug Fixes
