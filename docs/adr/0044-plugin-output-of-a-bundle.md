@@ -142,11 +142,12 @@ empty, names no requirer that the lockfile records (the `doctor` condition for
 an orphaned dependency), and is listed by no recorded bundle of the source. A
 member of a recorded bundle follows its bundle: when the bundle no longer lists
 it in the source, `update` removes it as `no longer in source`, unless an
-installed item that the run did not evaluate requires it
+installed item that the run did not evaluate and does not remove requires it,
+while the source of the member still holds it
 ([#750](https://github.com/driftsys/upskill/issues/750)). Without this, `update`
 removed such a dependency as `no longer in source` after an exclude removal that
 kept the `required_by` links. A dependency that still has an installed requirer
-keeps the earlier behaviour. See the amendment of
+that the run evaluates keeps the earlier behaviour. See the amendment of
 [AD-0045](0045-record-add-excludes-in-lockfile.md) and
 [#613](https://github.com/driftsys/upskill/issues/613).
 

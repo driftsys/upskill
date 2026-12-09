@@ -2529,20 +2529,25 @@ fn assert_unreachable_requirer_keeps_d(env: &Env, req: &Path) {
             words.eq(["remove", "skill", "d"])
         });
         assert!(!removes_d, "{run}: {dry}");
-        let out = env.command(&["update", "--yes"]).output().unwrap();
-        let text = String::from_utf8_lossy(&out.stdout).into_owned()
-            + &String::from_utf8_lossy(&out.stderr);
-        // Exit code 1 reports the skipped source; the run still reports `d`.
-        assert_eq!(out.status.code(), Some(1), "{run}: {text}");
-        assert!(text.contains("source not reachable"), "{run}: {text}");
-        let d_kept = text
-            .lines()
-            .any(|line| line.contains("skill d ") && line.contains("up to date"));
-        assert!(d_kept, "{run}: {text}");
+        assert_unreachable_run_keeps_d(env);
         assert!(env.installed("r"), "{run}");
         assert!(env.installed("d"), "{run}");
         assert!(has_lock_item(&env.lock(), "d"), "{run}");
     }
+}
+
+/// Runs `update --yes` with a source that cannot be fetched: exit code 1
+/// reports the skipped source, and the run still reports `d` as up to date.
+fn assert_unreachable_run_keeps_d(env: &Env) {
+    let out = env.command(&["update", "--yes"]).output().unwrap();
+    let text =
+        String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{text}");
+    assert!(text.contains("source not reachable"), "{text}");
+    let d_kept = text
+        .lines()
+        .any(|line| line.contains("skill d ") && line.contains("up to date"));
+    assert!(d_kept, "{text}");
 }
 
 /// `dep` has a bundle `b` with the skills `x` and `d`.
@@ -2762,9 +2767,11 @@ fn update_keeps_a_dropped_bundle_member_whose_requirer_is_outside_the_kind_restr
 
 #[test]
 fn update_of_a_name_keeps_a_dropped_bundle_member_whose_requirer_is_not_selected() {
+    // `update d` does not read `r`, which now requires nothing.
     let env = Env::new();
-    dropped_member_setup(&env);
-    env.run(&["update", "x", "--yes"]);
+    let (_, req) = dropped_member_setup(&env);
+    write_skill(&req, "r", "", "requires nothing");
+    env.run(&["update", "d", "--yes"]);
     assert!(env.installed("r") && env.installed("d"), "{:#}", env.lock());
 }
 
@@ -2818,7 +2825,7 @@ fn update_keeps_a_dropped_bundle_member_when_one_of_two_requirers_is_not_evaluat
     write_bundle(&dep, "b.bundle.yaml", &["x"]);
     write_skill(&dep, "s", "", "requires nothing");
     make_unreachable(&env, &req);
-    let _ = env.command(&["update", "--yes"]).output().unwrap();
+    assert_unreachable_run_keeps_d(&env);
     assert!(env.installed("d") && env.installed("s"), "{:#}", env.lock());
 }
 
@@ -2857,6 +2864,49 @@ fn update_removes_a_dropped_bundle_member_whose_requirer_is_replaced() {
         assert_eq!(has_lock_item(&env.lock(), "Guard"), blocked, "{text}");
         assert_eq!(has_lock_item(&env.lock(), "Warden"), !blocked, "{text}");
     }
+}
+
+/// `shared` keeps its recorded requirer of another source when a skipped new
+/// item of the run also requires it, so the preview and the run both drop the
+/// vanished bundle.
+#[test]
+fn update_previews_a_vanished_bundle_whose_member_keeps_a_recorded_requirer() {
+    let env = Env::new();
+    let reg = env.registry("reg");
+    let other = env.registry("z-other");
+    write_skill(&reg, "shared", "", "member of the vanished bundle");
+    write_skill(&reg, "anchor", "", "selected item");
+    write_bundle(&reg, "old.bundle.yaml", &["shared"]);
+    let requires = format!(
+        "requires:\n  skills: [{{ name: shared, source: {} }}]\n",
+        s(&reg)
+    );
+    write_skill(&other, "r", &requires, "requirer of another source");
+    env.run(&["add", s(&other), "r"]);
+    env.run(&["add", s(&reg), "old"]);
+    env.run(&["add", s(&reg), "anchor"]);
+    fs::remove_file(reg.join("old.bundle.yaml")).unwrap();
+    write_skill(&reg, "new", "requires:\n  skills: [shared]\n", "requirer");
+    write_skill(&reg, "anchor", "requires:\n  skills: [new]\n", "selected");
+    let block = env.consumer().join(".claude/skills/new");
+    fs::create_dir_all(&block).unwrap();
+    fs::write(block.join("SKILL.md"), "user file\n").unwrap();
+
+    let dry = env
+        .command(&["update", "anchor", "--dry-run"])
+        .output()
+        .unwrap();
+    let dry = String::from_utf8_lossy(&dry.stdout).into_owned();
+    let _ = env
+        .command(&["update", "anchor", "--yes"])
+        .output()
+        .unwrap();
+    let lock = env.lock();
+    let kept = lock["bundles"]
+        .as_array()
+        .is_some_and(|bundles| bundles.iter().any(|b| b["name"] == "old"));
+    assert!(!kept, "{lock:#}");
+    assert!(announces_bundle_drop(&dry, "old"), "{dry}");
 }
 
 #[test]

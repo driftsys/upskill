@@ -61,9 +61,10 @@ the name of a second program.
   (issue #649). The items of that bundle are removed as "no longer in source",
   except those that the lockfile marks `direct`, which stay. A lockfile written
   by an earlier upskill has no `direct` field, so for the old install every item
-  of that bundle is removed, also an item that the user added by name; the user
-  runs `upskill add <source> <item>` again to keep it. For an install by item
-  name, `update` removes the old `upskill-cli` as "no longer in source" and
+  of that bundle is removed, also an item that the user added by name, unless an
+  installed item that the run did not evaluate requires it (issue #750); the
+  user runs `upskill add <source> <item>` again to keep it. For an install by
+  item name, `update` removes the old `upskill-cli` as "no longer in source" and
   keeps the other six old skills beside the plugin's copies. A user with the old
   install runs `upskill remove` on the old names that stay, so that each skill
   exists once. `remove` fails for a name that is not in the lockfile, so after
