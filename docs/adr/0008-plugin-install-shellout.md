@@ -330,12 +330,16 @@ uninstall functions return a `PluginOutcome`, the check functions return a
 ### Platform scope
 
 Per PR #135 the supported Windows path is `install.sh` under WSL — `upskill`
-runs as a Linux ELF binary regardless of host OS. Inside WSL all four target
-CLIs are present on PATH as ordinary Linux executables (Claude Code, Copilot,
-opencode, and VS Code each ship Linux builds; VS Code's WSL-remote workflow
-additionally injects a `code` shim that proxies to Windows-side `code.exe` via
-interop). Shellout is indistinguishable from native Linux — no `cfg!(windows)`
-branches, no `PATHEXT` handling, no `.cmd` argument-escaping concerns.
+runs as a Linux ELF binary regardless of host OS. Amendment (2026-12): releases
+also ship native Windows binaries (x64 and ARM64) with `install.ps1`. On native
+Windows, the shell-out runs each client CLI through `cmd /c`, so that `PATHEXT`
+finds `.cmd` and `.bat` wrappers (`src/plugin.rs`); the rest of this section
+describes WSL. Inside WSL all four target CLIs are present on PATH as ordinary
+Linux executables (Claude Code, Copilot, opencode, and VS Code each ship Linux
+builds; VS Code's WSL-remote workflow additionally injects a `code` shim that
+proxies to Windows-side `code.exe` via interop). Shellout is indistinguishable
+from native Linux — no `cfg!(windows)` branches, no `PATHEXT` handling, no
+`.cmd` argument-escaping concerns.
 
 Presence detection for the warn-skip policy uses `Command::spawn()` and matches
 `ErrorKind::NotFound`, which is portable across every platform Rust targets — no

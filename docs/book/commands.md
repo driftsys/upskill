@@ -1201,6 +1201,9 @@ The command is quiet by design:
   upskill 0.10.0 is available (you have 0.9.4): curl -fsSL https://raw.githubusercontent.com/driftsys/upskill/main/install.sh | sh
   ```
 
+  On Windows the line ends with
+  `irm https://raw.githubusercontent.com/driftsys/upskill/main/install.ps1 | iex`.
+
   A failed or timed-out lookup prints nothing. Setting `UPSKILL_NO_UPDATE_CHECK`
   to a nonempty value skips the check. `update --check` does not include it.
 - It exits with code 0 in every case after the arguments are parsed (a usage

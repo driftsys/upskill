@@ -313,9 +313,16 @@ pub fn decide_release(cache: &mut NoticeCache, current: Version, repeat: bool) -
     }
     cache.release.reported = Some(latest_text);
     Some(format!(
-        "upskill {latest} is available (you have {current}): curl -fsSL https://raw.githubusercontent.com/driftsys/upskill/main/install.sh | sh"
+        "upskill {latest} is available (you have {current}): {INSTALL_COMMAND}"
     ))
 }
+
+/// The command that installs the latest release on this platform.
+const INSTALL_COMMAND: &str = if cfg!(windows) {
+    "irm https://raw.githubusercontent.com/driftsys/upskill/main/install.ps1 | iex"
+} else {
+    "curl -fsSL https://raw.githubusercontent.com/driftsys/upskill/main/install.sh | sh"
+};
 
 impl NoticeCache {
     /// An absent, unreadable or invalid file is an empty cache.
@@ -1840,12 +1847,12 @@ mod tests {
     fn decide_release_prints_once_then_silent() {
         let mut cache = cache_with_latest(ver(0, 10, 0));
         let line = decide_release(&mut cache, ver(0, 9, 4), false);
-        assert_eq!(
-            line.as_deref(),
-            Some(
-                "upskill 0.10.0 is available (you have 0.9.4): curl -fsSL https://raw.githubusercontent.com/driftsys/upskill/main/install.sh | sh"
-            )
-        );
+        let expected = if cfg!(windows) {
+            "upskill 0.10.0 is available (you have 0.9.4): irm https://raw.githubusercontent.com/driftsys/upskill/main/install.ps1 | iex"
+        } else {
+            "upskill 0.10.0 is available (you have 0.9.4): curl -fsSL https://raw.githubusercontent.com/driftsys/upskill/main/install.sh | sh"
+        };
+        assert_eq!(line.as_deref(), Some(expected));
         assert_eq!(decide_release(&mut cache, ver(0, 9, 4), false), None);
     }
 

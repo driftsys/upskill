@@ -52,8 +52,11 @@ For opencode, or when you want no plugin, install the CLI and add the skills
 with `upskill add`:
 
 ```bash
-# Linux / macOS (Windows: run inside WSL)
+# Linux / macOS / WSL
 curl -fsSL https://raw.githubusercontent.com/driftsys/upskill/main/install.sh | sh
+
+# Windows (PowerShell)
+irm https://raw.githubusercontent.com/driftsys/upskill/main/install.ps1 | iex
 
 # Or, with a Rust toolchain:
 cargo install upskill
