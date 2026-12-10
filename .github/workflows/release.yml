@@ -70,7 +70,9 @@ jobs:
           case "${{ matrix.target }}" in
           *-windows-*)
             # With +crt-static the binary imports no C runtime DLL.
-            if grep -aiqE 'vcruntime[0-9]+\.dll|api-ms-win-crt' "./target/${{ matrix.target }}/release/upskill.exe"; then
+            exe="./target/${{ matrix.target }}/release/upskill.exe"
+            test -f "${exe}"
+            if grep -aiqE 'vcruntime[0-9]+\.dll|api-ms-win-crt' "${exe}"; then
               echo "upskill.exe links the C runtime dynamically" >&2
               exit 1
             fi
@@ -145,6 +147,14 @@ jobs:
           } finally {
             Stop-Process -Id $server.Id
           }
+      # Users run `irm ... | iex`: the script must leave the session's
+      # variables and preferences unchanged, in PowerShell 7 and 5.1.
+      - name: Run install.ps1 through Invoke-Expression (PowerShell 7)
+        shell: pwsh
+        run: ./.github/scripts/check-install-iex.ps1 -Target ${{ matrix.target }}
+      - name: Run install.ps1 through Invoke-Expression (Windows PowerShell 5.1)
+        shell: powershell
+        run: ./.github/scripts/check-install-iex.ps1 -Target ${{ matrix.target }}
 
   release:
     name: Publish release
