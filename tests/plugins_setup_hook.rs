@@ -121,20 +121,28 @@ fn setup_missing_cli_prints_install_message_for_copilot() {
     );
 }
 
-/// In Git Bash on Windows, the message names the PowerShell installer.
+/// In Git Bash, MSYS2 or Cygwin on Windows, the message names the PowerShell
+/// installer.
 #[test]
 fn setup_missing_cli_names_the_powershell_installer_in_git_bash() {
-    let env = Env::new();
-    let uname = env.root().join("bin/uname");
-    fs::write(&uname, "#!/bin/sh\necho MINGW64_NT-10.0-26100\n").unwrap();
-    fs::set_permissions(&uname, fs::Permissions::from_mode(0o755)).unwrap();
-    let v = json(&env.run("claude"));
-    assert_eq!(
-        v["systemMessage"],
-        format!(
-            "{LINE1}\nirm https://raw.githubusercontent.com/driftsys/upskill/main/install.ps1 | iex"
-        )
-    );
+    for system in [
+        "MINGW64_NT-10.0-26100",
+        "MSYS_NT-10.0-26100",
+        "CYGWIN_NT-10.0-26100",
+    ] {
+        let env = Env::new();
+        let uname = env.root().join("bin/uname");
+        fs::write(&uname, format!("#!/bin/sh\necho {system}\n")).unwrap();
+        fs::set_permissions(&uname, fs::Permissions::from_mode(0o755)).unwrap();
+        let v = json(&env.run("claude"));
+        assert_eq!(
+            v["systemMessage"],
+            format!(
+                "{LINE1}\nirm https://raw.githubusercontent.com/driftsys/upskill/main/install.ps1 | iex"
+            ),
+            "{system}"
+        );
+    }
 }
 
 #[test]
