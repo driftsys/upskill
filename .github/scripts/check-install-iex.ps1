@@ -2,7 +2,9 @@
 # the built release files in dist/. Checks that the session keeps its
 # variables and preferences, and that the built upskill.exe is installed.
 # Written for both PowerShell 7 and Windows PowerShell 5.1.
-param([Parameter(Mandatory = $true)][string]$Target)
+# The parameter is not named Target: PowerShell variable names ignore case, so
+# it would hide a leaked $target of install.ps1.
+param([Parameter(Mandatory = $true)][string]$AssetTarget)
 
 $ErrorActionPreference = 'Continue'
 $ProgressPreference = 'Continue'
@@ -32,7 +34,7 @@ try {
     }
 
     $built = Join-Path $env:RUNNER_TEMP ('built-iex-' + $PSVersionTable.PSVersion.Major)
-    Expand-Archive -Path "dist/upskill-$Target.zip" -DestinationPath $built
+    Expand-Archive -Path "dist/upskill-$AssetTarget.zip" -DestinationPath $built
     $want = (Get-FileHash (Join-Path $built 'upskill.exe')).Hash
     $got = (Get-FileHash (Join-Path $env:UPSKILL_INSTALL_DIR 'upskill.exe')).Hash
     if ($want -ne $got) { throw "installed upskill.exe ($got) is not the built one ($want)" }

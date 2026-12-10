@@ -151,10 +151,10 @@ jobs:
       # variables and preferences unchanged, in PowerShell 7 and 5.1.
       - name: Run install.ps1 through Invoke-Expression (PowerShell 7)
         shell: pwsh
-        run: ./.github/scripts/check-install-iex.ps1 -Target ${{ matrix.target }}
+        run: ./.github/scripts/check-install-iex.ps1 -AssetTarget ${{ matrix.target }}
       - name: Run install.ps1 through Invoke-Expression (Windows PowerShell 5.1)
         shell: powershell
-        run: ./.github/scripts/check-install-iex.ps1 -Target ${{ matrix.target }}
+        run: ./.github/scripts/check-install-iex.ps1 -AssetTarget ${{ matrix.target }}
 
   release:
     name: Publish release
