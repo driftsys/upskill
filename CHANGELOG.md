@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.10.2] (2026-12-11)
+
+### Bug Fixes
+
+- quote a leading tilde, read old configs in search, and note an unreadable
+  lockfile ([#708], [#730], [#740], [#741], [#742]) ([#756]) ([83c067d])
+
+### Features
+
+- **release:** ship native Windows binaries with a PowerShell installer ([#757])
+  ([33a93dc])
+
+[0.10.2]: https://github.com/driftsys/upskill/compare/v0.10.1...v0.10.2
+[83c067d]: https://github.com/driftsys/upskill/commit/83c067d
+[#708]: https://github.com/driftsys/upskill/issues/708
+[#730]: https://github.com/driftsys/upskill/issues/730
+[#740]: https://github.com/driftsys/upskill/issues/740
+[#741]: https://github.com/driftsys/upskill/issues/741
+[#742]: https://github.com/driftsys/upskill/issues/742
+[#756]: https://github.com/driftsys/upskill/issues/756
+[33a93dc]: https://github.com/driftsys/upskill/commit/33a93dc
+[#757]: https://github.com/driftsys/upskill/issues/757
+
 ## [0.10.1] (2026-12-09)
 
 ### Bug Fixes
