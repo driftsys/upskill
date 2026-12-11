@@ -330,24 +330,28 @@ uninstall functions return a `PluginOutcome`, the check functions return a
 ### Platform scope
 
 Per PR #135 the supported Windows path is `install.sh` under WSL — `upskill`
-runs as a Linux ELF binary regardless of host OS. Inside WSL all four target
-CLIs are present on PATH as ordinary Linux executables (Claude Code, Copilot,
-opencode, and VS Code each ship Linux builds; VS Code's WSL-remote workflow
-additionally injects a `code` shim that proxies to Windows-side `code.exe` via
-interop). Shellout is indistinguishable from native Linux — no `cfg!(windows)`
-branches, no `PATHEXT` handling, no `.cmd` argument-escaping concerns.
+runs as a Linux ELF binary regardless of host OS. Amendment (2026-12): releases
+also ship native Windows binaries (x64 and ARM64) with `install.ps1`. On native
+Windows, the shell-out runs each client CLI through `cmd /c`, so that `PATHEXT`
+finds `.cmd` and `.bat` wrappers (`src/plugin.rs`). The rest of this paragraph
+describes WSL. Inside WSL all four target CLIs are present on PATH as ordinary
+Linux executables (Claude Code, Copilot, opencode, and VS Code each ship Linux
+builds; VS Code's WSL-remote workflow additionally injects a `code` shim that
+proxies to Windows-side `code.exe` via interop). Shellout is indistinguishable
+from native Linux — no `cfg!(windows)` branches, no `PATHEXT` handling, no
+`.cmd` argument-escaping concerns.
 
 Presence detection for the warn-skip policy uses `Command::spawn()` and matches
 `ErrorKind::NotFound`, which is portable across every platform Rust targets — no
 `which` crate dependency, consistent with ADR-0001 §3.
 
-Since PR #157, `upskill` itself builds and runs on native Windows
-(`cargo install upskill`, `USERPROFILE` fallback, Windows CI). However, plugin
-CLI shellout on native Windows has known limitations: `.cmd`/`.bat` shim
-resolution via `PATHEXT`, Rust 1.77 batch-argument escaping, and VS Code
-Insiders discovery are not yet handled. WSL remains the primary supported path
-for plugin shellout; native Windows plugin support would need its own ADR if
-demand materialises.
+Since PR #157, `upskill` itself builds and runs on native Windows (`USERPROFILE`
+fallback, Windows CI), and since the amendment above it installs from a release
+binary with `install.ps1`. Both WSL and native Windows are supported. On native
+Windows, the `cmd /c` shell-out resolves `.cmd` and `.bat` shims through
+`PATHEXT`. The arguments are not escaped for `cmd`, so a plugin id or
+marketplace source that contains a `cmd` special character such as `&`, `|` or
+`%` is not passed unchanged. VS Code Insiders discovery is not handled.
 
 ## Consequences
 

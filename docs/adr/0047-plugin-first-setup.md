@@ -30,8 +30,9 @@ the name of a second program.
 4. **Release check in the CLI.** `upskill update --notice` also checks for a
    newer CLI release. It lists the tags `vMAJOR.MINOR.PATCH` of
    `driftsys/upskill` with `git ls-remote --tags`, at most once in 24 hours,
-   with a 3-second limit. It prints one line with the `install.sh` command once
-   for each latest version, or at every run with `--repeat`.
+   with a 3-second limit. It prints one line with the install command once for
+   each latest version, or at every run with `--repeat`. The command is
+   `install.sh` for a Unix binary and `install.ps1` for a Windows binary.
    `UPSKILL_NO_UPDATE_CHECK` set to a nonempty value skips the check. A failure
    prints nothing, and the next attempt waits for the 24 hours. `update --check`
    does not include it.
@@ -73,8 +74,8 @@ the name of a second program.
   release can ship before the plugin is regenerated.
 - A tag exists a few minutes before its release binaries finish uploading, so
   `install.sh` can install the previous version in that window.
-- Every user gets the `install.sh` line for a newer release, also when the CLI
-  came from `cargo install` or a package manager.
+- Every user gets the install line for a newer release, also when the CLI came
+  from `cargo install` or a package manager.
 - opencode users running `upskill add driftsys/upskill` see the line that
   reports one skipped hook item.
 

@@ -1195,11 +1195,15 @@ The command is quiet by design:
   stores the latest `vX.Y.Z` tag under the key `release` of `notice.json`. A
   failed lookup keeps the stored tag, and the next attempt waits for the 24
   hours. It prints one line, once for each version, when that version is greater
-  than the running one (with `--repeat`, at every run):
+  than the running one (with `--repeat`, at every run). The install command
+  depends on the platform the binary was built for. On macOS and Linux:
 
   ```text
   upskill 0.10.0 is available (you have 0.9.4): curl -fsSL https://raw.githubusercontent.com/driftsys/upskill/main/install.sh | sh
   ```
+
+  On Windows the line ends with this command instead:
+  `irm https://raw.githubusercontent.com/driftsys/upskill/main/install.ps1 | iex`.
 
   A failed or timed-out lookup prints nothing. Setting `UPSKILL_NO_UPDATE_CHECK`
   to a nonempty value skips the check. `update --check` does not include it.

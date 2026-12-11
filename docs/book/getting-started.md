@@ -60,16 +60,20 @@ curl -fsSL https://raw.githubusercontent.com/driftsys/upskill/main/install.sh | 
 `UPSKILL_VERSION` pins a release tag (default: latest) and `UPSKILL_INSTALL_DIR`
 overrides the install location (default `$HOME/.local/bin`).
 
-**Windows (native — CMD / PowerShell):**
+**Windows (native — PowerShell):**
 
 ```powershell
-cargo install upskill
+irm https://raw.githubusercontent.com/driftsys/upskill/main/install.ps1 | iex
 ```
 
-Requires a [Rust toolchain](https://rustup.rs). The binary has no other runtime
-dependencies. `HOME` and `USERPROFILE` are both recognised as the global install
-root, so the standard Windows `USERPROFILE` variable works without any extra
-setup.
+The script installs the release binary for x64 or ARM64 Windows in
+`%USERPROFILE%\.local\bin` after it verifies the checksum, and prints the
+command that adds that directory to your user `PATH` when it is not there yet.
+The binary needs no Visual C++ runtime. `UPSKILL_VERSION` pins a release tag,
+`UPSKILL_INSTALL_DIR` overrides the install location, and `UPSKILL_BASE_URL`
+downloads the release files from another URL, such as an internal mirror. `HOME`
+and `USERPROFILE` are both recognised as the global install root, so the
+standard Windows `USERPROFILE` variable works without any extra setup.
 
 **Windows (WSL):** use the Linux install command above inside your WSL terminal.
 

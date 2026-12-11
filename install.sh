@@ -3,7 +3,7 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/driftsys/upskill/main/install.sh | sh
 #
-# Windows users: run this inside WSL.
+# Native Windows: use install.ps1. Inside WSL, use this script.
 set -eu
 
 REPO="driftsys/upskill"

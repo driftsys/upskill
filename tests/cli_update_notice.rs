@@ -1516,10 +1516,16 @@ fn overlapping_notices_keep_each_others_cache_entries_when_the_run_lock_is_unava
 
 const CURRENT: &str = env!("CARGO_PKG_VERSION");
 
+/// The install command of the release line, which depends on the platform the
+/// binary was built for.
+const INSTALL_COMMAND: &str = if cfg!(windows) {
+    "irm https://raw.githubusercontent.com/driftsys/upskill/main/install.ps1 | iex"
+} else {
+    "curl -fsSL https://raw.githubusercontent.com/driftsys/upskill/main/install.sh | sh"
+};
+
 fn release_line(latest: &str) -> String {
-    format!(
-        "upskill {latest} is available (you have {CURRENT}): curl -fsSL https://raw.githubusercontent.com/driftsys/upskill/main/install.sh | sh\n"
-    )
+    format!("upskill {latest} is available (you have {CURRENT}): {INSTALL_COMMAND}\n")
 }
 
 /// A local repository with one commit and the tags `tags`.
