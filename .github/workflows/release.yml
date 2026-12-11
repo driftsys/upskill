@@ -51,7 +51,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y musl-tools
       - name: Install cross
         if: matrix.cross
-        uses: taiki-e/install-action@v2.87.30
+        uses: taiki-e/install-action@v2.90.3
         with:
           tool: cross
       - name: Build (cargo)
@@ -109,7 +109,7 @@ jobs:
             os: windows-11-arm
     steps:
       - uses: actions/checkout@v7.0.1
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.x"
       - uses: actions/download-artifact@v8
