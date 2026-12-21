@@ -8,6 +8,14 @@ snapshot; a stable name does not imply that external research remains current.
 
 ## Research
 
+- [Codex CLI customization research](codex-client-research.md): where Codex
+  0.172.0 loads rules, skills, agents, commands, hooks, MCP and LSP servers and
+  plugins.
+
+- [Codex project rules through a reader plugin](codex-rule-adapter-trial.md):
+  reader hook trials on Codex 0.172.0 and the fresh-clone repeat on 0.179.0 with
+  both plugin manifest layouts.
+
 - [Bounded customization architecture decision](customization-baseline-adoption-decision.md):
   accepted A organizing baseline, explicit sharing and selection/lifecycle
   policies; native routes and production activation remain gated.
