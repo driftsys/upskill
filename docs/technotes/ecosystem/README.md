@@ -40,6 +40,19 @@ not record decisions. A decision belongs in an [ADR](../../adr/README.md).
 - [Trial of a rule delivered by a session-start hook](hook-rule-trial.md): runs
   of Claude Code and Copilot CLI with a rule in a plugin hook.
 
+## Notes per client and on standards
+
+Read on 2026-12-21, to see where the clients are going.
+
+- [Claude Code](client-claude-code.md)
+- [GitHub Copilot](client-copilot.md)
+- [Codex](client-codex.md), with the output of a possible upskill adapter.
+- [opencode](client-opencode.md)
+- [Clients that upskill does not support](client-others.md): Cursor, Gemini CLI,
+  Antigravity, Windsurf, Kiro and Cline.
+- [Shared standards](standards.md): Agent Plugins, Agent Skills, `AGENTS.md`,
+  MCP and OpenAPM.
+
 ## Notes per theme
 
 - [Rule delivery](rule-delivery.md): how each tool delivers rules, and what no

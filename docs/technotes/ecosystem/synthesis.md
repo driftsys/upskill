@@ -193,6 +193,71 @@ APM released v1.0.0 on 2026-12-18. The notes on [APM](apm.md) and
   skills and the agent of a packed plugin, still resolves the Copilot CLI
   variant, and still drops the hook with no message.
 
+## Findings of the client study
+
+Six notes record where the clients and the standards are going:
+[Claude Code](client-claude-code.md), [Copilot](client-copilot.md),
+[Codex](client-codex.md), [opencode](client-opencode.md),
+[the other clients](client-others.md) and [the standards](standards.md). They
+are based on documentation, changelogs and issues, read on 2026-12-21.
+
+- **The clients take over the distribution of plugins.** Claude Code, Copilot
+  and Codex each have plugins, marketplaces, versions, updates, settings per
+  project, and controls for an organization: allowlists of marketplaces, forced
+  and blocked plugins. For content that a plugin can carry, an installer of a
+  third party adds little on these clients. The governance that this note
+  proposed for upskill is, for plugins, a feature of the clients.
+- **A second plugin format exists: Agent Plugins.** Amazon, Cursor, Google
+  DeepMind, Microsoft, OpenAI and Vercel maintain it. Codex, Copilot and Cursor
+  read it. Claude Code does not. It carries skills, MCP servers and, since
+  version 1.1.0, hooks. `pack` writes the Claude Code format and a Copilot CLI
+  format that is now the legacy one. One output in the Agent Plugins format
+  would reach three clients, Codex included.
+- **No plugin standard carries the whole mix.** Rules and agents are outside
+  Agent Plugins. Claude Code and Codex have no way to put a rule in a plugin.
+  Copilot has a folder for it that does not work as specified. Cursor does carry
+  rules in a plugin. The mix remains the place where upskill adds what the
+  clients and the standards do not.
+- **A rule with a path scope and an agent stay different per client.** Skills
+  and rules with no scope are standard. Commands disappear: three clients state
+  that a command is a skill.
+- **The clients read the folders of each other.** Copilot CLI, opencode and
+  Cursor read `.claude/skills` and `.agents/skills`. upskill writes one copy of
+  a skill per client, so a client can see the same skill two or three times.
+- **opencode changed with version 2.** Its configuration keys and its plugin
+  interface are new. The opencode output of upskill needs a check.
+- **A generic install covers the clients that upskill does not support** for
+  skills, through `.agents/skills/`, and for rules with no scope, through an
+  `AGENTS.md` section. This supports the decision to add clients on request.
+
+### What the studies change in the direction
+
+The studies point to one reading of the position of upskill. The clients and the
+standards now cover the install, the versions, the updates and the controls of a
+plugin. They do not cover the source of the mix, the rules, the agents, and the
+difference between clients. upskill is strongest as the tool that keeps one
+source of the mix and releases it in the forms that the clients install by
+themselves, and that deploys directly only what no plugin carries.
+
+Changes to the proposed order that follow:
+
+1. **Rules in the plugin, by a hook.** The [hook trial](hook-rule-trial.md)
+   shows that this works on Claude Code and Copilot CLI. It removes the main
+   reason for a separate install step, and most of the `init` skill.
+2. **An Agent Plugins output of `pack`**, before or with the Codex adapter. It
+   replaces the legacy Copilot CLI output and serves Codex and Cursor.
+3. **The Codex adapter** is then small: the plugin output, an `AGENTS.md`
+   section with a marker for rules, and the agent files.
+4. **One location per skill.** A decision on the copies of a skill, because the
+   clients read several folders.
+5. **Governance is reduced** to what the clients do not do: a record of what a
+   project installed across clients, a check mode for CI, and the checks of
+   content in `lint`. A policy file of upskill is not needed for plugins.
+6. **The direct deployment by `add`** stays for rules, for agents, for opencode,
+   and for teams that do not use plugins. Its weight in the product decreases.
+
+These are proposals for the decision session. They record no decision.
+
 ## What is not proposed
 
 - A consumer manifest with a frozen install. Project output is committed, and
