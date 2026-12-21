@@ -4,6 +4,9 @@
 - **Documentation:** <https://microsoft.github.io/apm/>
 - **Version read:** v0.39.3, released 2026-12-01. Python, Apache-2.0, about
   4,500 stars.
+- **Update of 2026-12-21:** v1.0.0 was released on 2026-12-18. The section
+  [Changes in v1.0.0](#changes-in-v100) lists what changed. The other sections
+  describe v0.39.3, except where they name v1.0.0.
 - **Evidence:** README, documentation pages, and parts of the source under
   `src/apm_cli/`. Not installed, not run. See the
   [evidence snapshot](README.md#evidence-snapshot).
@@ -108,7 +111,51 @@ and an inventory export. See [governance](governance.md).
 - Dependabot and Renovate can update APM manifests. JFrog Artifactory hosts APM
   packages.
 - The formats are published as a specification, OpenAPM v0.1, with conformance
-  tests.
+  tests. OpenAPM 1.0.0 was published with APM v1.0.0.
+
+## Changes in v1.0.0
+
+Eight releases followed v0.39.3: v0.40.0 to v0.42.0, then v1.0.0. This section
+is based on the release notes and on the documentation at the tag `v1.0.0`, read
+on 2026-12-21. The repository has about 4,600 stars.
+
+- **A stable specification.** OpenAPM 1.0.0 covers the manifest, the lockfile,
+  the policy format, the resolution rules, the table of primitives and targets,
+  and the conformance method. It does not cover a registry API. A document that
+  conforms to one 1.x version conforms to every later 1.x version. The
+  conformance statement of APM still names v0.1. From v0.41.0, `apm.yml`, the
+  lockfile, the commands and the exit codes are frozen surfaces.
+- **Team targets and personal targets.** `targets:` in `apm.yml` now declares
+  the clients of the team, and only these enter the lockfile. A `--target`
+  outside this set deploys a personal client that never enters the lockfile,
+  also with `--frozen`. `apm targets add` and `apm targets remove` edit the set.
+  Without `targets:`, APM infers the team from the lockfile and from the client
+  folders that git tracks. For a personal Claude Code, `apm compile` writes the
+  team instructions into a section of `CLAUDE.local.md`, which git ignores.
+- **Committed output is the documented default.** A project commits `apm.yml`,
+  `apm.lock.yaml` and every deployed file. In a git repository, APM marks the
+  deployed files as generated in `.gitattributes`.
+- **Policy in layers.** An administrator can place a machine policy file, for
+  example `/etc/apm/policy.yml`. It applies at user scope and at project scope.
+  The organization policy and the repository policy can only make it stricter.
+  `apm policy status` lists the layers. See [governance](governance.md).
+- **Stronger checks for CI.** `apm audit --ci` fails when the part of
+  `AGENTS.md` that APM owns is out of date. `apm compile --check` gives the same
+  verdict and writes nothing. The JSON report has a published schema, and a
+  SARIF output exists.
+- **`apm list` is an inventory.** It reads, offline, every skill, agent,
+  instruction, hook, plugin and MCP server on disk for each client, and compares
+  each with the lockfile.
+- **`apm update` shows a preview per kind.** With or without `--dry-run`, it
+  lists what each dependency adds, removes or changes.
+- **Clients.** `pi` is a new stable target. `--target agents` is removed. APM no
+  longer writes Windsurf hooks. A hook under an event that a client does not
+  document is skipped with one warning for Copilot, Codex, Kiro and Antigravity.
+- **Unchanged.** No command for authors (lint, format, scaffold) was found.
+  Nothing was found that delivers a rule through a native plugin, and nothing
+  that reports the loss of rule activation per rule. The
+  [interoperability trials](interop-trials.md) were repeated with v1.0.0 and
+  gave the same results.
 
 ## Strengths
 
@@ -126,7 +173,9 @@ and an inventory export. See [governance](governance.md).
 - Translation of a plugin to other clients loses namespaces and has no collision
   handling.
 - opencode gets no instructions per file and no hooks.
-- The organization policy does not apply to user-scope installs.
+- The discovery of the organization policy does not work for user-scope
+  installs. Since v1.0.0, a machine policy file and a configured policy source
+  cover the user scope.
 - Requires Python or a native binary built from Python.
 
 ## Ideas for upskill

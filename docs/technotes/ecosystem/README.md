@@ -9,7 +9,8 @@ not record decisions. A decision belongs in an [ADR](../../adr/README.md).
 
 ## Evidence snapshot
 
-- **Dates of reading:** 2026-12-02 and 2026-12-03.
+- **Dates of reading:** 2026-12-02 and 2026-12-03. The APM notes were updated
+  for v1.0.0 on 2026-12-21.
 - **Method:** reading of each tool's public documentation, and for APM, sx and
   the rule tools, parts of the source code. Research subagents did most of the
   reading and reported with a label on each fact: documented, confirmed in

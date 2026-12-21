@@ -60,11 +60,40 @@ code owners and branch protection.
 
 ### Limits that APM documents
 
-- The organization policy does not apply to user-scope installs, because there
-  is no git remote. Approval of executables still applies there.
+- The discovery of the organization policy does not work for user-scope
+  installs, because there is no git remote. Approval of executables still
+  applies there. Since v1.0.0, a machine policy file and a configured policy
+  source cover the user scope: see below.
 - A fork under a personal account finds the policy of the fork owner.
 - A finding about an unmanaged file shows a difference. It is not a security
   verdict, because a lockfile is editable text.
+
+### Changes in v1.0.0
+
+Read on 2026-12-21 in the release notes and in the documentation at the tag
+`v1.0.0`.
+
+- **A machine policy.** An administrator places a policy file on the machine,
+  for example `/etc/apm/policy.yml`. It applies at user scope and at project
+  scope. With `required: true` it refuses every bypass.
+- **Layers.** The machine policy is the base. The organization policy, the
+  repository policy and a policy named by `extends:` can only make it stricter.
+  `apm policy status` lists each layer.
+- **User scope.** `apm config set policy-source <file or URL>` selects the
+  organization policy that the `-g` forms of `install`, `update` and `uninstall`
+  enforce.
+- **New keys.** `mcp.require_pinned_version` requires an exact version on every
+  MCP server from a registry. `$schema` and `schema_required` pin the version of
+  the policy format.
+- **A changed rule.** An `unmanaged_files.exclude` entry of a child policy no
+  longer removes a check of the parent policy.
+- **CI.** `apm audit --ci` judges the same set of clients as `apm install`. It
+  also fails when the part of `AGENTS.md` that APM owns is out of date. Its JSON
+  report has a published schema.
+
+A trial with v1.0.0 and no policy file gave 17 checks, all passed: the lockfile,
+the refs, the presence of the deployed files, orphans, content integrity (hidden
+Unicode and hashes), the approval of hooks, and drift.
 
 ## sx
 

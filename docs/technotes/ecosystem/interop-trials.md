@@ -8,7 +8,7 @@ documentation.
 - **Date:** 2026-12-03.
 - **Fixture:** `driftsys/metapowers` at commit `ee56536` on `main`.
 - **Tools:** `npx skills` 1.10.0, `gh skill` of GitHub CLI 2.105.0 (preview),
-  APM 0.39.4.
+  APM 0.39.4. The APM trials were repeated with APM 1.0.0 on 2026-12-21.
 - **Method:** a research subagent ran each tool in an empty project folder, with
   a temporary home directory and with telemetry disabled. The statements about
   the hook script, the agent files, the plugin that APM resolved, the name
@@ -108,6 +108,30 @@ The repository has 41 `SKILL.md` files in total, for 15 different skill names.
 - With `--target cursor`, the skills go to `.agents/skills/` and the agent goes
   to `.cursor/agents/sdd-gardener.md`. Cursor is a client that upskill does not
   support.
+
+## Repeat with APM 1.0.0
+
+The three APM installs were run again on 2026-12-21 with APM 1.0.0, against
+metapowers at commit `83c21ee`. The results are the same:
+
+- As a dependency, APM installs only the 7 skills of `skills/`, with no message
+  about the rules, the agents and the bundles.
+- From the marketplace, APM resolves `gardenpowers` to
+  `packed/gardenpowers-copilot` for the targets `claude` and `cursor`. The 2
+  skills and the agent arrive. The installed `init` skill is identical to the
+  Copilot CLI variant and differs from the Claude Code variant.
+- No hook file is written, and no line of the output names a hook. Both variants
+  of the plugin hold a `hooks.json` file.
+
+New behaviour seen in these runs:
+
+- `--target` in an empty folder is written to `apm.yml` as `targets:`.
+- `apm marketplace add` warns that the marketplace is not pinned to a ref.
+- In a git repository, APM writes `.gitattributes` and marks the deployed files
+  as generated.
+- `apm list` shows the 3 installed items as `locked`, with their package and
+  commit.
+- `apm audit --ci`, with no policy file, runs 17 checks and exits 0.
 
 ## Findings
 

@@ -142,6 +142,27 @@ Smaller findings: every tool drops rules, bundles and hooks without a message,
 `gh skill` installs the latest tag and not `main`, and its validation asks for a
 `license` field in each skill.
 
+## APM 1.0.0
+
+APM released v1.0.0 on 2026-12-18. The notes on [APM](apm.md) and
+[governance](governance.md) list the changes. Four points concern this note.
+
+- **APM is now a published standard.** OpenAPM 1.0.0 fixes the manifest, the
+  lockfile and the policy format, with a compatibility guarantee. A release of
+  upskill content in this format would now have a stable target. The decision to
+  keep an own schema is not changed by this.
+- **APM has an answer to team content and personal content.** The team declares
+  its clients in the manifest. A developer adds a personal client that never
+  enters the lockfile. upskill has the project scope and the global scope, and
+  no model for a personal client inside a team project.
+- **The distance in governance and in CI checks is larger.** APM now has a
+  machine policy, layers, a check of stale compiled instructions, an inventory
+  command and an update preview per kind. The small governance step of the
+  proposed order stays small, and it covers less of what APM offers.
+- **The interoperability results are unchanged.** APM 1.0.0 still installs the
+  skills and the agent of a packed plugin, still resolves the Copilot CLI
+  variant, and still drops the hook with no message.
+
 ## What is not proposed
 
 - A consumer manifest with a frozen install. Project output is committed, and
