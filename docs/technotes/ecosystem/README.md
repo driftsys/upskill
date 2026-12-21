@@ -55,6 +55,8 @@ Read on 2026-12-21, to see where the clients are going.
 
 ## Notes per theme
 
+- [Techniques to deliver a rule from a plugin](rule-delivery-techniques.md): the
+  mechanisms per client, and a proposed trial.
 - [Demand](demand.md): what users ask for, adoption numbers, and what the
   repositories of upskill show.
 
