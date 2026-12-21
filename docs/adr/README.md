@@ -55,6 +55,7 @@ decision explicitly; documentation moves do not change its status.
 | [0046 — Plugin MVP: hooks, commands, servers and catalog in `pack` output](0046-plugin-mvp-components.md)                      | Accepted                                                                                                                                 |
 | [0047 — Plugin-first setup](0047-plugin-first-setup.md)                                                                        | Accepted                                                                                                                                 |
 | [0048 — Project manifest `upskill.toml`](0048-project-manifest.md)                                                             | Accepted                                                                                                                                 |
+| [0049 — Codex project rules through a committed index and one reader hook](0049-codex-project-rules-reader.md)                 | Accepted                                                                                                                                 |
 
 AD-0015 to AD-0039 describe library code that was removed from `main` and is
 kept on the branch `archive/lifecycle-2026-11`. They are retained as history.
