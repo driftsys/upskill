@@ -1,6 +1,6 @@
 # AD-0049 — Codex project rules through a committed index and one reader hook
 
-Status: **proposed**. Date: 2026-12-21. Amends
+Status: **accepted**. Date: 2026-12-21. Amends
 [AD-0046](0046-plugin-mvp-components.md) and
 [AD-0047](0047-plugin-first-setup.md). The design is
 [the Codex adapter design](../wip/specs/2026-11-29-codex-adapter-design.md); the
