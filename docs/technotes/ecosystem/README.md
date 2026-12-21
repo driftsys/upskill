@@ -55,6 +55,9 @@ Read on 2026-12-21, to see where the clients are going.
 
 ## Notes per theme
 
+- [Demand](demand.md): what users ask for, adoption numbers, and what the
+  repositories of upskill show.
+
 - [Rule delivery](rule-delivery.md): how each tool delivers rules, and what no
   tool solves.
 - [Plugin import and export](plugin-import-export.md): how APM reads a Claude

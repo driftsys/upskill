@@ -258,6 +258,42 @@ Changes to the proposed order that follow:
 
 These are proposals for the decision session. They record no decision.
 
+## Findings of the demand study
+
+The [demand study](demand.md) read issue trackers, download and file counts,
+practitioner accounts and the repositories of upskill.
+
+- **The proposals that have demand:** one source for several clients; a release
+  as a plugin marketplace; rules in a plugin; an install that can be reproduced,
+  with a restore from the lockfile; a manifest on the consumer side, which
+  `upskill.toml` begins.
+- **The proposals with little demand:** a policy file, a call to a scanner, the
+  approval of executables, import commands, and the evaluation command. They
+  move to the end of the order or leave it.
+- **The public data shows no user of upskill other than the maintainer.** The
+  most useful next evidence is a second team that uses upskill, and not a
+  further study.
+- **Three quarters of the recent issues of upskill are debt and bugs** that
+  reviews found in the direct deployment commands. A smaller direct deployment
+  lowers this cost.
+
+### The order after all studies
+
+1. Rules in the plugin: finish the
+   [investigation of techniques](hook-rule-trial.md) and decide in an ADR.
+2. An Agent Plugins output of `pack`.
+3. The Codex adapter on top of the two points above.
+4. A restore of a project from the lockfile, and the growth of `upskill.toml`
+   toward a manifest, if a user asks.
+5. One location per skill.
+6. A check mode for CI and a `lint` warning for a lost agent tool list.
+7. A first outside user, in parallel with all of the above.
+
+Left out unless a user asks: a policy file, a scanner, import, evaluations, and
+more clients.
+
+This is a proposal for the decision session. It records no decision.
+
 ## What is not proposed
 
 - A consumer manifest with a frozen install. Project output is committed, and
