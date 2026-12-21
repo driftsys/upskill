@@ -16,8 +16,9 @@ not record decisions. A decision belongs in an [ADR](../../adr/README.md).
   reading and reported with a label on each fact: documented, confirmed in
   source, or inferred.
 - **Limit:** no tool was installed or run, except in the
-  [interoperability trials](interop-trials.md). A statement about another tool
-  in the other notes is a statement about its documentation on the reading date.
+  [interoperability trials](interop-trials.md) and the
+  [hook trial](hook-rule-trial.md). A statement about another tool in the other
+  notes is a statement about its documentation on the reading date.
 - **Limit:** these tools release often. APM, sx, Rulesync and Tessl each
   published a release in the week of the reading.
 
@@ -36,6 +37,8 @@ not record decisions. A decision belongs in an [ADR](../../adr/README.md).
   other tools.
 - [Interoperability trials](interop-trials.md): runs of `npx skills`, `gh skill`
   and APM on the metapowers repository.
+- [Trial of a rule delivered by a session-start hook](hook-rule-trial.md): runs
+  of Claude Code and Copilot CLI with a rule in a plugin hook.
 
 ## Notes per theme
 

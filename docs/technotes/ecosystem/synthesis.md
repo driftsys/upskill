@@ -145,6 +145,29 @@ Smaller findings: every tool drops rules, bundles and hooks without a message,
 `gh skill` installs the latest tag and not `main`, and its validation asks for a
 `license` field in each skill.
 
+## Findings of the hook trial
+
+The [hook trial](hook-rule-trial.md) ran a rule through a session-start hook of
+a plugin on Claude Code and on Copilot CLI.
+
+- **The mechanism works on both clients.** The model received the rule text and
+  followed both test rules in every run with the hook, and in no run without a
+  rule.
+- **On Copilot CLI, the hook was as effective as a rule file** in a small
+  sample.
+- **On Claude Code, the comparison with a rule file is open.** The client did
+  not load the project rule file in the trial folders, so the baseline is not
+  valid. The cause was not determined.
+- **The clients need different hook output.** Claude Code takes plain text.
+  Copilot CLI takes JSON with `additionalContext`.
+- **A long session is not covered.** `/clear`, compaction and a session of many
+  turns were not tried. These cases decide whether a hook can replace a rule
+  file or only complete it.
+
+The result supports a plugin that carries the whole mix on these two clients. It
+is not yet enough to replace the install of rule files by the `init` skill: the
+Claude Code baseline and the long session need a second trial first.
+
 ## APM 1.0.0
 
 APM released v1.0.0 on 2026-12-18. The notes on [APM](apm.md) and
