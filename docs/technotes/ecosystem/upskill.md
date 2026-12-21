@@ -11,6 +11,9 @@ upskill with facts, and to show where upskill is weaker than assumed.
   Copilot tool mapping, the exit code of `update --check`, the rule scope model,
   and the absence of command and hook output outside `pack`.
 - **Limit:** nothing was built or run. The tests were read and not executed.
+- **Check of 2026-12-21:** the note was compared with `main` at v0.10.2, 25
+  commits later. The section [Check against v0.10.2](#check-against-v0102) gives
+  the result. The other sections describe commit `5441340`.
 
 ## Rules
 
@@ -208,7 +211,8 @@ The list is in order of weight.
 1. Agent tools are dropped for Copilot without a report, and an agent can lose
    its whole `tools` key. This concerns permissions.
 2. `add` installs no commands and no hooks. Only a plugin carries them, and only
-   for Claude Code and Copilot CLI.
+   for Claude Code and Copilot CLI. At v0.10.2, `add` prints a line that names
+   the skipped items.
 3. The gates for CI are limited to `doctor` and `lint`. `update --check` exits 0
    when updates exist, and `fmt` has no check mode.
 4. No per-rule or per-field report of loss exists. The support table is per kind
@@ -219,6 +223,49 @@ The list is in order of weight.
 7. `requires.version` is not enforced, and an item has no version of its own.
 8. A rule with a path scope becomes always active on opencode, without a report.
    This has a low weight: see [use of the path scope](#use-of-the-path-scope).
+
+## Check against v0.10.2
+
+A research subagent compared this note with `main` at v0.10.2 on 2026-12-21. It
+read the code and the documentation, and ran nothing. The `add` message and the
+keys of the project manifest were checked a second time by hand.
+
+**No weakness of the list above is fixed.** The Copilot tool mapping, the
+opencode rule output, the exit code of `update --check`, the absence of a check
+mode in `fmt`, the entries that `remove` leaves, the `requires.version` field
+and the absence of an import command are unchanged. The handling of JSON files,
+the hook event mapping and the `argument-hint` field were not checked again.
+
+**One point changed.** `add` still installs no command and no hook, but it now
+prints, for example,
+``skipped 2 command item(s), 1 hook item(s): only `upskill pack` writes them``.
+A request for a command or a hook by name is an error that names `pack`.
+
+**The project manifest is new** (PR #734, ADR-0048 on `main`).
+
+- `upskill.toml`, at the project root, replaces `.upskill/config.yaml`. The
+  global configuration is `~/.config/upskill/config.toml`.
+- Its keys are `clients`, `registries` and a `[recommend]` table.
+- `[recommend]` lists bundles for the global scope and client plugins that the
+  project recommends to each developer. An entry has no ref and no version.
+- upskill installs nothing from this list. `update --notice` prints one line per
+  missing entry with the command to run. `doctor` lists a missing entry as a
+  note, which does not change the exit code.
+- The file does not list what the project scope installs. No command installs
+  what the file lists, and no command compares the installed state with the
+  file. The lockfile is unchanged.
+- The ADR states that the file is meant to become a declarative manifest. This
+  is an intent and is not implemented.
+
+The file gives upskill a part of the split between team content and personal
+content: the team commits a list of personal content that it recommends, and
+each developer installs that content in the global scope.
+
+**Other changes** between the two commits: native Windows binaries with an
+installer, a comparison of text files with normalised line endings in `update`,
+more reports in `doctor` (paths of an interrupted install, leftover temporary
+files, earlier global files that are not recorded), and bundle membership that
+does not depend on the order of sources.
 
 ## Stronger than assumed, or already present
 

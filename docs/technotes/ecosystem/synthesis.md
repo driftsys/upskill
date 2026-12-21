@@ -114,7 +114,10 @@ changes four points of this note.
   work package.
 - **`add` installs no commands and no hooks.** Only a plugin carries them. A
   consumer who uses `add` gets a part of the mix. This is a gap against goal 1
-  and goal 2.
+  and goal 2. At v0.10.2, `add` reports the skipped items.
+
+The audit was compared with v0.10.2 on 2026-12-21. No weakness that the audit
+lists is fixed.
 
 Smaller findings: `update --check` exits 0 when updates exist, `fmt` has no
 check mode, `remove` leaves two registration entries in the project scope, and
@@ -153,8 +156,10 @@ APM released v1.0.0 on 2026-12-18. The notes on [APM](apm.md) and
   keep an own schema is not changed by this.
 - **APM has an answer to team content and personal content.** The team declares
   its clients in the manifest. A developer adds a personal client that never
-  enters the lockfile. upskill has the project scope and the global scope, and
-  no model for a personal client inside a team project.
+  enters the lockfile. upskill v0.10.0 has a different answer: the project
+  manifest `upskill.toml` lists global bundles and client plugins that the team
+  recommends, and each developer installs them. upskill installs nothing from
+  that list and pins no version in it. See the [audit of upskill](upskill.md).
 - **The distance in governance and in CI checks is larger.** APM now has a
   machine policy, layers, a check of stale compiled instructions, an inventory
   command and an update preview per kind. The small governance step of the
@@ -167,7 +172,10 @@ APM released v1.0.0 on 2026-12-18. The notes on [APM](apm.md) and
 
 - A consumer manifest with a frozen install. Project output is committed, and
   plugins are the main route for shared content, so a check mode covers the
-  need.
+  need. upskill v0.10.0 added a project manifest, `upskill.toml`, that holds
+  settings and recommendations. ADR-0048 states the intent to make it a
+  declarative manifest, so this point is open again and belongs to the decision
+  session.
 - A hosted registry.
 - Scopes by team or user identity, as in sx.
 - Derivation of commands from prompts, and a separate compile step for rules, as
