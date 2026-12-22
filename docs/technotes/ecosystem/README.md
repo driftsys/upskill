@@ -55,6 +55,9 @@ Read on 2026-12-21, to see where the clients are going.
 
 ## Notes per theme
 
+- [Trial of the techniques to deliver a rule](rule-delivery-trial.md): runs on
+  Claude Code, Copilot CLI and Codex for subagents, long sessions, size, path
+  scope and hook trust.
 - [Techniques to deliver a rule from a plugin](rule-delivery-techniques.md): the
   mechanisms per client, and a proposed trial.
 - [Demand](demand.md): what users ask for, adoption numbers, and what the

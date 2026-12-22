@@ -279,8 +279,12 @@ practitioner accounts and the repositories of upskill.
 
 ### The order after all studies
 
-1. Rules in the plugin: finish the
-   [investigation of techniques](hook-rule-trial.md) and decide in an ADR.
+1. Rules in the plugin: decide in an ADR. The
+   [trial of the techniques](rule-delivery-trial.md) supports two hooks, one at
+   the start of a session and one at the start of a subagent, on Claude Code,
+   Copilot CLI and Codex. Two limits need a design answer: the size limit of a
+   hook output on Claude Code, and the trust that Codex requires before a hook
+   runs.
 2. An Agent Plugins output of `pack`.
 3. The Codex adapter on top of the two points above.
 4. A restore of a project from the lockfile, and the growth of `upskill.toml`
