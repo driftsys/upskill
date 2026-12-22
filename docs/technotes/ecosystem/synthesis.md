@@ -4,8 +4,50 @@ This note joins the findings of the [ecosystem studies](README.md). It states
 the vision that the studies were compared against, places each tool, and lists
 the ideas that upskill could take.
 
-The note records proposals. It records no decision. See the
+The note records proposals. The only decisions that it records are in the
+section [Decisions of 2026-12-22](#decisions-of-2026-12-22). See the
 [evidence snapshot](README.md#evidence-snapshot) for the limits of the evidence.
+
+## Decisions of 2026-12-22
+
+The project owner took these decisions in the discussion of 2026-12-22, after
+all the studies. They replace the proposals of the other sections where the two
+differ. This note is informative: each decision binds the work only when an
+architecture decision record or the roadmap states it.
+
+1. **The direction is accepted.** upskill keeps one source of the mix and
+   releases it in the forms that the clients install by themselves. Direct
+   deployment is for the content that no plugin carries.
+2. **The command kind is dropped.** A command becomes a skill. The clients are
+   moving the same way; see the [client study](#findings-of-the-client-study).
+3. **Governance is postponed.** No policy file and no scanner are planned. The
+   [demand study](#findings-of-the-demand-study) found little outside demand for
+   them.
+4. **`add` and `update` stay, with limited investment.** They receive fixes. A
+   restore of a project from the lockfile and a check mode for CI are added if a
+   user asks. Other new work goes to the author and release commands.
+
+The reasons to keep `add` and `update`:
+
+- opencode has no plugin format that carries content, so `add` is the only
+  install route for it.
+- A hook delivers a rule that is always active. A native rule file with a path
+  scope comes only from `add`.
+- Agent Plugins carries no agents.
+- Some teams commit the installed files to the project and do not use plugins.
+- Reproducible installs from a lockfile are the strongest outside demand that
+  the [demand study](demand.md) found.
+
+The rule to place a new idea: when the plugin system of a client can do it,
+`pack` produces it; when it cannot, the idea belongs to `add`.
+
+The removal of `add` and `update` is to be considered again only when three
+conditions hold: rules delivered by hooks are released and hold in real use,
+opencode has a plugin format that carries content, and no content of the project
+owner is installed with `add`.
+
+The next work is an architecture decision record for
+[rules delivered from a plugin by hooks](rule-delivery-trial.md).
 
 ## The vision used for the comparison
 
