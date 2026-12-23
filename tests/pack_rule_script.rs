@@ -85,6 +85,19 @@ impl Fixture {
         self.run_with_env(args, stdin, &[])
     }
 
+    /// Replace one command of the script and return the `PATH` that finds it.
+    fn shim(&self, command: &str, body: &str) -> PathBuf {
+        let dir = self.project.join("shim");
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join(command);
+        fs::write(&file, format!("#!/bin/sh\n{body}\n")).unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
+        let mut path = dir.into_os_string();
+        path.push(":");
+        path.push(std::env::var_os("PATH").unwrap());
+        path.into()
+    }
+
     /// The marker directory that the script uses for this user.
     fn markers(&self) -> PathBuf {
         let output = Command::new("id").arg("-u").output().unwrap();
@@ -184,6 +197,58 @@ fn two_runs_at_the_same_time_print_one_time() {
     let printed = outputs.iter().filter(|output| !output.is_empty()).count();
     assert_eq!(printed, 1, "outputs: {outputs:?}");
     assert_eq!(fs::read_dir(f.markers()).unwrap().count(), 1);
+}
+
+#[test]
+fn two_runs_at_the_same_time_print_one_time_for_an_old_marker() {
+    let f = Fixture::new();
+    assert_eq!(f.run(CLAUDE_START, SESSION), TEXT);
+    let entry = fs::read_dir(f.markers()).unwrap().next().unwrap();
+    let marker = entry.unwrap().path();
+    let old = now() - 11;
+    fs::write(&marker, format!("{old}\n")).unwrap();
+    let mut children: Vec<Child> = (0..8).map(|_| f.spawn(CLAUDE_START, &[])).collect();
+    for child in &mut children {
+        send(child, SESSION);
+    }
+    let outputs: Vec<String> = children.into_iter().map(finish).collect();
+    let printed = outputs.iter().filter(|output| !output.is_empty()).count();
+    assert_eq!(printed, 1, "outputs: {outputs:?}");
+    let written: u64 = fs::read_to_string(&marker).unwrap().trim().parse().unwrap();
+    assert!(
+        written > old,
+        "marker holds {written}, expected after {old}"
+    );
+    // The marker and the claim of its old time. No temporary file remains.
+    assert_eq!(fs::read_dir(f.markers()).unwrap().count(), 2);
+}
+
+#[test]
+fn prints_nothing_when_another_process_claimed_the_old_marker() {
+    let f = Fixture::new();
+    assert_eq!(f.run(CLAUDE_START, SESSION), TEXT);
+    let entry = fs::read_dir(f.markers()).unwrap().next().unwrap();
+    let marker = entry.unwrap().path();
+    let old = now() - 11;
+    fs::write(&marker, format!("{old}\n")).unwrap();
+    let mut claim = marker.into_os_string();
+    claim.push(format!(".{old}"));
+    fs::write(&claim, format!("{}\n", now())).unwrap();
+    assert_eq!(f.run(CLAUDE_START, SESSION), "");
+
+    // The process that made the claim stopped before it replaced the marker.
+    fs::write(&claim, format!("{old}\n")).unwrap();
+    assert_eq!(f.run(CLAUDE_START, SESSION), TEXT);
+}
+
+#[test]
+fn prints_when_hard_links_are_not_supported() {
+    let f = Fixture::new();
+    let path = f.shim("ln", "exit 1");
+    let env: [(&str, &Path); 1] = [("PATH", &path)];
+    assert_eq!(f.run_with_env(CLAUDE_START, SESSION, &env), TEXT);
+    assert_eq!(f.run_with_env(CLAUDE_START, SESSION, &env), TEXT);
+    assert_eq!(fs::read_dir(f.markers()).unwrap().count(), 0);
 }
 
 #[test]

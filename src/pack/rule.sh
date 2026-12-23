@@ -70,9 +70,21 @@ if ln "$tmp" "$marker" 2>/dev/null; then
   rm -f "$tmp" 2>/dev/null
   emit
 fi
-rm -f "$tmp" 2>/dev/null
 before=$(cat "$marker" 2>/dev/null)
 case $before in '' | *[!0-9]*) before=0 ;; esac
-[ $((now - before)) -le 10 ] && exit 0
-{ printf '%s\n' "$now" >"$marker"; } 2>/dev/null
+if [ $((now - before)) -le 10 ]; then
+  rm -f "$tmp" 2>/dev/null
+  exit 0
+fi
+# The claim name holds the old time, so only one process can create it.
+claim=$marker.$before
+if ln "$tmp" "$claim" 2>/dev/null; then
+  mv -f "$tmp" "$marker" 2>/dev/null
+  emit
+fi
+rm -f "$tmp" 2>/dev/null
+# An old claim is from a process that stopped before it replaced the marker.
+claimed=$(cat "$claim" 2>/dev/null)
+case $claimed in '' | *[!0-9]*) emit ;; esac
+[ $((now - claimed)) -le 10 ] && exit 0
 emit
