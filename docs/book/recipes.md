@@ -133,8 +133,8 @@ A hand-written hook that only runs `upskill update --notice` does not show the
 notice to you in either client. Claude Code gives a plain line to the agent and
 does not display it. Copilot CLI ignores a plain line: it reads only a JSON
 object with `additionalContext`, and gives that text to the agent. To write your
-own hook, start from the plugin sources in `plugins/` of the upskill repository,
-which wrap the line in the JSON that each client reads.
+own hook, start from the script `skills/upskill-setup/upskill-setup.sh` of the
+upskill repository, which wraps the line in the JSON that each client reads.
 
 See [`update --notice`](commands.md#update---notice) for the output, the cache
 file and the exit codes. A session without network access records the attempt
@@ -246,7 +246,7 @@ installing, gated by the client's permission prompts.
 From the source registry, build both client directories:
 
 ```bash
-upskill pack my-bundle --source owner/repo@v1 --out dist
+upskill pack my-bundle --out dist
 ```
 
 Several bundle names can be given in one run; `--all` builds every bundle of the
@@ -257,14 +257,14 @@ command below from the root of that repository. The first run creates the
 marketplace files, so it needs a name and an owner:
 
 ```bash
-upskill pack --all --source owner/repo@v1 --out packed \
+upskill pack --all --out packed \
   --catalog . --catalog-name my-market --catalog-owner my-org
 ```
 
 Later runs rebuild the packed plugins and update the marketplace files:
 
 ```bash
-upskill pack --all --force --source owner/repo@v1 --out packed --catalog .
+upskill pack --all --force --out packed --catalog .
 ```
 
 `--out` must be inside `--catalog`. The packed plugins are below `packed/`.
@@ -284,11 +284,18 @@ publish these plugins. Add README and LICENSE files yourself if needed;
 `pack --force` replaces the selected output directories, so files that you add
 there are deleted.
 
-Install with the client's marketplace command. When the output includes rules,
-call `/<plugin>:init` in an interactive session in each project to install only
-rules through `add --kind rule --project` for that client. Init reports
-third-party plugins for separate setup. The plugin holds the command items of
-the bundle closure as user-only skills at `skills/<name>/SKILL.md`, with their
+Install with the client's marketplace command. The plugin delivers the rules of
+the bundle closure that have no path scope: a hook gives their text to the agent
+at the start of a session and of a subagent. This needs `sh`, and no `upskill`
+binary and no step in the project. When the project or the home directory
+already holds a rule file with that name from `upskill add`, the hook prints
+nothing; in Copilot CLI this applies only at the start of a session. Rule
+delivery by a plugin is experimental: no smoke test in a client has covered it.
+`pack` leaves out a rule with a path scope and names it on stderr; install it in
+each project with `upskill add`. When the bundle needs third-party plugins for
+the client, call `/<plugin>:<bundle>-plugins` in an interactive session to list
+them, and install them separately. The plugin holds the command items of the
+bundle closure as user-only skills at `skills/<name>/SKILL.md`, with their
 resources beside them. Call them as `/<plugin>:<name>`. The plugin also holds
 the context hooks of the hook items in the bundle closure as static JSON files
 and entries that print them, plus command hook scripts and entries that set
@@ -299,11 +306,11 @@ Declare LSP servers in the bundle's
 The plugin does not install the server binary. `upskill add` and
 `upskill update` do not configure LSP servers. They report their count in the
 same stderr skip line as command and hook items, unless `--quiet` or a kind
-restriction applies. Run `upskill update` in the project to update the rules
-that init installed; the client marketplace manages plugin content.
+restriction applies. The client marketplace manages plugin content, including
+the rules; `upskill update` updates only what `upskill add` installed.
 
-A smoke test with a hosted git marketplace passed in both clients on 2026-11-28.
-Check for duplicate skills from an existing `add` install and check that Copilot
-does not also load the Claude directory. See
-[pack](commands.md#upskill-pack-bundle---source-source---out-dir) for the output
-layout and limits.
+A smoke test with a hosted git marketplace passed in both clients on 2026-11-28,
+before `pack` wrote rules as hooks. Check for duplicate skills from an existing
+`add` install and check that Copilot does not also load the Claude directory.
+See [pack](commands.md#upskill-pack-bundle---out-dir) for the output layout and
+limits.

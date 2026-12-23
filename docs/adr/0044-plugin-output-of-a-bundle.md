@@ -3,13 +3,14 @@
 Status: **accepted**; decision 7 amended on 2026-11-23 and on 2026-11-26 (see
 the end of this record). Date: 2026-11-19. Resolves
 [#563](https://github.com/driftsys/upskill/issues/563). Amended by
-[AD-0046](0046-plugin-mvp-components.md), which decides planned changes to
-Decisions 1, 4, 5 and 8 and to two entries of "Alternatives considered" (rule
-delivery through a session hook, and the init script); the decisions below
-describe the released behaviour. Also amended by
-[AD-0050](0050-plugin-rules-through-hooks.md), which decides planned changes to
+[AD-0046](0046-plugin-mvp-components.md), which decides changes to Decisions 1,
+4, 5 and 8 and to two entries of "Alternatives considered" (rule delivery
+through a session hook, and the init script). Also amended by
+[AD-0050](0050-plugin-rules-through-hooks.md), which decides changes to
 Decisions 1, 4, 5 and 8 and to the entry "Deduplicate by session ID" of
-"Alternatives considered".
+"Alternatives considered". Where the decisions below refer to `init`, `--source`
+or the notice hook, they describe the behaviour before
+[#765](https://github.com/driftsys/upskill/issues/765).
 
 ## Context
 

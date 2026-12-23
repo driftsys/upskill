@@ -13,8 +13,12 @@ The direction is in
 Epic: [#291](https://github.com/driftsys/upskill/issues/291). Related:
 [#761](https://github.com/driftsys/upskill/issues/761).
 
-This record decides planned work. When it is accepted, no change that it decides
-is implemented.
+[#765](https://github.com/driftsys/upskill/issues/765) implements this record
+for the Claude Code and Copilot CLI outputs of `pack`. Three parts wait: the
+Codex output of `pack` (Decision 4 for Codex), the reader of AD-0049
+(Decision 13) and the smoke test (Decision 15). The section
+[Changes at implementation](#changes-at-implementation-765) lists what the
+implementation changed in the text of the decisions.
 
 ## Context
 
@@ -78,9 +82,10 @@ writes.
    item for it.
 3. **One hook command for each rule.** The hook entry of an event holds one hook
    command for each rule, so that the size limit applies to one rule and not to
-   the sum. `pack` counts the bytes that the command writes to standard output
-   for Claude Code, after JSON escaping. A rule above 10,000 bytes is an error
-   of `pack` that names the rule.
+   the sum. In each client output, `pack` counts the bytes of the larger of the
+   two text files of the rule, after JSON escaping, and adds 256 bytes for a
+   rule with resources. A rule above 10,000 bytes is an error of `pack` that
+   names the rule.
 4. **Output form.** `pack` writes the text of each rule in the output form of
    each client, as for a context hook (AD-0046, Decision 4). For a session
    start, the Claude Code entry has the matcher `startup|clear|compact`, and the
@@ -89,7 +94,8 @@ writes.
    every rule hook command runs. The script does not need Python or the
    `upskill` binary. It prints the text of the rule, except in the cases of
    Decisions 6 and 7. In every case that those decisions do not name, the script
-   prints the text: an error costs tokens and never a rule.
+   prints the text: an error costs tokens and never a rule. When the script does
+   not find the text file, it prints nothing and exits with code 0.
 6. **The copy of the project is used.** On Claude Code and Copilot CLI, the
    script prints nothing for a rule that the client loads from a file with the
    name that `add` gives:
@@ -114,17 +120,28 @@ writes.
    - The marker is in a directory of the user inside the temporary directory,
      created with mode 700. The script does not use a directory that is a
      symbolic link or that another user owns.
-   - The script creates the marker with a shell redirection that fails when the
-     file exists (`set -C`) and writes the time in seconds (`date +%s`) to it.
-     When the creation fails and the time in the marker is not more than 10
-     seconds old, the script prints nothing. When the time is older, the script
-     writes the new time and prints the text.
+   - The script writes the time in seconds (`date +%s`) to a temporary file in
+     the marker directory and creates the marker from it with `ln`, which fails
+     when the marker exists. The marker therefore holds the time from its
+     creation, and of two hooks that run at the same time only one prints.
+   - When the marker exists and the age of its time is from 0 to 10 seconds, the
+     script prints nothing. For any other age, or no valid time, the script
+     creates the claim file `<marker>.<old time>` with `ln` (0 replaces a time
+     that is not valid). Only one process can create it. That process replaces
+     the marker with the new time and prints the text.
+   - When the claim file exists and the age of its time is from 0 to 10 seconds,
+     the script prints nothing. An older claim is from a process that stopped or
+     from a run that was delayed: the script replaces the marker with the new
+     time and prints the text.
+   - When `ln` cannot create the claim file and no claim file exists, for
+     example on a file system without hard links, the script prints the text.
    - The script writes no marker and prints the text when the hook input holds
      no session identifier, when a subagent event holds no agent identifier, and
      when `date +%s` gives no number.
 8. **Resources of a rule.** `pack` copies the resources of a rendered rule to
-   `rules/<name>/` in the client output. The script adds one line after the text
-   of such a rule, which gives the absolute path of that directory.
+   `rules/<name>/` in the client output. The text file of such a rule ends with
+   a sentence that names this directory with the token `@UPSKILL_RULE_DIR@`. The
+   script replaces the token with the absolute path.
 9. **Rules with a path scope.** `pack` writes nothing for a rule with
    `scope.paths`. It counts these rules on stderr and names `upskill add`.
    AD-0046, Decision 13, still decides the case of a bundle with nothing to
@@ -139,7 +156,8 @@ writes.
 12. **Third-party plugins.** When the closure declares third-party plugins for a
     client, `pack` writes a skill named `<bundle>-plugins` that only the user
     calls. It lists those plugins as `init` did. The name holds the bundle name,
-    so two packed plugins do not share it.
+    so two packed plugins do not share it. `pack` writes the skill only when the
+    output holds a file other than the manifest.
 13. **The reader of AD-0049.** The reader hook of the project index for Codex
     also runs for the source `clear`, and a second entry of the reader runs at
     the start of a subagent.
@@ -188,6 +206,28 @@ states that no hook delivers rule text and that rules need `init`. The
 specification, the book and the skill `upskill-managing-content` describe the
 released behavior and change with the implementation.
 
+## Changes at implementation (#765)
+
+The decisions above hold the implemented text. These points differ from the
+accepted text or were added:
+
+- Decision 3: the size check applies to each client output, on the larger text
+  file of the rule in that output, and not only to the Claude Code form. It adds
+  256 bytes for a rule with resources, for the path that replaces the token.
+- Decision 5: the case of a missing text file is added.
+- Decision 7: the marker is created with `ln` from a file that already holds the
+  time, and not with a `set -C` redirection. A claim file decides which process
+  takes over an old marker. A time in the future does not count as recent.
+- Decision 8: the sentence about the resources is part of the text file. The
+  script replaces only the token. A rule text that holds the token is an error
+  of `pack`.
+- Decision 12: an output that holds only its manifest gets no `<bundle>-plugins`
+  skill. A skill or command with that name in the same output is an error of
+  `pack`.
+- Added: the name of a rendered rule must contain only ASCII letters, digits,
+  `-` and `_`, and must not start with a hyphen, because it is an unquoted word
+  of the hook command. Another name is an error of `pack`.
+
 ## Consequences
 
 - A developer who installs a plugin gets its always-on rules in every
@@ -224,6 +264,9 @@ released behavior and change with the implementation.
 - `driftsys/metapowers` must be packed again. Its `init` skills disappear, which
   removes the skills with one name and different contents that #761 reports. The
   copies of the source skills in the packed output stay.
+- The plugin `upskill@metapowers` gets the skill `upskill-plugins` in its Claude
+  Code output at its next `pack`, because the bundle `upskill` declares a
+  third-party plugin for Claude Code.
 
 ## Not verified
 
@@ -231,7 +274,8 @@ released behavior and change with the implementation.
   client. The test of 2026-12-23 ran on Claude Code only, with one session and
   the start of a session.
 - The tried script had no agent identifier and no hash of the text in the name
-  of the marker, and no check of the marker directory.
+  of the marker, and no check of the marker directory. The implemented script
+  has tests that ran with `sh` and `dash`, and no trial in a client.
 - The fields of the hook input that the script reads, in Copilot CLI and Codex:
   the session identifier, the source and the agent identifier.
 - Whether the limit of Claude Code counts the text or the whole output when the
@@ -242,7 +286,8 @@ released behavior and change with the implementation.
   project. Decision 6 therefore does not apply there at the start of a subagent.
 - The project directory when the client starts in a subdirectory of the
   repository.
-- The line of Decision 8 and the use of a resource from the plugin directory.
+- The sentence of Decision 8 and the use of a resource from the plugin
+  directory.
 - A clear on Copilot CLI and Codex. Prompt mode offers none.
 - Two events of the same kind and source in one session in less than 10 seconds.
 - The rule after a compaction with no new delivery. In every trial the hook ran

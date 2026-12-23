@@ -1324,9 +1324,7 @@ behaviour:
 
 Build plugin directories from one or more named bundles of the current source
 registry, or with `--all` from every bundle of it. Bundles are built in name
-order, and a repeated name is built once. `--source` is required: the same value
-is written unchanged into the init command of every bundle that has one. It does
-not select or fetch the registry to pack. Each entry bundle is resolved in the
+order, and a repeated name is built once. Each entry bundle is resolved in the
 current directory; a `requires` entry with a `source` is fetched from that
 source. `--out` is required. With no client flag, both outputs are written for
 each bundle; `--claude` or `--copilot` selects one client, and both flags select
@@ -1337,13 +1335,14 @@ with a bundle name is a usage error (exit code 2). Two bundle files that declare
 one name fail the run with exit code 1, with a bundle name or with `--all`, even
 when neither is named.
 
-A client output that would hold only its manifest has nothing to pack, for
-example the output of a bundle that only declares third-party plugins: a plugin
-cannot install another plugin. `pack` does not write it and prints a warning on
-stderr that names the bundle and the client. A named bundle with nothing to pack
-for every selected client is a usage error (exit code 2), and nothing is
-written; the error names the third-party plugins as the cause only when the
-bundle declares plugins, and otherwise says that its plugin would hold only its
+A client output that would hold only its manifest has nothing to pack. Examples
+are the output of a bundle that only declares third-party plugins, because a
+plugin cannot install another plugin, and the output of a bundle that holds only
+rules with a path scope. `pack` does not write it and prints a warning on stderr
+that names the bundle and the client. A named bundle with nothing to pack for
+every selected client is a usage error (exit code 2), and nothing is written;
+the error names the third-party plugins as the cause only when the bundle
+declares plugins, and otherwise says that its plugin would hold only its
 manifest. With `--catalog`, a skipped output gets no marketplace entry, and an
 earlier entry of it is removed when its `source` is inside `--out` and names no
 plugin directory packed in the run, in a named run as well as with `--all`;
@@ -1354,23 +1353,26 @@ warning and builds the others. `--all` that packs no output fails with exit code
 entry is removed (#678).
 
 ```bash
-upskill pack my-bundle --source owner/repo@v1 --out dist
-upskill pack --all --source owner/repo@v1 --out dist
+upskill pack my-bundle --out dist
+upskill pack --all --out dist
 ```
 
-| Content              | Claude Code output           | Copilot CLI output           |
-| -------------------- | ---------------------------- | ---------------------------- |
-| Directory            | `<out>/<bundle>-claude/`     | `<out>/<bundle>-copilot/`    |
-| Manifest             | `.claude-plugin/plugin.json` | `plugin.json`                |
-| Skills               | `skills/<name>/SKILL.md`     | `skills/<name>/SKILL.md`     |
-| Commands             | `skills/<name>/SKILL.md`     | `skills/<name>/SKILL.md`     |
-| Agents               | `agents/<name>.md`           | `agents/<name>.agent.md`     |
-| MCP servers          | `.mcp.json`                  | `.mcp.json`                  |
-| LSP servers          | `.lsp.json`                  | `lsp.json`                   |
-| Init (rules)         | `skills/init/SKILL.md`       | `skills/init/SKILL.md`       |
-| Hook file            | `hooks/hooks.json`           | `hooks.json`                 |
-| Context hook texts   | `hooks/context/<event>.json` | `hooks/context/<event>.json` |
-| Command hook scripts | `hooks/<name>/`              | `hooks/<name>/`              |
+| Content              | Claude Code output                 | Copilot CLI output                 |
+| -------------------- | ---------------------------------- | ---------------------------------- |
+| Directory            | `<out>/<bundle>-claude/`           | `<out>/<bundle>-copilot/`          |
+| Manifest             | `.claude-plugin/plugin.json`       | `plugin.json`                      |
+| Skills               | `skills/<name>/SKILL.md`           | `skills/<name>/SKILL.md`           |
+| Commands             | `skills/<name>/SKILL.md`           | `skills/<name>/SKILL.md`           |
+| Agents               | `agents/<name>.md`                 | `agents/<name>.agent.md`           |
+| MCP servers          | `.mcp.json`                        | `.mcp.json`                        |
+| LSP servers          | `.lsp.json`                        | `lsp.json`                         |
+| Third-party plugins  | `skills/<bundle>-plugins/SKILL.md` | `skills/<bundle>-plugins/SKILL.md` |
+| Rule script          | `hooks/rule.sh`                    | `hooks/rule.sh`                    |
+| Rule texts           | `rules/<name>.<event>.json`        | `rules/<name>.<event>.json`        |
+| Rule resources       | `rules/<name>/`                    | `rules/<name>/`                    |
+| Hook file            | `hooks/hooks.json`                 | `hooks.json`                       |
+| Context hook texts   | `hooks/context/<event>.json`       | `hooks/context/<event>.json`       |
+| Command hook scripts | `hooks/<name>/`                    | `hooks/<name>/`                    |
 
 `pack` renders every command in `items.commands` from the bundle's `requires`
 closure as `skills/<name>/SKILL.md`, with its resources beside it. Claude Code
@@ -1386,14 +1388,92 @@ checks cover the whole closure, regardless of the selected client:
 - Two bundles list one command name.
 - A command and a skill have one name in the closure; both would be written to
   `skills/<name>/SKILL.md`.
-- A command named `init` is listed when any bundle in the closure lists rules.
-- A skill named `init` is listed when any bundle in the closure lists rules.
 - A listed command has no directory with a `COMMAND.md` in its source.
 - The `name` in a `COMMAND.md` differs from its directory name.
 
 Command reading errors identify the command and its bundle. Duplicate command
 errors identify both bundles. `pack` is the only command that renders
 `items.commands`.
+
+When a bundle of the closure declares a third-party plugin for the client, and
+the output holds a file other than its manifest, `pack` writes the user-only
+skill `skills/<bundle>-plugins/SKILL.md`. The skill lists the declared plugins
+of that client in name order, each with its `install_url` or `instructions_url`
+when it has one, and asks the model to give the list to the user. It does not
+install them. If a skill or command in the same output already has the name
+`<bundle>-plugins`, `pack` fails with exit code 1 before any output is written.
+
+`pack` renders the always-on rules of the closure as hooks. Neither client loads
+a rule file from a plugin, so a hook prints the text of the rule at the start of
+a session and at the start of a subagent. The author writes no hook item for a
+rule. This part of the output is experimental: no smoke test in a client has
+covered it
+([AD-0050](https://github.com/driftsys/upskill/blob/main/docs/adr/0050-plugin-rules-through-hooks.md),
+Decision 15).
+
+A rule with a path scope (`scope.paths`) is not in the plugin. `pack` prints one
+warning on stderr for each bundle and client that has such rules, also with
+`--quiet`:
+
+```text
+warning: bundle `<bundle>` for <client>: 1 rule with a path scope is not in the plugin (<name>); install it with `upskill add`
+```
+
+A rule whose only path is `**` has a path scope for Claude Code and is always-on
+for Copilot CLI. A rule without text gives no file, no hook and no warning.
+
+For each always-on rule and each of the events `session-start` and
+`subagent-start`, `pack` writes the text of the generated rule file, without its
+frontmatter, to `rules/<name>.<event>.json`, in the JSON form of a context hook
+of that client, and one hook command:
+
+```text
+sh "${CLAUDE_PLUGIN_ROOT}/hooks/rule.sh" claude <event> <name> <hash>
+sh "${COPILOT_PLUGIN_ROOT}/hooks/rule.sh" copilot <event> <name> <hash>
+```
+
+`<hash>` is the first 16 hexadecimal characters of the SHA-256 of the rule text.
+Claude Code gets one entry for each event, which holds the commands of all
+rules; the `session-start` entry has the matcher `startup|clear|compact`, and
+the `subagent-start` entry has no matcher. Copilot CLI gets one entry for each
+event and rule, without a matcher and without a `powershell` command.
+
+The resources of an always-on rule are copied to `rules/<name>/` with their file
+modes. The text of such a rule ends with the sentence "The resource files of
+this rule are in the directory `@UPSKILL_RULE_DIR@`.", without the backquotes.
+The script replaces the token with the absolute path of the directory.
+
+The following errors of an always-on rule name the rule and fail with exit code
+1 before any output is written:
+
+- The larger of its two text files for the client, plus 256 bytes when the rule
+  has resources, is above 10,000 bytes. A non-ASCII character is counted in its
+  escaped form.
+- Its name holds a character other than an ASCII letter, a digit, `-` or `_`, or
+  starts with a hyphen.
+- Its text holds the token `@UPSKILL_RULE_DIR@`.
+
+`hooks/rule.sh` is a POSIX `sh` script that every rule command runs. It does not
+call `upskill`. It exits with code 0 and prints the text of the rule, except in
+these cases, in which it prints nothing:
+
+- The client loads the rule from a file that `upskill add` writes. For Claude
+  Code, at both events, this is `.claude/rules/<name>.md` in the project
+  directory or in the home directory. For Copilot CLI, at `session-start` only,
+  this is `.github/instructions/<name>.instructions.md` in the project directory
+  or `.copilot/instructions/<name>.instructions.md` in the home directory. The
+  script checks only that the file exists, not its content. The project
+  directory is `CLAUDE_PROJECT_DIR` or `COPILOT_PROJECT_DIR`, else the `cwd` of
+  the hook input, else the current directory.
+- The same text of the rule was printed in the last 10 seconds for the same
+  event, with the same session identifier, event source and agent identifier.
+  Two installed plugins that hold the same rule therefore give it one time. The
+  script records each delivery in a marker file in
+  `${TMPDIR:-/tmp}/upskill-rules-<uid>/`. It prints the text when it cannot use
+  a marker, for example when the hook input has no session identifier, or no
+  agent identifier at `subagent-start`. upskill does not delete the marker
+  files.
+- The text file of the rule is missing.
 
 `pack` renders the hook items in the bundle's `requires` closure. For context
 hooks, it writes static JSON files. The
@@ -1430,10 +1510,9 @@ selects the `claude` and `copilot` values; a client without a key gets no hook
 for that event. A `session-start` context hook without a matcher gets
 `startup|clear|compact` in Claude Code and no matcher in Copilot CLI. Other
 context events without a matcher get no matcher in either client. Each event
-array holds the notice entry first, when rules target the client, then context
-entries in matcher-group creation order, then command entries in closure order.
-The notice remains a separate entry even if a context entry has the same
-matcher.
+array holds the rule entries first, in rule name order, then context entries in
+matcher-group creation order, then command entries in closure order. A rule
+entry and a context entry stay separate even if they have the same matcher.
 
 For each hook item with a command event (`run`), `pack` copies the item
 resources to `hooks/<name>/`, excluding entry files and `ignore` matches and
@@ -1464,16 +1543,15 @@ excludes the selected client. The error identifies the hook and its bundle and
 lists the problems that the hook check finds, one per line. It checks the
 directives of the whole hook body only when it found no other problem.
 
-A hook file is written when rules target the client or hook items produce an
-entry. Without either, no hook file is written. With rules and no hook items,
-its bytes equal the corresponding notice plugin file unchanged. Two bundles that
-list one hook name fail with exit code 1 and identify both bundles. A listed
-hook without a directory holding `HOOK.md`, an unreadable or invalid `HOOK.md`,
-or any hook validation problem also fails with exit code 1 before any output is
-written. Reading and validation errors identify the hook and its bundle;
-validation errors include the source path of each problem. Hook validation
-includes the effective name rule, the reserved name `context`, event settings,
-body sections, text and client directives.
+A hook file is written when the client output has an always-on rule or hook
+items produce an entry. Without either, no hook file is written. Two bundles
+that list one hook name fail with exit code 1 and identify both bundles. A
+listed hook without a directory holding `HOOK.md`, an unreadable or invalid
+`HOOK.md`, or any hook validation problem also fails with exit code 1 before any
+output is written. Reading and validation errors identify the hook and its
+bundle; validation errors include the source path of each problem. Hook
+validation includes the effective name rule, the reserved name `context`, event
+settings, body sections, text and client directives.
 
 Skills and agents include the bundle's `requires` closure and use the existing
 client generators. Skill and command resources are copied beside their
@@ -1535,13 +1613,10 @@ away first. A file, directory or link left at a staging or `.upskill-old` path
 by an earlier run is removed. An existing empty client directory is replaced by
 a new one, also without `--force`.
 
-`--source` must parse as an install source, must not start with a hyphen and
-must contain only ASCII letters, digits and `/ @ : . _ - ~ +`. Whitespace and
-shell metacharacters are refused with exit code 2. The bundle name must be
-nonempty, must not start with a hyphen and may contain only ASCII letters,
-digits and `- _ .`. A name selected by `--all` that fails this rule stops the
-run with exit code 1; an invalid name given on the command line is a usage error
-(exit code 2).
+The bundle name must be nonempty, must not start with a hyphen and may contain
+only ASCII letters, digits and `- _ .`. A name selected by `--all` that fails
+this rule stops the run with exit code 1; an invalid name given on the command
+line is a usage error (exit code 2).
 
 With `--catalog <root>`, `pack` writes the marketplace files
 `<root>/.claude-plugin/marketplace.json` for Claude Code and
@@ -1598,7 +1673,7 @@ in sorted order; absent fields of kept entries stay absent. Nested object keys
 are sorted. JSON uses two-space indentation and one trailing newline.
 
 ```bash
-upskill pack --all --source owner/repo@v1 --out market/plugins \
+upskill pack --all --out market/plugins \
   --catalog market --catalog-name my-market --catalog-owner my-org
 ```
 
@@ -1607,29 +1682,19 @@ selected marketplace files below `--catalog` when given. It does not install,
 register or publish the plugin. The bundle schema adds the optional `lsps` map
 without changing its version. Build the outputs in a marketplace repository and
 install through the client. A smoke test with a hosted git marketplace passed in
-both clients on 2026-11-28. `doctor` gains no row.
+both clients on 2026-11-28, before `pack` wrote rules as hooks. `doctor` gains
+no row.
 
-No rule file is included. Init is a user-only skill at `skills/init/SKILL.md`,
-rendered by the command renderer. It instructs the model to run
-`upskill add <source> <bundle> --kind rule --project --claude`, or the same
-command with `--copilot`, in the repository root and report the result. On
-failure it reports the error and runs no substitute command. It lists declared
-plugins for that client (with its `install_url` or manual `instructions_url`
-when present, otherwise by name) from the closure for the user, without
-installing them. An output with no rules for its client has neither init nor the
-notice entry; it can still have context or command hooks. The notice entry comes
-from the corresponding upskill notice plugin and runs `upskill update --notice`;
-it is silent when the upskill binary is absent.
-
-Known limits: the init skill has `disable-model-invocation: true` and cannot be
-started in Copilot CLI prompt mode (`-p`), which does not process slash commands
-(technote T4, trial 1). The user starts it in an interactive session. Init and
-the notice hook need the upskill binary on the host; installing the same skills
-with both a plugin and `add` exposes duplicates; references by short skill name
-are not verified to resolve to `<plugin>:<skill>`. When both outputs are
-published together, check that Copilot does not also load the Claude directory.
-Codex, OpenCode, VS Code, hooks outside a plugin, third-party plugin packaging,
-and duplicate detection are outside this command's scope.
+Known limits: a user-only skill (a command item or `<bundle>-plugins`) has
+`disable-model-invocation: true` and cannot be started in Copilot CLI prompt
+mode (`-p`), which does not process slash commands (technote T4, trial 1). The
+user starts it in an interactive session. The rule hooks need `sh` on the host.
+Installing the same skills with both a plugin and `add` exposes duplicates;
+references by short skill name are not verified to resolve to
+`<plugin>:<skill>`. When both outputs are published together, check that Copilot
+does not also load the Claude directory. Codex, OpenCode, VS Code, hooks outside
+a plugin, third-party plugin packaging, and the detection of duplicates other
+than rules are outside this command's scope.
 
 Command hook limits:
 

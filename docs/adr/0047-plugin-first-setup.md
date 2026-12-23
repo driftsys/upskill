@@ -2,8 +2,10 @@
 
 Status: **accepted**. Date: 2026-11-26. Amends
 [AD-0044](0044-plugin-output-of-a-bundle.md). Amended by
-[AD-0050](0050-plugin-rules-through-hooks.md), which decides a planned change to
-Decision 2; the decisions below describe the released behaviour. The design is
+[AD-0050](0050-plugin-rules-through-hooks.md), which decides a change to
+Decision 2. Where Decision 2 refers to `plugins/` and to the notice hook files
+that `pack` embeds, it describes the behaviour before
+[#765](https://github.com/driftsys/upskill/issues/765). The design is
 [the plugin-first setup design](../archive/specs/2026-11-25-plugin-first-setup-design.md).
 
 ## Context

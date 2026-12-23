@@ -1123,8 +1123,8 @@ the entry bundle in the current directory, and a `requires` entry with a
 `source` is fetched from that source.
 
 Durable successors: [AD-0044](../adr/0044-plugin-output-of-a-bundle.md), the
-[command guide](../book/commands.md#upskill-pack-bundle---source-source---out-dir),
-the [recipe](../book/recipes.md#publish-a-bundle-as-client-plugins),
+[command guide](../book/commands.md#upskill-pack-bundle---out-dir), the
+[recipe](../book/recipes.md#publish-a-bundle-as-client-plugins),
 [support levels](../book/support-levels.md#bundle-plugin-output) and
 [specification](../specification/specification.md) §2. The
 [hook item kind design](specs/2026-11-18-hook-item-kind-design.md) was a later
@@ -1161,8 +1161,8 @@ CI checks of that pull request.
 
 Durable successors: [AD-0046](../adr/0046-plugin-mvp-components.md), Decisions
 2, 9 and 11; [specification §2.8](../specification/specification.md); the
-[command guide](../book/commands.md#upskill-pack-bundle---source-source---out-dir);
-the [recipe](../book/recipes.md#publish-a-bundle-as-client-plugins).
+[command guide](../book/commands.md#upskill-pack-bundle---out-dir); the
+[recipe](../book/recipes.md#publish-a-bundle-as-client-plugins).
 
 ## LSP servers in `pack` output
 
@@ -1187,8 +1187,8 @@ Durable successors: [AD-0046](../adr/0046-plugin-mvp-components.md), Decisions
 10 and 11; [content format](../topics/0001-content-format.md#lsps-map);
 [format spec](../specification/format-spec.md);
 [specification §2.8](../specification/specification.md); the
-[command guide](../book/commands.md#upskill-pack-bundle---source-source---out-dir);
-the [recipe](../book/recipes.md#publish-a-bundle-as-client-plugins).
+[command guide](../book/commands.md#upskill-pack-bundle---out-dir); the
+[recipe](../book/recipes.md#publish-a-bundle-as-client-plugins).
 
 ## Command item kind in lint, fmt, new and `pack` output
 
