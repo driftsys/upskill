@@ -2,8 +2,8 @@
 
 Status: **proposed**. Date: 2026-12-23. Amends
 [AD-0044](0044-plugin-output-of-a-bundle.md),
-[AD-0046](0046-plugin-mvp-components.md) and
-[AD-0049](0049-codex-project-rules-reader.md). The evidence is
+[AD-0046](0046-plugin-mvp-components.md), [AD-0047](0047-plugin-first-setup.md)
+and [AD-0049](0049-codex-project-rules-reader.md). The evidence is
 [the trial of the techniques to deliver a rule](../technotes/ecosystem/rule-delivery-trial.md),
 [the first hook trial](../technotes/ecosystem/hook-rule-trial.md) and
 [the techniques per client](../technotes/ecosystem/rule-delivery-techniques.md).
@@ -19,20 +19,23 @@ is implemented.
 ## Context
 
 No client loads a rule file from a plugin. AD-0046, Decision 2, therefore keeps
-rules out of the plugin: `pack` writes an `init` skill, and the developer runs
-it in each repository to copy the rules of the bundle with `upskill add`. This
-has four costs:
+rules out of the plugin: for a client output with rules, `pack` writes an `init`
+skill, and the developer runs it in each repository to copy the rules of the
+bundle with `upskill add`. This has four costs:
 
 - The developer needs the `upskill` binary and one step in each repository.
 - Rules that belong to the developer, such as the process rules of
   `driftsys/metapowers`, become files of each repository.
-- Every packed plugin holds a skill named `init` with a different content, and a
-  generic skill installer refuses the repository for that reason (#761).
+- Every packed plugin with rules holds a skill named `init` with a different
+  content, and a generic skill installer refuses the repository for that reason
+  (#761).
 - The rules do not follow the version of the plugin.
 
 AD-0046 rejected the delivery of a rule by a session-start hook for two reasons:
 a rule with a path scope loses the scope, and a developer who also ran `init`
 gets the text two times. It listed the size limit of hook text as not verified.
+AD-0044 rejected the removal of a duplicate by session identifier, because not
+every client supplies one.
 
 The trials of 2026-12-21 to 2026-12-23 give new facts:
 
@@ -41,9 +44,10 @@ The trials of 2026-12-21 to 2026-12-23 give new facts:
   three clients (3 of 3 runs each).
 - On Claude Code, a hook with the matcher `startup` loses the rule after
   `/clear`. A hook that also runs for the source `clear` keeps it.
-- On Claude Code, one hook output above 10,000 characters reaches the model as a
-  preview of about 2 KB. The limit holds for each hook output: two outputs of
-  about 7,000 characters delivered a rule at the end of the second one.
+- The Claude Code documentation gives a limit of 10,000 characters for one hook
+  output. In the trial, one output of 15,067 bytes reached the model as a
+  preview of about 2 KB. Two hook commands of one entry, with outputs of 7,049
+  and 6,454 characters, delivered a rule at the end of the second one.
 - Claude Code runs the same hook command of two plugins two times. A hook script
   with a marker file for each session event printed the rule one time, at the
   start, after `/compact` and after `/clear`, and printed nothing when the
@@ -58,79 +62,131 @@ Two kinds of rules exist, with two owners:
 | Plugin rule  | each developer, who installs the plugin | the process rules of a skillset   |
 | Project rule | the team, in a commit of the repository | the conventions of one repository |
 
-AD-0049 decides the delivery of project rules for Codex. The other clients load
-project rules from the files that `add` writes.
+AD-0049 decides the delivery of project rules for Codex; it is accepted and not
+implemented. The other clients load project rules from the files that `add`
+writes.
 
 ## Decision
 
 1. **Two routes, by owner.** A plugin delivers the always-on rules of its bundle
-   closure through hooks. A project rule is installed by `upskill add` in the
-   project or global scope, as today: a rule file for Claude Code, Copilot and
-   opencode, and the index of AD-0049 for Codex.
+   closure through hooks. A project rule is installed by `upskill add`: a rule
+   file for Claude Code, Copilot and opencode in the project or global scope,
+   and the index of AD-0049 for Codex in the project scope.
 2. **Always-on rules as hooks.** For each rule of the closure without
    `scope.paths`, `pack` writes context for two events in each client output:
    the start of a session and the start of a subagent. The author writes no hook
    item for it.
-3. **One hook command for each rule.** Each rule has its own hook command and
-   its own output, so that the size limit applies to one rule and not to the
-   sum. A rule whose output for Claude Code exceeds 10,000 characters is an
-   error of `pack` that names the rule.
+3. **One hook command for each rule.** The hook entry of an event holds one hook
+   command for each rule, so that the size limit applies to one rule and not to
+   the sum. `pack` counts the bytes that the command writes to standard output
+   for Claude Code, after JSON escaping. A rule above 10,000 bytes is an error
+   of `pack` that names the rule.
 4. **Output form.** `pack` writes the text of each rule in the output form of
    each client, as for a context hook (AD-0046, Decision 4). For a session
    start, the Claude Code entry has the matcher `startup|clear|compact`, and the
    Codex entry the matcher `^(startup|clear|compact)$`.
 5. **One script.** Each client output holds one generated POSIX `sh` script that
    every rule hook command runs. The script does not need Python or the
-   `upskill` binary. It prints the text of the rule, except in the two cases of
-   Decisions 6 and 7. When the script cannot read the hook input or cannot write
-   a marker, it prints the text.
-6. **The copy of the project is used.** The script prints nothing for a rule
-   that `add` installed for the same client in the project or in the global
-   scope. It tests the rule file of the client by name: for Claude Code,
-   `.claude/rules/<name>.md` in the project and in the home directory; for
-   Copilot CLI, `.github/instructions/<name>.instructions.md` in the project and
-   `.copilot/instructions/<name>.instructions.md` in the home directory; for
-   Codex, the line `<!-- rule: <name> -->` in `.upskill/codex-rules.md`.
+   `upskill` binary. It prints the text of the rule, except in the cases of
+   Decisions 6 and 7. In every case that those decisions do not name, the script
+   prints the text: an error costs tokens and never a rule.
+6. **The copy of the project is used.** On Claude Code and Copilot CLI, the
+   script prints nothing for a rule that the client loads from a file with the
+   name that `add` gives:
+   - Claude Code: `.claude/rules/<name>.md` in the project directory or in the
+     home directory, at the start of a session and of a subagent.
+   - Copilot CLI: `.github/instructions/<name>.instructions.md` in the project
+     directory or `.copilot/instructions/<name>.instructions.md` in the home
+     directory, at the start of a session only.
+
+   The project directory is the directory that the client names in its
+   environment (`CLAUDE_PROJECT_DIR`, `COPILOT_PROJECT_DIR`), else the `cwd` of
+   the hook input, else the current directory. On Codex the script does not
+   apply this decision: the index of AD-0049 reaches the model only through a
+   reader that the user may not have trusted.
 7. **One delivery for each event.** Before it prints, the script creates a
-   marker file in the temporary directory of the user. The name of the marker
-   holds the session identifier, the event, the source of the event, the agent
-   identifier, the rule name and a hash of the rule text. When a marker with the
-   same name exists and is not older than 10 seconds, the script prints nothing.
-   Two installed plugins that hold the same rule therefore deliver it one time.
-8. **Rules with a path scope.** `pack` writes nothing for a rule with
-   `scope.paths`. It counts these rules on stderr and names `upskill add`. A
-   named bundle that holds only such rules is not an error.
-9. **No `init`.** `pack` no longer writes the `init` skill. A plugin with rules
-   needs no step in the repository and no `upskill` binary.
-10. **The reader of AD-0049.** The reader hook of the project index for Codex
+   marker file. Two installed plugins that hold the same rule therefore deliver
+   it one time.
+   - The name of the marker holds the session identifier, the event, the source
+     of the event, the agent identifier, the rule name and a hash of the rule
+     text, with every character outside letters, digits, `.`, `_` and `-`
+     replaced.
+   - The marker is in a directory of the user inside the temporary directory,
+     created with mode 700. The script does not use a directory that is a
+     symbolic link or that another user owns.
+   - The script creates the marker with a shell redirection that fails when the
+     file exists (`set -C`) and writes the time in seconds (`date +%s`) to it.
+     When the creation fails and the time in the marker is not more than 10
+     seconds old, the script prints nothing. When the time is older, the script
+     writes the new time and prints the text.
+   - The script writes no marker and prints the text when the hook input holds
+     no session identifier, when a subagent event holds no agent identifier, and
+     when `date +%s` gives no number.
+8. **Resources of a rule.** `pack` copies the resources of a rendered rule to
+   `rules/<name>/` in the client output. The script adds one line after the text
+   of such a rule, which gives the absolute path of that directory.
+9. **Rules with a path scope.** `pack` writes nothing for a rule with
+   `scope.paths`. It counts these rules on stderr and names `upskill add`.
+   AD-0046, Decision 13, still decides the case of a bundle with nothing to
+   pack.
+10. **No `init`.** `pack` no longer writes the `init` skill, and the `--source`
+    option of `pack` is removed, because only the text of `init` used it. A
+    plugin with rules needs no step in the repository and no `upskill` binary.
+11. **No notice hook for rules.** `pack` no longer adds the update-notice hook
+    to an output that has rules, because the plugin installs no content that
+    `update` maintains. The plugin `upskill@metapowers` keeps its setup hook
+    (AD-0047, Decision 3).
+12. **Third-party plugins.** When the closure declares third-party plugins for a
+    client, `pack` writes a skill named `<bundle>-plugins` that only the user
+    calls. It lists those plugins as `init` did. The name holds the bundle name,
+    so two packed plugins do not share it.
+13. **The reader of AD-0049.** The reader hook of the project index for Codex
     also runs for the source `clear`, and a second entry of the reader runs at
     the start of a subagent.
-11. **opencode.** `pack` writes no plugin for opencode. Its rules come from
+14. **opencode.** `pack` writes no plugin for opencode. Its rules come from
     `add`.
-12. **Status.** Plugin rules are experimental until a smoke test passes in each
+15. **Status.** Plugin rules are experimental until a smoke test passes in each
     client with a hosted marketplace: two installed plugins that share a rule, a
-    subagent, a clear, and a rule that the project also holds. The Codex part
-    waits for the Codex output of `pack` (AD-0049, Decision 7).
+    subagent, a clear where the client has one, a rule with a resource, and a
+    rule that the project also holds. The Codex part waits for the Codex output
+    of `pack` (AD-0049, Decision 7).
 
 ## Amendments
 
-- AD-0044: the `init` command is removed.
-- AD-0046, Decision 2: replaced by Decisions 2 and 9 of this record. `pack`
+- AD-0044, Decisions 1 and 8: `pack` has no `--source` option.
+- AD-0044, Decision 4: the `init` command is removed. Decision 12 of this record
+  keeps the list of third-party plugins.
+- AD-0044, Decision 5: a client output with rules no longer includes the notice
+  hook.
+- AD-0044, Alternatives, "Deduplicate by session ID": accepted for the rule
+  script, with the text printed when a client supplies no identifier.
+- AD-0046, Decision 2: replaced by Decisions 2 and 10 of this record. `pack`
   renders an always-on `RULE.md` as hooks.
 - AD-0046, Decision 4: the hook of a rule runs the script of Decision 5. A
   context hook of a hook item still prints a static file.
+- AD-0046, Decision 5: the texts of rules are not joined. Each rule has its own
+  hook command, and the order in which the model receives the rules is not
+  defined. The alternative "one hook entry for each hook item" stays rejected
+  for hook items.
 - AD-0046, Decision 8: `pack` no longer renders `init`, and a command named
   `init` in a bundle with rules is no longer an error.
 - AD-0046, Consequences: a bundle with rules no longer needs the `init` step and
   the `upskill` binary.
 - AD-0046, Alternatives, "Render every rule as a session-start hook": accepted
   for rules without a path scope. Decision 6 answers the text given two times.
+- AD-0047, Decision 2: `pack` no longer embeds the notice hook files in the
+  plugin of a bundle that has rules.
 - AD-0049, Decision 5: the matcher becomes `^(startup|clear|compact)$`, and the
   reader has a second entry for the start of a subagent.
 - AD-0049, Amendments, first point: no `init` installs the rules. The team runs
   `upskill add` with `--codex` to write the index.
 - AD-0049, Alternatives, "Render the rules as a hook in each bundle plugin":
   accepted for plugin rules. The index stays the route for project rules.
+
+When this record is accepted, [the roadmap](../roadmap.md) changes where it
+states that no hook delivers rule text and that rules need `init`. The
+specification, the book and the skill `upskill-managing-content` describe the
+released behavior and change with the implementation.
 
 ## Consequences
 
@@ -140,35 +196,55 @@ project rules from the files that `add` writes.
 - A team that needs every developer to have a rule installs it with `add` and
   commits the result. A developer without the plugin gets no plugin rule and no
   message.
+- A user of a plugin gets no rule with a path scope and no message about it. The
+  message of Decision 9 reaches the author only.
 - A repository where a developer ran `init` before keeps its rule files, and
   those files are used. The text of the plugin is used after the files are
   removed.
-- A rule that the project holds in an older version than the plugin is used in
-  the version of the project.
+- On Claude Code and Copilot CLI, any file with the name of Decision 6 stops the
+  plugin text: a copy in an older version, a copy with a path scope, and a file
+  that a user wrote by hand.
+- upskill does not read `CLAUDE_CONFIG_DIR` or `COPILOT_HOME`. With one of them
+  set, the script can find a file in the home directory that the client does not
+  load.
+- On Codex, a rule that the project index and a plugin both hold is given two
+  times.
 - Two installed plugins that hold different versions of one rule each deliver
   their version.
 - Each subagent receives every always-on rule of every installed plugin. On
   Claude Code a rule file has the same effect.
+- Copilot CLI has no matcher for the start of a session, and in the trial the
+  hook ran at every resumed turn. The text is given again at each resume.
 - On Codex the rules are absent until the user trusts the hooks of the plugin,
   and `codex exec` prints no message about it.
-- The script needs `sh`. It does not run on Windows without it.
+- The script needs `sh`. It does not run on Windows without it, and the rule
+  hooks have no PowerShell entry for Copilot CLI.
 - The script leaves marker files in the temporary directory. upskill does not
   delete them.
 - `driftsys/metapowers` must be packed again. Its `init` skills disappear, which
-  ends the name conflict of #761.
-- The hook file of a client output holds one entry for each rule and event.
+  removes the skills with one name and different contents that #761 reports. The
+  copies of the source skills in the packed output stay.
 
 ## Not verified
 
-- The script on Copilot CLI and on Codex. The test of 2026-12-23 ran on Claude
-  Code only, with one session.
+- The script on Copilot CLI and on Codex, and at the start of a subagent on any
+  client. The test of 2026-12-23 ran on Claude Code only, with one session and
+  the start of a session.
+- The tried script had no agent identifier and no hash of the text in the name
+  of the marker, and no check of the marker directory.
 - The fields of the hook input that the script reads, in Copilot CLI and Codex:
   the session identifier, the source and the agent identifier.
-- Whether the size limit of Claude Code counts the text or the whole output when
-  the output is JSON, and whether it holds at the start of a subagent.
+- Whether the limit of Claude Code counts the text or the whole output when the
+  output is JSON, and whether it holds at the start of a subagent. The trial
+  measured plain text.
 - A size limit of hook text in Copilot CLI and Codex.
+- Whether a subagent of Copilot CLI receives the instruction files of the
+  project. Decision 6 therefore does not apply there at the start of a subagent.
+- The project directory when the client starts in a subdirectory of the
+  repository.
+- The line of Decision 8 and the use of a resource from the plugin directory.
 - A clear on Copilot CLI and Codex. Prompt mode offers none.
-- Two events of the same kind in one session in less than 10 seconds.
+- Two events of the same kind and source in one session in less than 10 seconds.
 - The rule after a compaction with no new delivery. In every trial the hook ran
   again.
 - What a user sees in an interactive session. Every trial used prompt mode.
@@ -187,23 +263,31 @@ project rules from the files that `add` writes.
   marketplace give a shared rule two times in every session and in every
   subagent, and a rule that the project holds comes two times.
 - **One hook output for all rules, and an error of `pack` above the limit.**
-  Rejected: the five rules of `driftsys/metapowers` hold 13,543 characters
-  together, and the largest holds 5,544.
+  Rejected: the five `RULE.md` files of `driftsys/metapowers` hold 13,543 bytes
+  together, with their frontmatter, and the largest holds 5,544.
+- **Leave a rule with resources to `add`.** Rejected: the largest rule of
+  `driftsys/metapowers` has a resource, so its plugin would still need a step in
+  each repository.
+- **No list of third-party plugins.** Not chosen: the bundle `metapowers`
+  declares one, and the plugin would give no instruction to install it.
 - **A dependency between plugins in place of the closure.** Not chosen: it
-  changes the closure model of AD-0044, and only Claude Code documents plugin
-  dependencies.
+  changes the closure model of AD-0044, and of the clients read, only Claude
+  Code documents plugin dependencies.
 - **A hook that copies rule files into the project or the home directory.**
-  Rejected: no client runs a hook when a plugin is removed, so the files stay.
+  Rejected: Claude Code documents no hook for the removal of a plugin, and no
+  client removes a file that a hook wrote, so the files stay.
 - **An output style that the plugin forces** (Claude Code). Rejected: one style
   is active at a time, and it replaces the style of the user.
 - **Instructions of an MCP server.** Rejected: it needs a running server process
   to deliver text.
 - **The rules folder of a Copilot CLI plugin.** Rejected: the rule was not
-  followed in 6 of 6 runs.
+  followed in 6 of 6 runs. No log proves that the trial plugin was loaded.
 - **A hook after a tool call for rules with a path scope.** Not chosen: it was
   tried on Claude Code only, for a read followed by an edit.
 - **Drop the index of AD-0049 and keep project rules in `AGENTS.md`.** Rejected:
   upskill would have no route for the rules of a team on Codex, and AD-0049
   gives the reasons not to write `AGENTS.md`.
-- **A marker for each session with no time limit.** Rejected: the rule would not
-  come again after a compaction of the same session.
+- **Apply Decision 6 on Codex.** Rejected: a developer who trusted the hooks of
+  a bundle plugin and not the reader would get the rule from neither route.
+- **A marker with no time limit.** Rejected: the rule would not come again at
+  the second compaction or clear of one session.
