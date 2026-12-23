@@ -1,0 +1,284 @@
+#![cfg(unix)]
+//! Tests of `src/pack/rule.sh`, the script that a plugin hook runs to print the
+//! text of one rule.
+
+use std::fs;
+use std::io::Write;
+use std::os::unix::fs::{PermissionsExt, symlink};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+const SCRIPT: &str = include_str!("../src/pack/rule.sh");
+const TEXT: &str = "{\"additionalContext\":\"Rule text.\"}\n";
+const EVENTS: [&str; 2] = ["session-start", "subagent-start"];
+const SESSION: &str = r#"{"session_id":"s1","source":"startup"}"#;
+
+/// A plugin directory and the home, temporary and project directories of one
+/// test.
+struct Fixture {
+    _tmp: tempfile::TempDir,
+    root: PathBuf,
+    home: PathBuf,
+    temp: PathBuf,
+    project: PathBuf,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        Self::with_plugin_name("plugin")
+    }
+
+    fn with_plugin_name(name: &str) -> Self {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = fs::canonicalize(tmp.path()).unwrap();
+        let fixture = Fixture {
+            _tmp: tmp,
+            root: base.join(name),
+            home: base.join("home"),
+            temp: base.join("temp"),
+            project: base.join("project"),
+        };
+        for dir in ["hooks", "rules"] {
+            fs::create_dir_all(fixture.root.join(dir)).unwrap();
+        }
+        for dir in [&fixture.home, &fixture.temp, &fixture.project] {
+            fs::create_dir(dir).unwrap();
+        }
+        fs::write(fixture.root.join("hooks/rule.sh"), SCRIPT).unwrap();
+        for event in EVENTS {
+            fixture.text("r", event, TEXT);
+        }
+        fixture
+    }
+
+    fn text(&self, rule: &str, event: &str, text: &str) {
+        let file = self.root.join(format!("rules/{rule}.{event}.json"));
+        fs::write(file, text).unwrap();
+    }
+
+    /// Run the script, assert exit code 0 and return stdout.
+    fn run_with_env(&self, args: [&str; 4], stdin: &str, env: &[(&str, &Path)]) -> String {
+        let mut command = Command::new("sh");
+        command
+            .arg("hooks/rule.sh")
+            .args(args)
+            .current_dir(&self.root)
+            .env("HOME", &self.home)
+            .env("TMPDIR", &self.temp)
+            .env_remove("CLAUDE_PROJECT_DIR")
+            .env_remove("COPILOT_PROJECT_DIR")
+            .envs(env.iter().copied())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = command.spawn().unwrap();
+        // The script can exit without reading stdin, which breaks the pipe.
+        let _ = child.stdin.take().unwrap().write_all(stdin.as_bytes());
+        let output = child.wait_with_output().unwrap();
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "stderr: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap()
+    }
+
+    fn run(&self, args: [&str; 4], stdin: &str) -> String {
+        self.run_with_env(args, stdin, &[])
+    }
+
+    /// The marker directory that the script uses for this user.
+    fn markers(&self) -> PathBuf {
+        let output = Command::new("id").arg("-u").output().unwrap();
+        let uid = String::from_utf8(output.stdout).unwrap();
+        self.temp.join(format!("upskill-rules-{}", uid.trim()))
+    }
+}
+
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+}
+
+fn write_file(path: PathBuf) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, "rule\n").unwrap();
+}
+
+const CLAUDE_START: [&str; 4] = ["claude", "session-start", "r", "h1"];
+const CLAUDE_SUBAGENT: [&str; 4] = ["claude", "subagent-start", "r", "h1"];
+const COPILOT_START: [&str; 4] = ["copilot", "session-start", "r", "h1"];
+const COPILOT_SUBAGENT: [&str; 4] = ["copilot", "subagent-start", "r", "h1"];
+
+#[test]
+fn prints_the_file_two_times_without_a_session_identifier() {
+    let f = Fixture::new();
+    assert_eq!(f.run(CLAUDE_START, "{}"), TEXT);
+    assert_eq!(f.run(CLAUDE_START, "{}"), TEXT);
+}
+
+#[test]
+fn prints_one_time_for_one_session_event() {
+    let f = Fixture::new();
+    assert_eq!(f.run(CLAUDE_START, SESSION), TEXT);
+    assert_eq!(f.run(CLAUDE_START, SESSION), "");
+}
+
+#[test]
+fn prints_again_for_another_source_agent_rule_or_hash() {
+    let f = Fixture::new();
+    f.text("q", "subagent-start", TEXT);
+    let input = r#"{"session_id":"s1","source":"startup","agent_id":"a1"}"#;
+    let other_source = r#"{"session_id":"s1","source":"resume","agent_id":"a1"}"#;
+    let other_agent = r#"{"session_id":"s1","source":"startup","agent_id":"a2"}"#;
+    assert_eq!(f.run(CLAUDE_SUBAGENT, input), TEXT);
+    assert_eq!(f.run(CLAUDE_SUBAGENT, input), "");
+    assert_eq!(f.run(CLAUDE_SUBAGENT, other_source), TEXT);
+    assert_eq!(f.run(CLAUDE_SUBAGENT, other_agent), TEXT);
+    let other_rule = ["claude", "subagent-start", "q", "h1"];
+    assert_eq!(f.run(other_rule, input), TEXT);
+    let other_hash = ["claude", "subagent-start", "r", "h2"];
+    assert_eq!(f.run(other_hash, input), TEXT);
+}
+
+#[test]
+fn prints_again_when_the_marker_is_older_than_10_seconds() {
+    let f = Fixture::new();
+    assert_eq!(f.run(CLAUDE_START, SESSION), TEXT);
+    let entries: Vec<_> = fs::read_dir(f.markers()).unwrap().collect();
+    assert_eq!(entries.len(), 1);
+    let marker = entries[0].as_ref().unwrap().path();
+    let old = now() - 11;
+    fs::write(&marker, format!("{old}\n")).unwrap();
+    assert_eq!(f.run(CLAUDE_START, SESSION), TEXT);
+    let written: u64 = fs::read_to_string(&marker).unwrap().trim().parse().unwrap();
+    assert!(
+        written > old,
+        "marker holds {written}, expected after {old}"
+    );
+}
+
+#[test]
+fn reads_the_camel_case_identifiers() {
+    let f = Fixture::new();
+    let input = r#"{"sessionId":"s1"}"#;
+    assert_eq!(f.run(COPILOT_START, input), TEXT);
+    assert_eq!(f.run(COPILOT_START, input), "");
+
+    let first = r#"{"sessionId":"s1","agentId":"a1"}"#;
+    let second = r#"{"sessionId":"s1","agentId":"a2"}"#;
+    assert_eq!(f.run(COPILOT_SUBAGENT, first), TEXT);
+    assert_eq!(f.run(COPILOT_SUBAGENT, first), "");
+    assert_eq!(f.run(COPILOT_SUBAGENT, second), TEXT);
+}
+
+#[test]
+fn subagent_start_without_an_agent_identifier_prints_two_times() {
+    let f = Fixture::new();
+    assert_eq!(f.run(CLAUDE_SUBAGENT, SESSION), TEXT);
+    assert_eq!(f.run(CLAUDE_SUBAGENT, SESSION), TEXT);
+}
+
+#[test]
+fn claude_prints_nothing_when_the_project_holds_the_rule() {
+    let f = Fixture::new();
+    write_file(f.project.join(".claude/rules/r.md"));
+    let env: [(&str, &Path); 1] = [("CLAUDE_PROJECT_DIR", &f.project)];
+    assert_eq!(f.run_with_env(CLAUDE_START, "{}", &env), "");
+    assert_eq!(f.run_with_env(CLAUDE_SUBAGENT, "{}", &env), "");
+}
+
+#[test]
+fn claude_uses_the_cwd_of_the_input_without_the_variable() {
+    let f = Fixture::new();
+    write_file(f.project.join(".claude/rules/r.md"));
+    let input = serde_json::json!({ "cwd": f.project }).to_string();
+    assert_eq!(f.run(CLAUDE_START, &input), "");
+}
+
+#[test]
+fn claude_prints_nothing_when_the_home_directory_holds_the_rule() {
+    let f = Fixture::new();
+    write_file(f.home.join(".claude/rules/r.md"));
+    assert_eq!(f.run(CLAUDE_START, "{}"), "");
+    assert_eq!(f.run(CLAUDE_SUBAGENT, "{}"), "");
+}
+
+#[test]
+fn copilot_prints_nothing_at_session_start_when_the_project_or_home_holds_the_rule() {
+    let project = Fixture::new();
+    write_file(
+        project
+            .project
+            .join(".github/instructions/r.instructions.md"),
+    );
+    let env: [(&str, &Path); 1] = [("COPILOT_PROJECT_DIR", &project.project)];
+    assert_eq!(project.run_with_env(COPILOT_START, "{}", &env), "");
+
+    let home = Fixture::new();
+    write_file(home.home.join(".copilot/instructions/r.instructions.md"));
+    assert_eq!(home.run(COPILOT_START, "{}"), "");
+}
+
+#[test]
+fn copilot_prints_at_subagent_start_when_the_project_holds_the_rule() {
+    let f = Fixture::new();
+    write_file(f.project.join(".github/instructions/r.instructions.md"));
+    let env: [(&str, &Path); 1] = [("COPILOT_PROJECT_DIR", &f.project)];
+    assert_eq!(f.run_with_env(COPILOT_SUBAGENT, "{}", &env), TEXT);
+}
+
+#[test]
+fn replaces_the_token_with_the_escaped_absolute_path() {
+    let f = Fixture::with_plugin_name("a \"b\\c d");
+    f.text(
+        "r",
+        "session-start",
+        "{\"additionalContext\":\"T @UPSKILL_RULE_DIR@.\"}\n",
+    );
+    let output = f.run(CLAUDE_START, "{}");
+    let value: serde_json::Value = serde_json::from_str(&output).unwrap();
+    let expected = format!("T {}/rules/r.", f.root.to_str().unwrap());
+    assert_eq!(value["additionalContext"], expected.as_str());
+}
+
+#[test]
+fn prints_when_the_marker_directory_is_a_symbolic_link() {
+    let f = Fixture::new();
+    let target = f.project.join("target");
+    fs::create_dir(&target).unwrap();
+    symlink(&target, f.markers()).unwrap();
+    assert_eq!(f.run(CLAUDE_START, SESSION), TEXT);
+    assert_eq!(f.run(CLAUDE_START, SESSION), TEXT);
+    assert_eq!(fs::read_dir(&target).unwrap().count(), 0);
+}
+
+#[test]
+fn prints_when_the_temporary_directory_is_not_writable() {
+    let f = Fixture::new();
+    fs::set_permissions(&f.temp, fs::Permissions::from_mode(0o555)).unwrap();
+    let first = f.run(CLAUDE_START, SESSION);
+    let second = f.run(CLAUDE_START, SESSION);
+    fs::set_permissions(&f.temp, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(first, TEXT);
+    assert_eq!(second, TEXT);
+}
+
+#[test]
+fn creates_the_marker_directory_with_mode_700() {
+    let f = Fixture::new();
+    f.run(CLAUDE_START, SESSION);
+    let mode = fs::metadata(f.markers()).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o700);
+}
+
+#[test]
+fn prints_nothing_and_exits_0_when_the_text_file_is_missing() {
+    let f = Fixture::new();
+    let missing = ["claude", "session-start", "absent", "h1"];
+    assert_eq!(f.run(missing, SESSION), "");
+}
