@@ -2,7 +2,10 @@
 
 Status: **accepted**. Date: 2026-11-24. Resolves
 [#623](https://github.com/driftsys/upskill/issues/623). Amends
-[AD-0044](0044-plugin-output-of-a-bundle.md). The design is
+[AD-0044](0044-plugin-output-of-a-bundle.md). Amended by
+[AD-0050](0050-plugin-rules-through-hooks.md), which decides planned changes to
+Decisions 2, 4, 5 and 8; the decisions below describe the released behaviour.
+The design is
 [the plugin MVP design](../wip/specs/2026-11-24-plugin-mvp-design.md); the
 evidence is [technote T4](../technotes/t4-copilot-plugin-component-trials.md).
 

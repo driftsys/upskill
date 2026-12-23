@@ -2,7 +2,9 @@
 
 Status: **accepted**. Date: 2026-12-21. Amends
 [AD-0046](0046-plugin-mvp-components.md) and
-[AD-0047](0047-plugin-first-setup.md). The design is
+[AD-0047](0047-plugin-first-setup.md). Amended by
+[AD-0050](0050-plugin-rules-through-hooks.md), which changes the matcher of
+Decision 5 and adds a reader entry for the start of a subagent. The design is
 [the Codex adapter design](../wip/specs/2026-11-29-codex-adapter-design.md); the
 evidence is [the Codex client research](../technotes/codex-client-research.md)
 and [the Codex rule trials](../technotes/codex-rule-adapter-trial.md).
