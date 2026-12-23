@@ -8,6 +8,9 @@ on:
       - "book.toml"
       - "scripts/check-docs.py"
       - ".github/workflows/pages.yml"
+  # A rerun of a failed run uploads a second `github-pages` artifact, and the
+  # deploy step refuses two. A manual run is a new run with one artifact.
+  workflow_dispatch:
 
 permissions:
   contents: read
