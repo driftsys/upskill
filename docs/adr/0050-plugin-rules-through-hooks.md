@@ -251,6 +251,10 @@ This is one run for each case, on Claude Code only. It is not the smoke test of
 Decision 15. The trial ran with an earlier form of the note of Decision 8, one
 sentence that named the directory `<plugin>/rules/<name>` of the rule.
 
+One more call on the same day used the note of Decision 8 in its present form
+and a rule whose body links its resource file. The model gave the path
+`<plugin>/rules/<name>/<file>` and read the file at that path (1 of 1).
+
 ## Consequences
 
 - A developer who installs a plugin gets its always-on rules in every
@@ -319,10 +323,10 @@ sentence that named the directory `<plugin>/rules/<name>` of the rule.
   project. Decision 6 therefore does not apply there at the start of a subagent.
 - The project directory when the client starts in a subdirectory of the
   repository.
-- The note of Decision 8 in its implemented form on any client, and the use of
-  the content of a resource from the plugin directory on any client. In the
-  trial of the packed output, with the earlier sentence, the model gave the path
-  of the file.
+- The note of Decision 8 on Copilot CLI and Codex. On Claude Code, the note in
+  its implemented form had one call, in which the model read a linked resource
+  file (see the trial of the packed output). The execution of a resource script
+  from the plugin directory is not tried on any client.
 - A clear on Copilot CLI and Codex. Prompt mode offers none.
 - Whether a client gives two events of the same kind and source with one session
   identifier in 10 seconds, for example whether two `/clear` in one session of
