@@ -47,8 +47,6 @@ pub struct PackArgs {
     #[arg(long)]
     pub all: bool,
     #[arg(long)]
-    pub source: String,
-    #[arg(long)]
     pub out: PathBuf,
     #[arg(long)]
     pub force: bool,

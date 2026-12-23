@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Context, Result, bail};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use super::rules::{PackRule, RULE_EVENTS};
 use super::{PackClient, PackFile};
@@ -74,22 +74,19 @@ pub(super) fn read_pack_hooks(hooks: &[BundleHook]) -> Result<Vec<PackHook>> {
         .collect()
 }
 
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Serialize)]
 struct ClaudeHookFile {
     hooks: BTreeMap<String, Vec<ClaudeGroup>>,
 }
 
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Serialize)]
 struct ClaudeGroup {
     #[serde(skip_serializing_if = "Option::is_none")]
     matcher: Option<String>,
     hooks: Vec<ClaudeCommand>,
 }
 
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Serialize)]
 struct ClaudeCommand {
     r#type: String,
     command: String,
@@ -97,15 +94,13 @@ struct ClaudeCommand {
     timeout: Option<u32>,
 }
 
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Serialize)]
 struct CopilotHookFile {
     version: u32,
     hooks: BTreeMap<String, Vec<CopilotCommand>>,
 }
 
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Serialize)]
 struct CopilotCommand {
     r#type: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -163,7 +158,6 @@ struct ContextGroup {
 pub(super) fn hook_files(
     hooks: &[PackHook],
     rules: &[PackRule],
-    notice: bool,
     client: PackClient,
 ) -> Result<Vec<PackFile>> {
     let generator = match client {
@@ -204,22 +198,12 @@ pub(super) fn hook_files(
         }
     }
 
-    let mut claude: ClaudeHookFile = if notice && client == PackClient::Claude {
-        serde_json::from_str(include_str!(
-            "../../plugins/upskill-claude/hooks/hooks.json"
-        ))?
-    } else {
-        ClaudeHookFile {
-            hooks: BTreeMap::new(),
-        }
+    let mut claude = ClaudeHookFile {
+        hooks: BTreeMap::new(),
     };
-    let mut copilot: CopilotHookFile = if notice && client == PackClient::Copilot {
-        serde_json::from_str(include_str!("../../plugins/upskill-copilot/hooks.json"))?
-    } else {
-        CopilotHookFile {
-            version: 1,
-            hooks: BTreeMap::new(),
-        }
+    let mut copilot = CopilotHookFile {
+        version: 1,
+        hooks: BTreeMap::new(),
     };
     if !rules.is_empty() {
         for event in RULE_EVENTS {
@@ -459,25 +443,6 @@ mod tests {
     use std::path::PathBuf;
 
     #[test]
-    fn notice_hook_files_round_trip_byte_for_byte() {
-        let claude = include_str!("../../plugins/upskill-claude/hooks/hooks.json");
-        let copilot = include_str!("../../plugins/upskill-copilot/hooks.json");
-        let claude_file: ClaudeHookFile = serde_json::from_str(claude).unwrap();
-        let copilot_file: CopilotHookFile = serde_json::from_str(copilot).unwrap();
-        for (actual, expected) in [
-            (json_bytes(&claude_file).unwrap(), claude),
-            (json_bytes(&copilot_file).unwrap(), copilot),
-        ] {
-            assert_eq!(actual, expected.as_bytes());
-        }
-        for (client, expected) in [(PackClient::Claude, claude), (PackClient::Copilot, copilot)] {
-            let files = hook_files(&[], &[], true, client).unwrap();
-            assert_eq!(files.len(), 1);
-            assert_eq!(files[0].bytes, expected.as_bytes());
-        }
-    }
-
-    #[test]
     fn resolve_matcher_follows_the_design() {
         for client in [PackClient::Claude, PackClient::Copilot] {
             let settings = HookSettings::default();
@@ -530,9 +495,9 @@ mod tests {
     }
 
     #[test]
-    fn hook_files_is_empty_without_notice_and_without_entries() {
+    fn hook_files_is_empty_without_entries() {
         for client in [PackClient::Claude, PackClient::Copilot] {
-            assert!(hook_files(&[], &[], false, client).unwrap().is_empty());
+            assert!(hook_files(&[], &[], client).unwrap().is_empty());
         }
     }
 
@@ -553,7 +518,7 @@ mod tests {
             body,
         }];
         for client in [PackClient::Claude, PackClient::Copilot] {
-            let files = hook_files(&hooks, &[], false, client).unwrap();
+            let files = hook_files(&hooks, &[], client).unwrap();
             let bytes = &files
                 .iter()
                 .find(|file| file.rel == std::path::Path::new("hooks/context/session-start.json"))

@@ -43,10 +43,14 @@ impl PluginDir {
     /// that only declares third-party plugins gives a directory without one:
     /// plugin formats have no field to install another plugin (#658).
     pub fn has_content(&self) -> bool {
-        self.files.iter().any(|file| {
-            file.rel != Path::new(CLAUDE_MANIFEST) && file.rel != Path::new(COPILOT_MANIFEST)
-        })
+        has_content(&self.files)
     }
+}
+
+fn has_content(files: &[PackFile]) -> bool {
+    files.iter().any(|file| {
+        file.rel != Path::new(CLAUDE_MANIFEST) && file.rel != Path::new(COPILOT_MANIFEST)
+    })
 }
 
 const CLAUDE_MANIFEST: &str = ".claude-plugin/plugin.json";
@@ -136,22 +140,8 @@ pub fn select_bundles(
         .collect()
 }
 
-/// Validate a source for use as an argument in the init command.
-pub fn validate_source(source: &str) -> Result<()> {
-    if source.starts_with('-') {
-        bail!("source must not start with a hyphen");
-    }
-    crate::source::parse_install_source(source)?;
-    if !source
-        .bytes()
-        .all(|b| b.is_ascii_alphanumeric() || b"/@:._-~+".contains(&b))
-    {
-        bail!("source must contain only ASCII letters, digits and / @ : . _ - ~ +");
-    }
-    Ok(())
-}
-
-/// Validate a bundle name for use in the init command and directory name.
+/// Validate a bundle name for use in the name of the plugin directory and of
+/// the plugins skill.
 pub fn validate_bundle_name(name: &str) -> Result<()> {
     if name.is_empty()
         || name.starts_with('-')
@@ -293,26 +283,6 @@ fn check_command_names(bundles: &[Bundle]) -> Result<()> {
             }
         }
     }
-    if bundles.iter().any(|bundle| !bundle.items.rules.is_empty()) {
-        for (kind, has_init) in [
-            (
-                "command",
-                commands.keys().any(|name| name.as_str() == "init"),
-            ),
-            (
-                "skill",
-                bundles
-                    .iter()
-                    .any(|bundle| bundle.items.skills.iter().any(|name| name == "init")),
-            ),
-        ] {
-            if has_init {
-                bail!(
-                    "{kind} `init` cannot be packed with rules: `pack` writes the init command to skills/init/SKILL.md"
-                );
-            }
-        }
-    }
     Ok(())
 }
 
@@ -337,26 +307,9 @@ fn command_files(
     Ok(files)
 }
 
-fn init_command(bundle: &str) -> Command {
-    Command {
-        schema: Default::default(),
-        name: "init".to_string(),
-        description: format!("Install the rules of the {bundle} bundle into this repository"),
-        argument_hint: None,
-        license: None,
-        metadata: None,
-        ignore: vec![],
-    }
-}
-
-fn init_body(bundle: &str, source: &str, bundles: &[Bundle], client: PackClient) -> String {
-    let flag = match client {
-        PackClient::Claude => "--claude",
-        PackClient::Copilot => "--copilot",
-    };
-    let mut text = format!(
-        "Run this command in the root directory of the repository. Then report its\noutput to the user.\n\n```text\nupskill add {source} {bundle} --kind rule --project {flag}\n```\n\nIf the command fails, report the error text. Do not run another command in its\nplace.\n"
-    );
+/// The third-party plugins that `bundles` declare for `client`, in name order,
+/// each with its URL when the descriptor has one.
+fn third_party_plugins(bundles: &[Bundle], client: PackClient) -> BTreeMap<&str, Option<&str>> {
     let mut plugins = BTreeMap::new();
     for bundle in bundles {
         for (name, entry) in &bundle.plugins {
@@ -371,7 +324,7 @@ fn init_body(bundle: &str, source: &str, bundles: &[Bundle], client: PackClient)
                                 instructions_url, ..
                             } => Some(instructions_url.as_str()),
                         };
-                        plugins.insert(name, url);
+                        plugins.insert(name.as_str(), url);
                     }
                 }
                 PackClient::Copilot => {
@@ -384,33 +337,44 @@ fn init_body(bundle: &str, source: &str, bundles: &[Bundle], client: PackClient)
                                 instructions_url, ..
                             } => Some(instructions_url.as_str()),
                         };
-                        plugins.insert(name, url);
+                        plugins.insert(name.as_str(), url);
                     }
                 }
             }
         }
     }
-    if !plugins.is_empty() {
-        text.push_str("\nThe command does not install the following. After the install, give this list\nto the user:\n\n");
-        for (name, url) in plugins {
-            text.push_str(&format!("- plugin `{name}`"));
-            if let Some(url) = url {
-                text.push_str(&format!(": <{url}>"));
-            }
-            text.push('\n');
+    plugins
+}
+
+fn plugins_command(bundle: &str) -> Command {
+    Command {
+        schema: Default::default(),
+        name: format!("{bundle}-plugins"),
+        description: format!("List the third-party plugins that the {bundle} bundle needs"),
+        argument_hint: None,
+        license: None,
+        metadata: None,
+        ignore: vec![],
+    }
+}
+
+fn plugins_body(bundle: &str, plugins: &BTreeMap<&str, Option<&str>>) -> String {
+    let mut text = format!(
+        "The plugin `{bundle}` does not install the following plugins. Give this list to the user:\n\n"
+    );
+    for (name, url) in plugins {
+        text.push_str(&format!("- plugin `{name}`"));
+        if let Some(url) = url {
+            text.push_str(&format!(": <{url}>"));
         }
+        text.push('\n');
     }
     text
 }
 
 /// Build a Claude Code or GitHub Copilot CLI plugin directory.
-/// The caller validates the source and bundle name first.
-pub fn build(
-    registry_root: &Path,
-    bundle: &str,
-    source: &str,
-    client: PackClient,
-) -> Result<PluginDir> {
+/// The caller validates the bundle name first.
+pub fn build(registry_root: &Path, bundle: &str, client: PackClient) -> Result<PluginDir> {
     let (generator, suffix, manifest_path) = match client {
         PackClient::Claude => (Client::Claude, "claude", CLAUDE_MANIFEST),
         PackClient::Copilot => (Client::Copilot, "copilot", COPILOT_MANIFEST),
@@ -463,22 +427,26 @@ pub fn build(
             generator,
         )?);
     }
-    if !output.rules.is_empty() {
-        files.extend(command_files(
-            &init_command(bundle),
-            &init_body(bundle, source, &output.bundles, client),
-            &[],
-            generator,
-        )?);
-    }
     let rules = rules::read_pack_rules(&output.rules, client)?;
     files.extend(rules::rule_files(&rules.rendered, client)?);
-    files.extend(hooks::hook_files(
-        &hooks,
-        &rules.rendered,
-        !output.rules.is_empty(),
-        client,
-    )?);
+    files.extend(hooks::hook_files(&hooks, &rules.rendered, client)?);
+    // The list alone is no content: a bundle that only declares third-party
+    // plugins still has nothing to pack (#658).
+    let plugins = third_party_plugins(&output.bundles, client);
+    if !plugins.is_empty() && has_content(&files) {
+        let skill = command_files(
+            &plugins_command(bundle),
+            &plugins_body(bundle, &plugins),
+            &[],
+            generator,
+        )?;
+        if files.iter().any(|file| file.rel == skill[0].rel) {
+            bail!(
+                "a skill or command of the bundle closure has the name `{bundle}-plugins`: `pack` writes the list of third-party plugins to skills/{bundle}-plugins/SKILL.md"
+            );
+        }
+        files.extend(skill);
+    }
     Ok(PluginDir {
         dir_name: format!("{bundle}-{suffix}"),
         files,
@@ -692,19 +660,6 @@ mod tests {
             anyhow::bail!("injected rename failure at {index}");
         }
         Ok(())
-    }
-
-    fn rendered_init(bundle: &str, source: &str, bundles: &[Bundle], client: PackClient) -> String {
-        let generator = match client {
-            PackClient::Claude => Client::Claude,
-            PackClient::Copilot => Client::Copilot,
-        };
-        crate::generate::render_command(
-            &init_command(bundle),
-            &init_body(bundle, source, bundles, client),
-            generator,
-        )
-        .unwrap()
     }
 
     /// The first client had no directory before the run: the rollback moves
@@ -932,78 +887,51 @@ mod tests {
     }
 
     #[test]
-    fn init_with_list_matches_golden() {
+    fn plugins_skill_lists_all_descriptor_forms_for_each_client_and_required_bundle() {
         let base: Bundle = serde_yaml_ng::from_str(include_str!(
             "../tests/fixtures/pack/registry/base.bundle.yaml"
         ))
         .unwrap();
-        let text = rendered_init(
-            "demo",
-            "driftsys/demo@v1",
-            &[base, demo()],
-            PackClient::Claude,
-        );
-        assert!(text.contains("- plugin `tool`: <https://example.com/tool>\n"));
-        assert_eq!(
-            text,
-            include_str!("../tests/fixtures/pack/expected/demo-claude/skills/init/SKILL.md")
-        );
-    }
-
-    #[test]
-    fn init_lists_all_descriptor_forms_for_each_client_and_required_bundle() {
-        let base: Bundle = serde_yaml_ng::from_str(include_str!(
-            "../tests/fixtures/pack/registry/base.bundle.yaml"
-        ))
-        .unwrap();
-        for (client, name) in [
-            (PackClient::Claude, "claude"),
-            (PackClient::Copilot, "copilot"),
+        let bundles = [base, demo()];
+        for (client, expected) in [
+            (
+                PackClient::Claude,
+                [
+                    ("base-tool", None),
+                    ("manual", Some("https://example.com/claude-manual")),
+                    ("tool", Some("https://example.com/tool")),
+                ],
+            ),
+            (
+                PackClient::Copilot,
+                [
+                    ("base-tool", None),
+                    ("cotool", Some("https://example.com/cotool")),
+                    ("manual", Some("https://example.com/copilot-manual")),
+                ],
+            ),
         ] {
-            let text = rendered_init("demo", "driftsys/demo@v1", &[base.clone(), demo()], client);
-            assert!(text.contains("- plugin `base-tool`\n"));
-            assert!(!text.contains("MCP server"));
-            assert!(text.contains(&format!(
-                "- plugin `manual`: <https://example.com/{name}-manual>\n"
-            )));
-            let tool = if client == PackClient::Claude {
-                "tool"
-            } else {
-                "cotool"
-            };
-            assert!(text.contains(&format!(
-                "- plugin `{tool}`: <https://example.com/{tool}>\n"
-            )));
-            assert!(!text.contains("vscode-only"));
-            assert!(!text.contains("opencode-only"));
-            let expected = if client == PackClient::Claude {
-                include_str!("../tests/fixtures/pack/expected/demo-claude/skills/init/SKILL.md")
-            } else {
-                include_str!("../tests/fixtures/pack/expected/demo-copilot/skills/init/SKILL.md")
-            };
-            assert_eq!(text, expected);
+            assert_eq!(
+                third_party_plugins(&bundles, client),
+                BTreeMap::from(expected)
+            );
         }
     }
 
     #[test]
-    fn validators_accept_safe_bundle_names_and_install_sources() {
-        validate_bundle_name("bundle.name_with-hyphen").unwrap();
-        for source in ["owner/repo@v1.2:sub/dir", "~/x", "https://host/a/b"] {
-            validate_source(source).unwrap();
-        }
-    }
-
-    #[test]
-    fn init_without_list_ends_after_failure_instruction() {
-        let expected =
-            include_str!("../tests/fixtures/pack/expected/demo-claude/skills/init/SKILL.md")
-                .split("\nThe command does not install")
-                .next()
-                .unwrap();
+    fn plugins_body_writes_one_line_for_each_plugin() {
         assert_eq!(
-            rendered_init("demo", "driftsys/demo@v1", &[], PackClient::Claude),
-            expected
+            plugins_body(
+                "demo",
+                &BTreeMap::from([("b", Some("https://example.com/b")), ("a", None)])
+            ),
+            "The plugin `demo` does not install the following plugins. Give this list to the user:\n\n- plugin `a`\n- plugin `b`: <https://example.com/b>\n"
         );
+    }
+
+    #[test]
+    fn validate_bundle_name_accepts_a_dot_an_underscore_and_an_inner_hyphen() {
+        validate_bundle_name("bundle.name_with-hyphen").unwrap();
     }
 
     fn bundle(name: &str, mcps: &str) -> Bundle {
@@ -1014,15 +942,11 @@ mod tests {
     }
 
     #[test]
-    fn init_of_a_closure_with_mcp_servers_and_no_plugin_has_no_list() {
-        let text = rendered_init(
-            "a",
-            "driftsys/demo@v1",
-            &[bundle("a", "  s:\n    local: { command: c }\n")],
-            PackClient::Claude,
-        );
-        assert!(!text.contains("The command does not install"));
-        assert!(!text.contains("MCP server"));
+    fn third_party_plugins_holds_no_mcp_server() {
+        let bundles = [bundle("a", "  s:\n    local: { command: c }\n")];
+        for client in [PackClient::Claude, PackClient::Copilot] {
+            assert!(third_party_plugins(&bundles, client).is_empty());
+        }
     }
 
     #[test]

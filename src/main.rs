@@ -3332,11 +3332,11 @@ fn run_pack(args: &PackArgs) -> i32 {
     use upskill::catalog::{self, Catalog, CatalogUsageError, Header, PackedPlugin};
     use upskill::pack::{self, PackClient};
 
-    if let Err(error) = pack::validate_source(&args.source).and_then(|()| {
-        args.bundles
-            .iter()
-            .try_for_each(|name| pack::validate_bundle_name(name))
-    }) {
+    if let Err(error) = args
+        .bundles
+        .iter()
+        .try_for_each(|name| pack::validate_bundle_name(name))
+    {
         print_error(format!("{error:#}"));
         return EXIT_USAGE;
     }
@@ -3372,10 +3372,7 @@ fn run_pack(args: &PackArgs) -> i32 {
         for bundle in bundles {
             let mut built = Vec::new();
             for &client in &clients {
-                built.push((
-                    client,
-                    pack::build(&root, &bundle.name, &args.source, client)?,
-                ));
+                built.push((client, pack::build(&root, &bundle.name, client)?));
             }
             let client_name = |client: PackClient| match client {
                 PackClient::Claude => "Claude Code",

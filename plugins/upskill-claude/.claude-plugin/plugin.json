@@ -1,4 +1,0 @@
-{
-  "name": "upskill",
-  "description": "upskill integration for Claude Code. When a session starts, it reports available upskill updates, once for each set of updates."
-}
