@@ -206,10 +206,10 @@ writes.
 - AD-0049, Alternatives, "Render the rules as a hook in each bundle plugin":
   accepted for plugin rules. The index stays the route for project rules.
 
-When this record is accepted, [the roadmap](../roadmap.md) changes where it
-states that no hook delivers rule text and that rules need `init`. The
-specification, the book and the skill `upskill-managing-content` describe the
-released behavior and change with the implementation.
+The implementation ([#765](https://github.com/driftsys/upskill/issues/765))
+changed [the roadmap](../roadmap.md), the specification, the book and the skill
+`upskill-managing-content`, which stated that no hook delivers rule text and
+that rules need `init`.
 
 ## Changes at implementation (#765)
 
@@ -218,18 +218,27 @@ accepted text or were added:
 
 - Decision 3: the size check applies to each client output, on the larger text
   file of the rule in that output, and not only to the Claude Code form. It adds
-  256 bytes for a rule with resources, for the path that replaces the token.
+  256 bytes for a rule with resources, for the path that replaces the token. The
+  10,000 limit comes from Claude Code. It also applies to the Copilot CLI
+  output, whose limit is not verified, so that one limit holds for both.
 - Decision 5: the case of a missing text file is added.
 - Decision 7: the marker is created with `ln` from a file that already holds the
   time, and not with a `set -C` redirection. A claim file decides which process
   takes over an old marker. A time in the future does not count as recent.
+- Decision 7: the script reads the session identifier as `session_id` or
+  `sessionId`, and the agent identifier as `agent_id` or `agentId`, because the
+  field names of Copilot CLI are not verified.
 - Decision 8: the note about the resources is part of the text file. The script
   replaces only the token. The token stands for the directory `rules` and not
   for `rules/<name>`, because the links of the generated rule file already start
   with `<name>/`. A rule text that holds the token is an error of `pack`.
+- Decision 11: the directory `plugins/` of this repository, which held the
+  sources of the notice hook, and its test are removed, because no code embeds
+  those files. The plugin `upskill@metapowers` gets its notice from the script
+  of its setup hook.
 - Decision 12: an output that holds only its manifest gets no `<bundle>-plugins`
-  skill. A skill or command with that name in the same output is an error of
-  `pack`.
+  skill, so that "nothing to pack" (AD-0046, Decision 13) keeps its meaning. A
+  skill or command with that name in the same output is an error of `pack`.
 - Added: the name of a rendered rule must contain only ASCII letters, digits,
   `-` and `_`, and must not start with a hyphen, because it is an unquoted word
   of the hook command. Another name is an error of `pack`.
