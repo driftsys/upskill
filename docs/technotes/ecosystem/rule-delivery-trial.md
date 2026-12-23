@@ -10,7 +10,7 @@ delivers a rule to the main agent.
   with `--model claude-sonnet-5.5`; Codex CLI 0.179.0 with its default model,
   `gpt-6.3-astra`. All ran in prompt mode (`claude -p`, `copilot -p`,
   `codex exec`).
-- **Calls:** 149 model calls: 79 on Claude Code, 36 on Copilot CLI, 34 on Codex.
+- **Calls:** 152 model calls: 82 on Claude Code, 36 on Copilot CLI, 34 on Codex.
 - **Method:** two research subagents built the plugins and ran the prompts. Each
   hook wrote a line to a log at every run. The results for subagents, for the
   long session, for the size and for the path scope on Claude Code, and the
@@ -95,6 +95,13 @@ The hook printed a rule text of 15,067 bytes.
 - When the prompt asked about the text, the model read the saved file and
   followed the rule in 6 of 6 runs. That set does not measure normal use.
 - Not run: the rule at the start of the text with a plain prompt.
+- **The limit is for each hook output.** In an added test of 2026-12-23, one
+  session-start entry held two hook commands that printed 7,049 and 6,454
+  characters, with the tested rule at the end of the second. The rule was
+  followed in 3 of 3 runs with a plain prompt. One hook command for each rule
+  therefore avoids the limit when no single rule exceeds it.
+- For comparison, the five rules of `driftsys/metapowers` hold 13,543 characters
+  together, and the largest holds 5,544.
 
 ## Path scope, on Claude Code
 
@@ -174,8 +181,8 @@ plugin itself was loaded.
 
 - **Size on Claude Code.** Above 10,000 characters the model gets a preview, and
   a rule outside the preview was mostly not followed. The total text of the
-  rules of a bundle must stay under the limit, or be split; a split was not
-  tried.
+  rules of a bundle must stay under the limit, or be split into one hook command
+  for each rule, which worked in the added test.
 - **Trust on Codex.** The rules are absent until the user accepts the hooks, and
   nothing tells the user in `codex exec`.
 - **The rules folder of a Copilot plugin** did not work and is not an
