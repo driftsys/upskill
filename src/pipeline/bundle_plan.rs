@@ -1,6 +1,5 @@
 //! Bundle output planning without consumer state or filesystem writes.
 
-use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
@@ -11,9 +10,10 @@ use crate::model::{Command, Hook};
 use crate::parse::frontmatter;
 
 use super::install::{install_from_local_path_selective, resolve_bundle_closure, source_mode};
-use super::plan::PlanNames;
+use super::plan::{PlanNames, PlannedItem};
 use super::{ItemKind, TemporaryClone};
 use crate::generate::Client;
+use crate::legacy::layout::{output_path, resource_base_path};
 use crate::scope::Scope;
 use crate::select::{ClientSelection, SelectedClient};
 use crate::source::InstallSource;
@@ -35,7 +35,7 @@ pub struct BundleCommand {
     pub source: CommandSource,
 }
 
-/// A resource file of a command or hook item directory.
+/// A resource file of a command, hook or rule item directory.
 pub struct CommandResource {
     pub rel: PathBuf,
     pub bytes: Vec<u8>,
@@ -131,6 +131,15 @@ pub fn read_hook(root: &Path, name: &str) -> Result<HookSource> {
     })
 }
 
+/// One rule that generates output for the client.
+pub struct BundleRule {
+    pub name: String,
+    /// The rule file that `add` writes for the client, with frontmatter.
+    pub rendered: String,
+    /// Files beside the rule, relative to its resource directory.
+    pub resources: Vec<CommandResource>,
+}
+
 /// Files and pack-only declarations of the bundle closure for one client.
 pub struct BundleOutput {
     /// The closure, dependencies before dependents; the last is the entry.
@@ -143,8 +152,8 @@ pub struct BundleOutput {
     pub hooks: Vec<BundleHook>,
     /// Keep fetched sources alive until pack has read their hooks.
     _source_guards: Vec<TemporaryClone>,
-    /// Names of the rules that generate output for the client, sorted.
-    pub rules: Vec<String>,
+    /// Rules that generate output for the client, sorted by name.
+    pub rules: Vec<BundleRule>,
 }
 
 pub fn plan_bundle_output(
@@ -174,7 +183,7 @@ pub fn plan_bundle_output(
     };
     let selection = ClientSelection::restrict(&[selected]);
     let mut files = Vec::new();
-    let mut rules = BTreeSet::new();
+    let mut rules = Vec::new();
     let mut planned = Vec::new();
     for si in closure.by_source.values() {
         let report = install_from_local_path_selective(
@@ -188,24 +197,25 @@ pub fn plan_bundle_output(
     }
     super::apply::check_installed_names(&planned)?;
     for item in planned {
+        if item.kind == ItemKind::Rule {
+            rules.extend(bundle_rule(item, client)?);
+            continue;
+        }
         for file in item.files {
             if file.client != client {
                 continue;
             }
-            if item.kind == ItemKind::Rule {
-                rules.insert(item.name.clone());
-            } else {
-                let rel = plugin_relative_path(&file.rel)?;
-                files.push(BundleFile {
-                    kind: item.kind,
-                    name: item.name.clone(),
-                    rel,
-                    bytes: file.bytes,
-                    mode: file.mode,
-                });
-            }
+            let rel = plugin_relative_path(&file.rel)?;
+            files.push(BundleFile {
+                kind: item.kind,
+                name: item.name.clone(),
+                rel,
+                bytes: file.bytes,
+                mode: file.mode,
+            });
         }
     }
+    rules.sort_by(|a, b| a.name.cmp(&b.name));
     // Read commands here; retain fetched sources for the later hook validation.
     let mut commands = Vec::new();
     let mut hooks = Vec::new();
@@ -238,8 +248,44 @@ pub fn plan_bundle_output(
         commands,
         hooks,
         _source_guards: closure.guards,
-        rules: rules.into_iter().collect(),
+        rules,
     })
+}
+
+/// The rule file and resources of a planned rule item for `client`, or
+/// `None` when the item has no rule file for that client.
+fn bundle_rule(item: PlannedItem, client: Client) -> Result<Option<BundleRule>> {
+    let entry = output_path(ItemKind::Rule, client.into(), &item.name);
+    let base = resource_base_path(ItemKind::Rule, client.into(), &item.name);
+    let mut rendered = None;
+    let mut resources = Vec::new();
+    for file in item.files.into_iter().filter(|file| file.client == client) {
+        if file.rel == entry {
+            rendered = Some(
+                String::from_utf8(file.bytes)
+                    .with_context(|| format!("rule `{}` is not UTF-8", item.name))?,
+            );
+        } else {
+            let rel = file.rel.strip_prefix(&base).with_context(|| {
+                format!(
+                    "rule `{}`: {} is not below {}",
+                    item.name,
+                    file.rel.display(),
+                    base.display()
+                )
+            })?;
+            resources.push(CommandResource {
+                rel: rel.to_path_buf(),
+                bytes: file.bytes,
+                mode: file.mode,
+            });
+        }
+    }
+    Ok(rendered.map(|rendered| BundleRule {
+        name: item.name,
+        rendered,
+        resources,
+    }))
 }
 
 fn plugin_relative_path(path: &Path) -> Result<PathBuf> {
@@ -256,6 +302,34 @@ fn plugin_relative_path(path: &Path) -> Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plan_gives_a_rule_with_its_rendered_text_and_resources() {
+        let registry = tempfile::tempdir().unwrap();
+        let rule = registry.path().join("r");
+        std::fs::create_dir_all(&rule).unwrap();
+        std::fs::write(
+            registry.path().join("b.bundle.yaml"),
+            "schema: 1\nname: b\ndescription: B\nitems:\n  rules: [r]\n",
+        )
+        .unwrap();
+        std::fs::write(
+            rule.join("RULE.md"),
+            "---\nschema: 1\nname: r\ndescription: R\n---\n\nUse tabs.\n",
+        )
+        .unwrap();
+        std::fs::write(rule.join("check.sh"), "exit 0\n").unwrap();
+
+        let output = plan_bundle_output(registry.path(), "b", Client::Claude).unwrap();
+
+        assert_eq!(output.rules.len(), 1);
+        let rule = &output.rules[0];
+        assert_eq!(rule.name, "r");
+        assert!(rule.rendered.starts_with("---"));
+        assert!(rule.rendered.ends_with("Use tabs.\n"));
+        assert_eq!(rule.resources.len(), 1);
+        assert_eq!(rule.resources[0].rel, Path::new("check.sh"));
+    }
 
     #[test]
     fn plugin_relative_path_refuses_parent_components_after_the_client_root() {
