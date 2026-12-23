@@ -186,6 +186,17 @@ ADR-0046 also decides these points:
 The evidence is in
 [technote T4](https://github.com/driftsys/upskill/blob/main/docs/technotes/t4-copilot-plugin-component-trials.md).
 
+[ADR-0050](https://github.com/driftsys/upskill/blob/main/docs/adr/0050-plugin-rules-through-hooks.md),
+accepted on 2026-12-23, decides planned changes to this stage. None of them is
+implemented, and the text above describes the released behaviour.
+
+- `pack` will render each rule without a path scope as a hook at the start of a
+  session and at the start of a subagent, so the plugin delivers the rule text
+  itself.
+- `pack` will no longer write the `init` command. Rules with a path scope stay
+  with `upskill add`.
+- Plugin rules are experimental until a smoke test passes in each client.
+
 ## Stage 3 — Refactor where the Codex adapter needs it
 
 Consolidate the implementation where adding a fourth client would otherwise

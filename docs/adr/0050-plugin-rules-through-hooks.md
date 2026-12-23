@@ -1,6 +1,6 @@
 # AD-0050 — Rules of a plugin through hooks
 
-Status: **proposed**. Date: 2026-12-23. Amends
+Status: **accepted**. Date: 2026-12-23. Amends
 [AD-0044](0044-plugin-output-of-a-bundle.md),
 [AD-0046](0046-plugin-mvp-components.md), [AD-0047](0047-plugin-first-setup.md)
 and [AD-0049](0049-codex-project-rules-reader.md). The evidence is

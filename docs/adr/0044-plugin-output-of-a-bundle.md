@@ -6,7 +6,10 @@ the end of this record). Date: 2026-11-19. Resolves
 [AD-0046](0046-plugin-mvp-components.md), which decides planned changes to
 Decisions 1, 4, 5 and 8 and to two entries of "Alternatives considered" (rule
 delivery through a session hook, and the init script); the decisions below
-describe the released behaviour.
+describe the released behaviour. Also amended by
+[AD-0050](0050-plugin-rules-through-hooks.md), which decides planned changes to
+Decisions 1, 4, 5 and 8 and to the entry "Deduplicate by session ID" of
+"Alternatives considered".
 
 ## Context
 
