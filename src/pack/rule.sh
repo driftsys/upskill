@@ -63,16 +63,30 @@ mkdir -m 700 "$markers" 2>/dev/null
 key=$(printf '%s' "$session-$event-$source-$agent-$name-$hash" |
   LC_ALL=C tr -c 'A-Za-z0-9._-' '_')
 marker=$markers/$key
-# `ln` creates the marker in one step with the time in it, or fails if it exists.
+# `ln` creates the marker with the time in it; it fails if the marker exists or
+# the file system has no hard links.
 tmp=$markers/.$$.tmp
+# A stopped process with the same PID can leave this as a link to a marker.
+rm -f "$tmp" 2>/dev/null
 { printf '%s\n' "$now" >"$tmp"; } 2>/dev/null || emit
 if ln "$tmp" "$marker" 2>/dev/null; then
   rm -f "$tmp" 2>/dev/null
   emit
 fi
-before=$(cat "$marker" 2>/dev/null)
-case $before in '' | *[!0-9]*) before=0 ;; esac
-if [ $((now - before)) -le 10 ]; then
+# The time that a file holds, or 0 when it holds no valid time.
+stored() {
+  value=$(cat "$1" 2>/dev/null)
+  case $value in '' | *[!0-9]* | 0?*) value=0 ;; esac
+  printf '%s' "$value"
+}
+# The age is from 0 to 10 seconds. `date` runs after the time was read, so a time
+# that another process wrote during this run does not give a negative age.
+recent() {
+  age=$(($(date +%s 2>/dev/null) - $1))
+  [ "$age" -ge 0 ] && [ "$age" -le 10 ]
+}
+before=$(stored "$marker")
+if recent "$before"; then
   rm -f "$tmp" 2>/dev/null
   exit 0
 fi
@@ -82,9 +96,13 @@ if ln "$tmp" "$claim" 2>/dev/null; then
   mv -f "$tmp" "$marker" 2>/dev/null
   emit
 fi
+if [ -e "$claim" ]; then
+  if recent "$(stored "$claim")"; then
+    rm -f "$tmp" 2>/dev/null
+    exit 0
+  fi
+  # An old claim: its maker stopped, or this process was delayed over 10 seconds.
+  mv -f "$tmp" "$marker" 2>/dev/null
+fi
 rm -f "$tmp" 2>/dev/null
-# An old claim is from a process that stopped before it replaced the marker.
-claimed=$(cat "$claim" 2>/dev/null)
-case $claimed in '' | *[!0-9]*) emit ;; esac
-[ $((now - claimed)) -le 10 ] && exit 0
 emit

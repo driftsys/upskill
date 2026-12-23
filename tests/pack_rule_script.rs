@@ -57,12 +57,10 @@ impl Fixture {
         fs::write(file, text).unwrap();
     }
 
-    /// Start the script. It waits until its stdin is written and closed.
-    fn spawn(&self, args: [&str; 4], env: &[(&str, &Path)]) -> Child {
+    /// `sh` in the plugin directory, with the directories of this test.
+    fn shell(&self, env: &[(&str, &Path)]) -> Command {
         let mut command = Command::new("sh");
         command
-            .arg("hooks/rule.sh")
-            .args(args)
             .current_dir(&self.root)
             .env("HOME", &self.home)
             .env("TMPDIR", &self.temp)
@@ -72,7 +70,34 @@ impl Fixture {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        command.spawn().unwrap()
+        command
+    }
+
+    /// Start the script. It waits until its stdin is written and closed.
+    fn spawn(&self, args: [&str; 4], env: &[(&str, &Path)]) -> Child {
+        let mut command = self.shell(env);
+        command.arg("hooks/rule.sh").args(args).spawn().unwrap()
+    }
+
+    /// Run the script after `file` got the temporary name of its process.
+    fn run_with_leftover(&self, file: &Path) -> String {
+        let script = "ln \"$1\" \"$2/.$$.tmp\" && \
+                      exec sh hooks/rule.sh claude session-start r h1";
+        let mut command = self.shell(&[]);
+        command
+            .args(["-c", script, "sh"])
+            .arg(file)
+            .arg(self.markers());
+        let mut child = command.spawn().unwrap();
+        send(&mut child, SESSION);
+        finish(child)
+    }
+
+    /// Run the script one time and return the marker that it wrote.
+    fn first_marker(&self) -> PathBuf {
+        assert_eq!(self.run(CLAUDE_START, SESSION), TEXT);
+        let entry = fs::read_dir(self.markers()).unwrap().next().unwrap();
+        entry.unwrap().path()
     }
 
     fn run_with_env(&self, args: [&str; 4], stdin: &str, env: &[(&str, &Path)]) -> String {
@@ -187,7 +212,7 @@ fn prints_again_when_the_marker_is_older_than_10_seconds() {
 }
 
 #[test]
-fn two_runs_at_the_same_time_print_one_time() {
+fn several_runs_at_the_same_time_print_one_time() {
     let f = Fixture::new();
     let mut children: Vec<Child> = (0..8).map(|_| f.spawn(CLAUDE_START, &[])).collect();
     for child in &mut children {
@@ -200,11 +225,9 @@ fn two_runs_at_the_same_time_print_one_time() {
 }
 
 #[test]
-fn two_runs_at_the_same_time_print_one_time_for_an_old_marker() {
+fn several_runs_at_the_same_time_print_one_time_for_an_old_marker() {
     let f = Fixture::new();
-    assert_eq!(f.run(CLAUDE_START, SESSION), TEXT);
-    let entry = fs::read_dir(f.markers()).unwrap().next().unwrap();
-    let marker = entry.unwrap().path();
+    let marker = f.first_marker();
     let old = now() - 11;
     fs::write(&marker, format!("{old}\n")).unwrap();
     let mut children: Vec<Child> = (0..8).map(|_| f.spawn(CLAUDE_START, &[])).collect();
@@ -223,22 +246,84 @@ fn two_runs_at_the_same_time_print_one_time_for_an_old_marker() {
     assert_eq!(fs::read_dir(f.markers()).unwrap().count(), 2);
 }
 
+/// The claim of `marker` when it holds the time `old`.
+fn claim_of(marker: &Path, old: u64) -> PathBuf {
+    let mut claim = marker.as_os_str().to_owned();
+    claim.push(format!(".{old}"));
+    claim.into()
+}
+
+fn write_time(file: &Path, time: u64) {
+    fs::write(file, format!("{time}\n")).unwrap();
+}
+
 #[test]
 fn prints_nothing_when_another_process_claimed_the_old_marker() {
     let f = Fixture::new();
-    assert_eq!(f.run(CLAUDE_START, SESSION), TEXT);
-    let entry = fs::read_dir(f.markers()).unwrap().next().unwrap();
-    let marker = entry.unwrap().path();
+    let marker = f.first_marker();
     let old = now() - 11;
-    fs::write(&marker, format!("{old}\n")).unwrap();
-    let mut claim = marker.into_os_string();
-    claim.push(format!(".{old}"));
-    fs::write(&claim, format!("{}\n", now())).unwrap();
+    write_time(&marker, old);
+    write_time(&claim_of(&marker, old), now());
     assert_eq!(f.run(CLAUDE_START, SESSION), "");
+}
 
-    // The process that made the claim stopped before it replaced the marker.
-    fs::write(&claim, format!("{old}\n")).unwrap();
+#[test]
+fn prints_one_time_after_a_process_stopped_with_a_claim() {
+    let f = Fixture::new();
+    let marker = f.first_marker();
+    let old = now() - 11;
+    write_time(&marker, old);
+    write_time(&claim_of(&marker, old), old);
     assert_eq!(f.run(CLAUDE_START, SESSION), TEXT);
+    assert_eq!(f.run(CLAUDE_START, SESSION), "");
+}
+
+#[test]
+fn prints_when_a_temporary_file_is_left_as_a_second_name_of_the_marker() {
+    let f = Fixture::new();
+    let marker = f.first_marker();
+    write_time(&marker, now() - 1000);
+    assert_eq!(f.run_with_leftover(&marker), TEXT);
+}
+
+#[test]
+fn prints_when_a_temporary_file_is_left_as_a_second_name_of_a_claim() {
+    let f = Fixture::new();
+    let marker = f.first_marker();
+    let old = now() - 1000;
+    write_time(&marker, old);
+    let claim = claim_of(&marker, old);
+    write_time(&claim, old);
+    assert_eq!(f.run_with_leftover(&claim), TEXT);
+}
+
+#[test]
+fn prints_when_the_marker_time_starts_with_a_zero() {
+    let f = Fixture::new();
+    let marker = f.first_marker();
+    fs::write(&marker, "0899\n").unwrap();
+    assert_eq!(f.run(CLAUDE_START, SESSION), TEXT);
+}
+
+#[test]
+fn prints_when_the_marker_time_is_in_the_future() {
+    let f = Fixture::new();
+    let marker = f.first_marker();
+    write_time(&marker, now() + 3600);
+    assert_eq!(f.run(CLAUDE_START, SESSION), TEXT);
+    assert_eq!(f.run(CLAUDE_START, SESSION), "");
+}
+
+#[test]
+fn prints_nothing_when_the_marker_is_written_after_the_run_read_the_time() {
+    let f = Fixture::new();
+    f.first_marker();
+    // The first `date` of the run returns a time before the time of the marker.
+    let early = now() - 2;
+    let body = format!("[ -e \"$0.used\" ] && exec /bin/date \"$@\"\n: >\"$0.used\"\necho {early}");
+    let path = f.shim("date", &body);
+    let env: [(&str, &Path); 1] = [("PATH", &path)];
+    assert_eq!(f.run_with_env(CLAUDE_START, SESSION, &env), "");
 }
 
 #[test]
@@ -254,14 +339,8 @@ fn prints_when_hard_links_are_not_supported() {
 #[test]
 fn prints_without_an_error_message_when_the_marker_cannot_be_written() {
     let f = Fixture::new();
-    assert_eq!(f.run(CLAUDE_START, SESSION), TEXT);
-    let entry = fs::read_dir(f.markers()).unwrap().next().unwrap();
-    let marker = entry.unwrap().path();
-    fs::write(&marker, format!("{}\n", now() - 11)).unwrap();
-    fs::set_permissions(&marker, fs::Permissions::from_mode(0o400)).unwrap();
-    assert_eq!(f.run(CLAUDE_START, SESSION), TEXT);
-
-    fs::remove_file(&marker).unwrap();
+    let marker = f.first_marker();
+    write_time(&marker, now() - 11);
     fs::set_permissions(f.markers(), fs::Permissions::from_mode(0o500)).unwrap();
     let output = f.run(CLAUDE_START, SESSION);
     fs::set_permissions(f.markers(), fs::Permissions::from_mode(0o700)).unwrap();
