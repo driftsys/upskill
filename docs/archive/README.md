@@ -1401,8 +1401,9 @@ and an earlier form of the rule script. The implemented forms are in
 `src/pack/rules.rs` and `src/pack/rule.sh`, and AD-0050 lists the changes in
 [Changes at implementation](../adr/0050-plugin-rules-through-hooks.md#changes-at-implementation-765).
 
-Implementation: branch `feat/plugin-rule-hooks`. Completion evidence:
-`just verify` and `just sanity` passed at commit `85b486e`.
+Implementation: pull request
+[#768](https://github.com/driftsys/upskill/pull/768). Completion evidence:
+`just verify` and `just sanity` passed on its branch before it was opened.
 
 Durable successors: [AD-0050](../adr/0050-plugin-rules-through-hooks.md);
 [specification §2.8](../specification/specification.md); the
