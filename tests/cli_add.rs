@@ -12,6 +12,8 @@ mod common;
 use std::fs;
 use std::path::Path;
 
+use predicates::prelude::PredicateBooleanExt;
+
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures");
 
 fn stage_source(source: &Path) {
@@ -53,7 +55,7 @@ fn add_installs_local_ssot_to_cwd() {
         .success();
 
     let out = String::from_utf8(assert.get_output().stdout.clone()).unwrap();
-    // Report header includes the item count (12 outputs from
+    // Report header includes the file count (12 outputs from
     // 1 skill + 2 rules + 1 agent × 3 clients).
     assert!(out.contains("Installed 12"), "stdout missing report: {out}");
 
@@ -87,6 +89,37 @@ fn add_invalid_source_returns_usage_error() {
         .assert()
         .failure()
         .code(2);
+}
+
+#[cfg(windows)]
+#[test]
+fn add_accepts_windows_relative_and_verbatim_local_sources() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    let project = tmp.path().join("project");
+    let source = project.join("source");
+    stage_source(&source);
+    let sibling = project.join("sibling");
+    fs::create_dir_all(&sibling).unwrap();
+    let other = tmp.path().join("other");
+    fs::create_dir_all(&other).unwrap();
+    let verbatim = source.canonicalize().unwrap();
+    for (cwd, source) in [
+        (&project, r".\source"),
+        (&sibling, r"..\source"),
+        (&other, verbatim.to_str().unwrap()),
+    ] {
+        common::upskill_cmd(&home)
+            .current_dir(cwd)
+            .args(["add", source, "--project", "--claude"])
+            .assert()
+            .success();
+        assert!(
+            cwd.join(".claude/skills/create-api-endpoint/SKILL.md")
+                .is_file()
+        );
+    }
 }
 
 #[test]
@@ -349,8 +382,7 @@ fn assert_source_overlap_refused(output_dir: &str, extra_args: &[&str]) {
         stderr.contains(native(&format!("{output_dir}/my-skill")).to_str().unwrap()),
         "stderr does not name the source directory: {stderr}"
     );
-    let output = fs::canonicalize(&proj)
-        .unwrap()
+    let output = common::plain_path(fs::canonicalize(&proj).unwrap())
         .join(native(&format!("{output_dir}/my-skill/SKILL.md")));
     assert!(
         stderr.contains(&format!("overlaps the output path {};", output.display())),
@@ -486,7 +518,7 @@ fn add_and_update_explain_a_source_rooted_in_a_client_directory() {
     let lock_path = home.join(".upskill-lock.json");
     let lock_before = fs::read_to_string(&lock_path).unwrap();
     let files_before = snapshot_files(&registry);
-    let root = fs::canonicalize(&registry).unwrap();
+    let root = common::plain_path(fs::canonicalize(&registry).unwrap());
 
     let runs: [&[&str]; 2] = [
         &[
@@ -505,6 +537,11 @@ fn add_and_update_explain_a_source_rooted_in_a_client_directory() {
             .assert()
             .failure();
         let stderr = String::from_utf8(assert.get_output().stderr.clone()).unwrap();
+        let output = root.join("skills").join("wanted");
+        assert!(
+            stderr.contains(&format!("source directory {} overlaps", output.display())),
+            "{args:?}: stderr does not use the canonical source directory: {stderr}"
+        );
         assert!(
             stderr.contains(&format!(
                 "The source root {} contains the output path {}",
@@ -566,7 +603,7 @@ fn assert_overlap_refused(files: &[(&str, &str)], args: &[&str], item: &str, out
         "stderr does not explain the refusal: {stderr}"
     );
     if let Some(output) = output {
-        let output = fs::canonicalize(&proj).unwrap().join(native(output));
+        let output = common::plain_path(fs::canonicalize(&proj).unwrap()).join(native(output));
         assert!(
             stderr.contains(&format!("overlaps the output path {};", output.display())),
             "stderr does not name the output path: {stderr}"
@@ -1291,12 +1328,77 @@ fn add_of_an_existing_local_path_without_an_item_installs_nothing_and_succeeds()
         .args(["add", empty.to_str().unwrap(), "--claude"])
         .assert()
         .code(0)
-        .stdout(predicates::str::contains("Installed 0 files"));
+        .stdout(predicates::str::is_match("(?m)^Installed ").unwrap().not());
     let lock: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(proj.join(".upskill-lock.json")).unwrap())
             .unwrap();
     assert_eq!(lock["items"].as_array().unwrap().len(), 0, "{lock}");
     assert!(proj.join("CLAUDE.md").exists());
+}
+
+#[test]
+fn add_omits_the_install_count_when_all_files_are_skipped() {
+    let (_tmp, home, source, target) = stage_single_item(
+        "one",
+        "SKILL.md",
+        "---\nname: one\ndescription: Skill one.\n---\n\nBody.\n",
+    );
+    let dest = target.join(".claude/skills/one/SKILL.md");
+    fs::create_dir_all(dest.parent().unwrap()).unwrap();
+    fs::write(&dest, "Unmanaged content.\n").unwrap();
+
+    let out = add_one(&home, &source, &target, "one").code(1);
+    let stdout = String::from_utf8_lossy(&out.get_output().stdout);
+    let stderr = String::from_utf8_lossy(&out.get_output().stderr);
+    assert!(!stdout.contains("Installed "), "{stdout}");
+    assert!(stderr.contains("skipped skill one"), "{stderr}");
+    assert_eq!(fs::read_to_string(dest).unwrap(), "Unmanaged content.\n");
+}
+
+#[test]
+fn repeat_add_omits_the_install_count_when_all_outputs_are_unchanged() {
+    let (_tmp, home, source, target) = stage_single_item(
+        "one",
+        "SKILL.md",
+        "---\nname: one\ndescription: Skill one.\n---\n\nBody.\n",
+    );
+    add_one(&home, &source, &target, "one").success();
+    let out = add_one(&home, &source, &target, "one").success();
+    let stdout = String::from_utf8_lossy(&out.get_output().stdout);
+    assert!(!stdout.contains("Installed "), "{stdout}");
+}
+
+#[cfg(unix)]
+#[test]
+fn add_names_the_destination_when_its_parent_cannot_be_created() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (_tmp, home, source, target) = stage_single_item(
+        "one",
+        "SKILL.md",
+        "---\nname: one\ndescription: Skill one.\n---\n\nBody.\n",
+    );
+    add_one(&home, &source, &target, "one").success();
+    fs::create_dir(source.join("one/scripts")).unwrap();
+    fs::write(source.join("one/scripts/task.sh"), "echo task\n").unwrap();
+    let installed = target.join(".claude/skills/one");
+    let permissions = fs::metadata(&installed).unwrap().permissions();
+    fs::set_permissions(&installed, fs::Permissions::from_mode(0o555)).unwrap();
+    let probe = installed.join("write-probe");
+    if fs::create_dir(&probe).is_ok() {
+        fs::remove_dir(probe).unwrap();
+        fs::set_permissions(&installed, permissions).unwrap();
+        return;
+    }
+
+    let out = add_one(&home, &source, &target, "one");
+    fs::set_permissions(&installed, permissions).unwrap();
+    let out = out.code(1);
+    let stderr = String::from_utf8_lossy(&out.get_output().stderr);
+    assert!(
+        stderr.contains(&installed.join("scripts/task.sh").display().to_string()),
+        "{stderr}"
+    );
 }
 
 #[test]
@@ -1988,4 +2090,83 @@ fn add_of_a_bundle_file_fails_when_a_kind_directory_of_the_registry_is_unreadabl
     assert!(stderr.contains(&kind_dir.display().to_string()), "{stderr}");
     assert!(!target.join(".upskill-lock.json").exists(), "no lockfile");
     assert!(!target.join(".claude").exists(), "no client output");
+}
+
+/// Run `add` with a fake `copilot` on `PATH`. `marketplace add` fails as
+/// Copilot CLI 1.0.119 does for a registered marketplace, and
+/// `marketplace list` registers `cp-marketplace` from `registered`.
+/// Returns the logged calls and the stderr of `add`.
+#[cfg(unix)]
+fn add_with_registered_copilot_marketplace(registered: &str) -> (String, String) {
+    use std::os::unix::fs::PermissionsExt;
+    let (tmp, home, source, target) = stage_single_item(
+        "r",
+        "RULE.md",
+        "---\nname: r\ndescription: A rule.\n---\nRule body.\n",
+    );
+    write_files(
+        &source,
+        &[(
+            "bundles/bun.bundle.yaml",
+            "schema: 1\nname: bun\ndescription: A bundle.\nitems:\n  rules: [r]\nplugins:\n  cp-plugin:\n    copilot:\n      source: example/plugins\n      marketplace: cp-marketplace\n      plugin: cp-plugin\n",
+        )],
+    );
+    let bin = tmp.path().join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    let script = bin.join("copilot");
+    let log = tmp.path().join("copilot-calls");
+    fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\necho \"$*\" >> \"$COPILOT_LOG\"\nif [ \"$2 $3\" = 'marketplace add' ]; then\n  echo 'Failed to add marketplace: Marketplace \"cp-marketplace\" already registered' >&2\n  exit 1\nfi\nif [ \"$2 $3\" = 'marketplace list' ]; then\n  printf 'Included with GitHub Copilot:\\n  \\342\\227\\206 awesome-copilot (GitHub: github/awesome-copilot)\\n\\nRegistered marketplaces:\\n  \\342\\200\\242 cp-marketplace (GitHub: {registered})\\n'\nfi\nexit 0\n"
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    let path = std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    )))
+    .unwrap();
+    let result = common::upskill_cmd(&home)
+        .current_dir(&target)
+        .env("PATH", path)
+        .env("COPILOT_LOG", &log)
+        .args([
+            "add",
+            source.to_str().unwrap(),
+            "bun",
+            "--project",
+            "--copilot",
+        ])
+        .assert()
+        .success();
+    (
+        fs::read_to_string(&log).unwrap_or_default(),
+        String::from_utf8_lossy(&result.get_output().stderr).to_string(),
+    )
+}
+
+/// Copilot CLI exits 1 on `plugin marketplace add` when the marketplace is
+/// already registered (#718). When the registered source is the bundle's
+/// source, `add` runs the install step.
+#[cfg(unix)]
+#[test]
+fn add_installs_a_copilot_plugin_whose_marketplace_is_already_registered() {
+    let (calls, stderr) = add_with_registered_copilot_marketplace("example/plugins");
+    assert!(
+        calls.contains("plugin install cp-plugin@cp-marketplace"),
+        "{calls}"
+    );
+    assert!(!stderr.contains("already registered"), "{stderr}");
+}
+
+/// A marketplace name registered from another source is not the bundle's
+/// marketplace: `add` does not install from it and warns with both sources.
+#[cfg(unix)]
+#[test]
+fn add_skips_a_copilot_plugin_whose_marketplace_name_has_another_source() {
+    let (calls, stderr) = add_with_registered_copilot_marketplace("someone/else");
+    assert!(!calls.contains("plugin install"), "{calls}");
+    assert!(stderr.contains("someone/else"), "{stderr}");
+    assert!(stderr.contains("example/plugins"), "{stderr}");
 }

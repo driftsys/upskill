@@ -8,10 +8,18 @@ snapshot; a stable name does not imply that external research remains current.
 
 ## Research
 
-- [Ecosystem studies](ecosystem/README.md): documentation study of 2026-12-02
-  and 2026-12-03 of APM, sx, Tessl, the rule sync tools and the skill
-  installers; themes for rule delivery, plugin import and export, governance and
-  evaluations; a synthesis of ideas for upskill. No tool was run.
+- [Ecosystem studies](ecosystem/README.md): studies of December 2026 of APM, sx,
+  Tessl, the rule sync tools, the skill installers, the clients and the
+  standards; trials of interoperability and of rule delivery from a plugin; a
+  demand study; a synthesis with the decisions of 2026-12-22.
+
+- [Codex CLI customization research](codex-client-research.md): where Codex
+  0.172.0 loads rules, skills, agents, commands, hooks, MCP and LSP servers and
+  plugins.
+
+- [Codex project rules through a reader plugin](codex-rule-adapter-trial.md):
+  reader hook trials on Codex 0.172.0 and the fresh-clone repeat on 0.179.0 with
+  both plugin manifest layouts.
 
 - [Bounded customization architecture decision](customization-baseline-adoption-decision.md):
   accepted A organizing baseline, explicit sharing and selection/lifecycle

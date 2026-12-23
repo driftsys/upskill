@@ -17,7 +17,11 @@ copilot plugin install upskill@metapowers
 The plugin gives you the upskill skills and a session-start hook. When the
 `upskill` CLI is missing, the hook prints the command that installs it, at most
 once a day. When the CLI is present, the hook runs `upskill update --notice`, so
-you see updates of installed content and of the CLI release.
+you see updates of installed content and of the CLI release. In a project whose
+`upskill.toml` recommends bundles or plugins, it also prints the command for
+each one that you lack (see [`update --notice`](commands.md#update---notice)).
+Install the `upskill` plugin once, as above: the manifest then keeps the other
+recommendations visible.
 
 For opencode, or when you want no plugin, install the CLI (next section) and run
 `upskill add driftsys/upskill --global --opencode`.
@@ -56,16 +60,20 @@ curl -fsSL https://raw.githubusercontent.com/driftsys/upskill/main/install.sh | 
 `UPSKILL_VERSION` pins a release tag (default: latest) and `UPSKILL_INSTALL_DIR`
 overrides the install location (default `$HOME/.local/bin`).
 
-**Windows (native — CMD / PowerShell):**
+**Windows (native — PowerShell):**
 
 ```powershell
-cargo install upskill
+irm https://raw.githubusercontent.com/driftsys/upskill/main/install.ps1 | iex
 ```
 
-Requires a [Rust toolchain](https://rustup.rs). The binary has no other runtime
-dependencies. `HOME` and `USERPROFILE` are both recognised as the global install
-root, so the standard Windows `USERPROFILE` variable works without any extra
-setup.
+The script installs the release binary for x64 or ARM64 Windows in
+`%USERPROFILE%\.local\bin` after it verifies the checksum, and prints the
+command that adds that directory to your user `PATH` when it is not there yet.
+The binary needs no Visual C++ runtime. `UPSKILL_VERSION` pins a release tag,
+`UPSKILL_INSTALL_DIR` overrides the install location, and `UPSKILL_BASE_URL`
+downloads the release files from another URL, such as an internal mirror. `HOME`
+and `USERPROFILE` are both recognised as the global install root, so the
+standard Windows `USERPROFILE` variable works without any extra setup.
 
 **Windows (WSL):** use the Linux install command above inside your WSL terminal.
 
@@ -110,14 +118,19 @@ upskill update    # re-fetch sources and regenerate
 
 To search content from corporate or custom registries, add them to your config:
 
-```yaml
-# ~/.config/upskill/config.yaml
-registries:
-  - name: corp
-    source: https://gitlab.com/mycompany/ai-skills
-  - name: team
-    source: myorg/team-skills
+```toml
+# ~/.config/upskill/config.toml
+[[registries]]
+name = "corp"
+source = "https://gitlab.com/mycompany/ai-skills"
+
+[[registries]]
+name = "team"
+source = "myorg/team-skills"
 ```
+
+A project can list its own registries, and `clients`, in `upskill.toml` at the
+project root.
 
 Then `upskill search` will include results from all configured registries. You
 can also search a specific registry:
@@ -138,13 +151,13 @@ upskill new skill code-review
 ```
 
 This writes `skills/code-review/SKILL.md` with the minimum frontmatter the
-format spec requires (item directories live at one level under the
-source-registry root per format-spec §2.1). Open it, replace the `TODO`
-description and body, then run:
+format spec requires. Item directories can sit directly below the registry root
+or one category level below it. Open the file, replace the `TODO` description
+and body, then run the checks below.
 
 ```bash
 upskill lint --strict   # validate against the format spec
-upskill fmt             # canonicalise YAML frontmatter
+upskill fmt             # format frontmatter and the Markdown body
 ```
 
 You can also scaffold rules (`upskill new rule <name>`) and agents

@@ -20,7 +20,7 @@ request retains a pre-request version receipt, and each native session's
 metadata reports the same CLI version. Claude 2.1.308, Copilot 1.0.103 and
 OpenCode 2.1.4 run no controls in this packet.
 
-The existing `scripts/qualify-plugin-rules.py` prepares one package under a
+The former `scripts/qualify-plugin-rules.py` prepared one package under a
 neutral managed root with `.codex-plugin/plugin.json`, one native skill and one
 resource. The compatibility manifest declares `skills: "./skills/"`. The entry
 instructs a relative resource read; initial and edited response markers exist

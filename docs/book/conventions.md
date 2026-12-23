@@ -127,3 +127,8 @@ is no scaffolder for them; copy the
   canonical-store path ([format-spec §7.3](format-spec.md#73-opencode)). This
   applies whether the registry follows the upskill conventional layout or any
   other.
+- **The project manifest.** A repository that consumes content can list its
+  `clients`, `registries` and recommended bundles and plugins in a root
+  `upskill.toml`. This is unrelated to the source-side layout. See
+  [`update --notice`](commands.md) and [`doctor`](commands.md) for what reads
+  it.

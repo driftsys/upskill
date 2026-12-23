@@ -1,6 +1,6 @@
 # upskill CLI surface
 
-**Status**: Proposed (2026-05-01)
+**Status**: Accepted (2026-05-01)
 
 ## Context
 
@@ -58,6 +58,9 @@ Source resolution is automatic: upskill checks the registry index first; if no
 match, treats the source as a git repo or local path. Developers never decide
 between two install verbs. Source format parity with `npx skills add` is the
 subject of [ADR-0005](0005-skills-sh-ecosystem-interop.md).
+
+> As built: `add` does not consult the registry index. It resolves the source as
+> a git repository or a local path. Only `search` reads the index.
 
 ### Install all by default
 

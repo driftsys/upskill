@@ -41,6 +41,217 @@ fn install(target: &Path, source: &Path, home: &Path) {
 }
 
 #[test]
+fn remove_uses_the_canonical_hash_for_a_run_of_carriage_returns() {
+    use sha2::Digest;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    fs::create_dir(&home).unwrap();
+    let skill = tmp.path().join("source/x");
+    write_skill(&skill, "---\nname: x\ndescription: Skill x\n---\nBody.\n");
+    fs::write(skill.join("run.txt"), b"a\r\r\n").unwrap();
+    fs::write(skill.join("standalone.txt"), b"a\rb\r\r\n").unwrap();
+    common::upskill_cmd(&home)
+        .current_dir(tmp.path())
+        .args(["add", "./source", "x", "--claude", "--project"])
+        .assert()
+        .success();
+
+    let lock: serde_json::Value =
+        serde_json::from_slice(&fs::read(tmp.path().join(".upskill-lock.json")).unwrap()).unwrap();
+    let run = ".claude/skills/x/run.txt";
+    let record = lock["items"][0]["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["path"] == run)
+        .unwrap();
+    let standalone = tmp.path().join(".claude/skills/x/standalone.txt");
+    fs::write(tmp.path().join(run), b"a\r\n").unwrap();
+    fs::write(&standalone, b"ab\r\n").unwrap();
+
+    common::upskill_cmd(&home)
+        .current_dir(tmp.path())
+        .args(["remove", "x", "--project"])
+        .assert()
+        .success()
+        .stderr(predicates::str::contains("kept modified file:"));
+
+    assert!(!tmp.path().join(run).exists());
+    assert_eq!(fs::read(standalone).unwrap(), b"ab\r\n");
+    let canonical_hash: String = sha2::Sha256::digest(b"a\n")
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    assert_eq!(record["sha256"], canonical_hash);
+}
+
+fn write_skill(dir: &Path, text: &str) {
+    fs::create_dir_all(dir).unwrap();
+    fs::write(dir.join("SKILL.md"), text).unwrap();
+}
+
+fn schema1_remove_project(
+    project: &Path,
+    kind: &str,
+    source: &str,
+    group: Option<&str>,
+) -> std::path::PathBuf {
+    let home = project.join("home");
+    fs::create_dir(&home).unwrap();
+    let mut item = serde_json::json!({
+        "kind": kind, "name": "x", "source": source, "clients": ["claude"],
+    });
+    if let Some(group) = group {
+        item["group"] = group.into();
+    }
+    let lock = serde_json::json!({"schema": 1, "items": [item]});
+    fs::write(project.join(".upskill-lock.json"), lock.to_string()).unwrap();
+    home
+}
+
+#[test]
+fn schema1_remove_adopts_resources_from_the_recorded_folder() {
+    let tmp = tempfile::tempdir().unwrap();
+    let source = tmp.path().join("source");
+    let label = format!("local:{}", source.display());
+    let home = schema1_remove_project(tmp.path(), "rule", &label, Some("z"));
+    let rules = tmp.path().join(".claude/rules");
+    let installed = rules.join("x");
+    fs::create_dir_all(&installed).unwrap();
+    fs::write(rules.join("x.md"), b"installed rule").unwrap();
+    for (folder, file) in [("a", "notes.txt"), ("z", "owned.txt")] {
+        let dir = source.join(folder);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("RULE.md"),
+            "---\nname: x\ndescription: Rule x\n---\nBody.\n",
+        )
+        .unwrap();
+        fs::write(dir.join(file), b"resource").unwrap();
+        fs::write(installed.join(file), b"resource").unwrap();
+    }
+
+    common::upskill_cmd(&home)
+        .current_dir(tmp.path())
+        .args(["remove", "x", "--project"])
+        .assert()
+        .success();
+
+    assert_eq!(fs::read(installed.join("notes.txt")).unwrap(), b"resource");
+    assert!(!installed.join("owned.txt").exists());
+    assert!(!rules.join("x.md").exists());
+}
+
+#[test]
+fn schema1_remove_keeps_resources_when_the_source_name_is_ambiguous() {
+    let tmp = tempfile::tempdir().unwrap();
+    let source = tmp.path().join("source");
+    let label = format!("local:{}", source.display());
+    let home = schema1_remove_project(tmp.path(), "skill", &label, None);
+    for category in ["first", "second"] {
+        let skill = source.join(category).join("x");
+        write_skill(&skill, "---\nname: x\ndescription: Skill x\n---\nBody.\n");
+        fs::write(skill.join("notes.txt"), b"notes").unwrap();
+    }
+    let installed = tmp.path().join(".claude/skills/x");
+    write_skill(&installed, "installed skill");
+    fs::write(installed.join("notes.txt"), b"notes").unwrap();
+
+    common::upskill_cmd(&home)
+        .current_dir(tmp.path())
+        .args(["remove", "x", "--project"])
+        .assert()
+        .success();
+
+    assert_eq!(fs::read(installed.join("notes.txt")).unwrap(), b"notes");
+    assert!(!installed.join("SKILL.md").exists());
+}
+
+#[test]
+fn schema1_remove_reports_unrecorded_resources_when_the_source_is_not_fetched() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = schema1_remove_project(tmp.path(), "skill", "github:owner/repo", None);
+    let skill = tmp.path().join(".claude/skills/x");
+    write_skill(&skill, "installed skill");
+    let resource = ".claude/skills/x/scripts/kept.sh";
+    fs::create_dir(skill.join("scripts")).unwrap();
+    fs::write(tmp.path().join(resource), b"resource").unwrap();
+    fs::write(skill.join("notes.txt"), b"notes").unwrap();
+
+    let git_trace = tmp.path().join("git-trace.log");
+    let out = common::upskill_cmd(&home)
+        .current_dir(tmp.path())
+        .env("GIT_TRACE", &git_trace)
+        .env("GIT_ALLOW_PROTOCOL", "file")
+        .args(["remove", "x", "--project", "--force", "--quiet"])
+        .assert()
+        .success();
+    assert_kept_unrecorded(&out, &[".claude/skills/x/notes.txt", resource]);
+
+    assert!(!git_trace.exists());
+    assert!(!skill.join("SKILL.md").exists());
+    assert_eq!(fs::read(tmp.path().join(resource)).unwrap(), b"resource");
+    assert_eq!(fs::read(skill.join("notes.txt")).unwrap(), b"notes");
+}
+
+#[test]
+fn schema1_remove_plans_the_selected_skill_despite_a_malformed_sibling() {
+    let tmp = tempfile::tempdir().unwrap();
+    let source = tmp.path().join("source");
+    let label = format!("local:{}", source.display());
+    let home = schema1_remove_project(tmp.path(), "skill", &label, None);
+    write_skill(
+        &source.join("x"),
+        "---\nname: x\ndescription: Skill x\n---\nBody.\n",
+    );
+    fs::write(source.join("x/owned.txt"), b"resource").unwrap();
+    write_skill(&source.join("broken"), "---\nname: [\n---\n");
+    let installed = tmp.path().join(".claude/skills/x");
+    write_skill(&installed, "installed skill");
+    fs::write(installed.join("owned.txt"), b"resource").unwrap();
+
+    common::upskill_cmd(&home)
+        .current_dir(tmp.path())
+        .args(["remove", "x", "--project"])
+        .assert()
+        .success();
+
+    assert!(!installed.exists());
+}
+
+#[test]
+fn schema1_remove_reports_unrecorded_files_when_the_selected_item_cannot_be_planned() {
+    let tmp = tempfile::tempdir().unwrap();
+    let source = tmp.path().join("source");
+    let label = format!("local:{}", source.display());
+    let home = schema1_remove_project(tmp.path(), "skill", &label, Some("x"));
+    write_skill(&source.join("x"), "---\nname: [\n---\n");
+    let installed = tmp.path().join(".claude/skills/x");
+    write_skill(&installed, "installed skill");
+    fs::write(installed.join("notes.txt"), b"notes").unwrap();
+
+    let out = common::upskill_cmd(&home)
+        .current_dir(tmp.path())
+        .args(["remove", "x", "--project"])
+        .assert()
+        .success();
+    assert_kept_unrecorded(&out, &[".claude/skills/x/notes.txt"]);
+
+    assert_eq!(fs::read(installed.join("notes.txt")).unwrap(), b"notes");
+    assert!(!installed.join("SKILL.md").exists());
+}
+
+fn assert_kept_unrecorded(out: &assert_cmd::assert::Assert, paths: &[&str]) {
+    let stderr = String::from_utf8_lossy(&out.get_output().stderr).replace('\\', "/");
+    let reported: Vec<_> = stderr
+        .lines()
+        .filter_map(|line| line.strip_prefix("kept unrecorded file: "))
+        .collect();
+    assert_eq!(reported, paths, "{stderr}");
+}
+
+#[test]
 fn remove_by_name_deletes_all_per_client_outputs_and_lockfile_entry() {
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path().join("home");

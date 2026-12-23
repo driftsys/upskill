@@ -30,8 +30,9 @@ the name of a second program.
 4. **Release check in the CLI.** `upskill update --notice` also checks for a
    newer CLI release. It lists the tags `vMAJOR.MINOR.PATCH` of
    `driftsys/upskill` with `git ls-remote --tags`, at most once in 24 hours,
-   with a 3-second limit. It prints one line with the `install.sh` command once
-   for each latest version, or at every run with `--repeat`.
+   with a 3-second limit. It prints one line with the install command once for
+   each latest version, or at every run with `--repeat`. The command is
+   `install.sh` for a Unix binary and `install.ps1` for a Windows binary.
    `UPSKILL_NO_UPDATE_CHECK` set to a nonempty value skips the check. A failure
    prints nothing, and the next attempt waits for the 24 hours. `update --check`
    does not include it.
@@ -61,9 +62,10 @@ the name of a second program.
   (issue #649). The items of that bundle are removed as "no longer in source",
   except those that the lockfile marks `direct`, which stay. A lockfile written
   by an earlier upskill has no `direct` field, so for the old install every item
-  of that bundle is removed, also an item that the user added by name; the user
-  runs `upskill add <source> <item>` again to keep it. For an install by item
-  name, `update` removes the old `upskill-cli` as "no longer in source" and
+  of that bundle is removed, also an item that the user added by name, unless an
+  installed item that the run did not evaluate requires it (issue #750); the
+  user runs `upskill add <source> <item>` again to keep it. For an install by
+  item name, `update` removes the old `upskill-cli` as "no longer in source" and
   keeps the other six old skills beside the plugin's copies. A user with the old
   install runs `upskill remove` on the old names that stay, so that each skill
   exists once. `remove` fails for a name that is not in the lockfile, so after
@@ -72,8 +74,8 @@ the name of a second program.
   release can ship before the plugin is regenerated.
 - A tag exists a few minutes before its release binaries finish uploading, so
   `install.sh` can install the previous version in that window.
-- Every user gets the `install.sh` line for a newer release, also when the CLI
-  came from `cargo install` or a package manager.
+- Every user gets the install line for a newer release, also when the CLI came
+  from `cargo install` or a package manager.
 - opencode users running `upskill add driftsys/upskill` see the line that
   reports one skipped hook item.
 

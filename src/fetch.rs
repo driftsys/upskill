@@ -125,10 +125,23 @@ pub(crate) enum RunError {
 /// deadline and leaves the blocked reader threads detached. Output is
 /// returned only when both pipes reached end of file by the deadline.
 ///
-/// Only the child itself is killed at the deadline. A process that the child
+/// Only the child itself is killed at the deadline (see [`run_until_with`] for
+/// the Windows process-tree option). A process that the child
 /// started (for example `git-remote-https` or `ssh`) is not killed and can run
 /// on after the call returns.
-pub(crate) fn run_until(mut cmd: Command, deadline: Instant) -> Result<String, RunError> {
+pub(crate) fn run_until(cmd: Command, deadline: Instant) -> Result<String, RunError> {
+    run_until_with(cmd, deadline, false)
+}
+
+/// Like [`run_until`]. When `kill_tree` is true, the deadline also stops the
+/// descendants of the child on Windows (`taskkill /T /F`), so that a program
+/// that `cmd /c` started stops holding the inherited pipes. On other
+/// platforms `kill_tree` has no effect.
+pub(crate) fn run_until_with(
+    mut cmd: Command,
+    deadline: Instant,
+    kill_tree: bool,
+) -> Result<String, RunError> {
     use std::io::Read;
     use std::process::Stdio;
     use std::sync::mpsc;
@@ -171,6 +184,17 @@ pub(crate) fn run_until(mut cmd: Command, deadline: Instant) -> Result<String, R
             }
         }
         if Instant::now() >= deadline {
+            #[cfg(windows)]
+            if kill_tree {
+                let _ = Command::new("taskkill")
+                    .args(["/T", "/F", "/PID", &child.id().to_string()])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status();
+            }
+            #[cfg(not(windows))]
+            let _ = kill_tree;
             let _ = child.kill();
             let _ = child.wait();
             return Err(RunError::TimedOut);

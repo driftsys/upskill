@@ -32,9 +32,9 @@ does not replace native evidence
 [Copilot plugin reference](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-plugin-reference),
 [Copilot plugin directories](https://docs.github.com/en/copilot/how-tos/copilot-sdk/features/plugin-directories)).
 
-The existing `scripts/qualify-plugin-rules.py` builds a neutral root outside
-native discovery roots and the repository. Each target has independent package
-and skill identities and two disposable Git projects with distinct root commits.
+The former `scripts/qualify-plugin-rules.py` built a neutral root outside native
+discovery roots and the repository. Each target has independent package and
+skill identities and two disposable Git projects with distinct root commits.
 Within a target, native and foreign envelopes share the plugin/skill names and
 identical skill and resource files, including file modes. Claude envelopes use
 `.claude-plugin/plugin.json`; Copilot envelopes use Agent Plugins 1.0 root

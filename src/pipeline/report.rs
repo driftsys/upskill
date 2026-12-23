@@ -6,13 +6,36 @@
 //! parent module so consumers `use upskill::pipeline::InstallReport;`
 //! works unchanged.
 
-use serde::Serialize;
-use std::path::PathBuf;
+use serde::{Serialize, Serializer, ser::SerializeSeq};
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
 
 use super::ItemKind;
+use super::owned::rel_to_record;
 use crate::generate::Client;
 use crate::model::PackOnlyKind;
 use crate::scope::Scope;
+
+fn serialize_relative_path<S: Serializer>(path: &Path, serializer: S) -> Result<S::Ok, S::Error> {
+    match rel_to_record(path) {
+        Ok(portable) => serializer.serialize_str(&portable),
+        Err(_) => path.serialize(serializer),
+    }
+}
+
+fn serialize_relative_paths<S: Serializer>(
+    paths: &[PathBuf],
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    let mut list = serializer.serialize_seq(Some(paths.len()))?;
+    for path in paths {
+        match rel_to_record(path) {
+            Ok(portable) => list.serialize_element(&portable)?,
+            Err(_) => list.serialize_element(path)?,
+        }
+    }
+    list.end()
+}
 
 #[derive(Debug, Clone)]
 pub struct InstalledItem {
@@ -36,6 +59,8 @@ pub struct InstalledItem {
 
 #[derive(Debug, Default, Clone)]
 pub struct InstallReport {
+    /// Number of staged item files renamed into place.
+    pub written_files: usize,
     /// One entry per item and client in the plan. It also includes the
     /// items listed in `conflicts` and the items whose modified files were
     /// kept because nothing is withheld from them, none of which were
@@ -77,12 +102,11 @@ pub struct InstallReport {
     /// modified files that the new version no longer contains and that were
     /// deleted.
     pub forced: Vec<PathBuf>,
-    /// Every file that was written with new content (it was absent or held
-    /// other bytes), whose executable bits were set to the target executable
-    /// bits (each executable bit of the planned mode for which the file has
-    /// the matching read bit; other permission bits do not count), or that
-    /// was deleted,
-    /// with or without `--force`.
+    /// Paths created, rewritten with different bytes, deleted, or left in
+    /// place with adjusted executable bits, with or without `--force`.
+    /// Rewrites preserve existing permissions. For unchanged files with a
+    /// planned mode, only executable bits can change, and only on Unix. Each
+    /// executable bit set from that mode requires the matching read bit.
     pub changed: Vec<PathBuf>,
     /// Modified files that the new version of an item no longer contains.
     /// They are kept on disk and stay in the item's record. With
@@ -93,6 +117,8 @@ pub struct InstallReport {
     /// Items that were already installed from the source and that the
     /// command's `--exclude` names. `add` removed them (issue #570).
     pub removed_excluded: Vec<(ItemKind, String)>,
+    /// Temporary files that could not be deleted after committing an exclusion.
+    pub exclusion_cleanup_warnings: Vec<String>,
     /// Installed items of the source that the command's `--exclude` names
     /// and that `add` did not remove because a recorded file was modified.
     /// Their files and lockfile entries stay (issue #570).
@@ -122,10 +148,10 @@ pub struct PreviewItem {
     pub kind: ItemKind,
     pub name: String,
     pub action: PreviewAction,
-    /// Files that would be written with new content, or whose executable
-    /// bits differ from the target executable bits (each executable bit of
-    /// the planned mode for which the file has the matching read bit; a
-    /// difference in the other permission bits does not count).
+    /// Files that would be written with new content, or owned files whose
+    /// bytes are kept and whose executable bits would be set to the target
+    /// executable bits (each executable bit of the planned mode for which
+    /// the file has the matching read bit; Unix only).
     pub write: Vec<PathBuf>,
     /// Files that would be deleted.
     pub delete: Vec<PathBuf>,
@@ -191,7 +217,8 @@ impl std::error::Error for UnknownExclude {}
 
 /// Error context attached, as the outermost layer, when `update` fails after
 /// it skipped sources (for either [`SkipCause`]), so that `main.rs` can print
-/// the skip lines on the error path too.
+/// the skip lines on the error path too, unless the observer already printed
+/// them.
 #[derive(Debug, Clone)]
 pub struct SkippedBeforeFailure {
     pub sources: Vec<SkippedSource>,
@@ -290,6 +317,11 @@ pub struct RemoveReport {
     /// Paths recorded when this command adopted a `schema: 1` lockfile;
     /// `None` when no adoption happened.
     pub adopted: Option<Vec<String>>,
+    /// Unrecorded regular files left after removal of items for which this
+    /// command adopted only the entrypoints, relative to the install root.
+    pub kept_unrecorded: Vec<PathBuf>,
+    /// CLI-installed opencode modules left in the global config.
+    pub kept_opencode_modules: BTreeSet<String>,
 }
 
 /// An installed item that a removal kept because of its modified files.
@@ -325,8 +357,7 @@ pub struct MissingOutput {
 }
 
 /// Recorded files of one item whose content does not match the recorded
-/// hash, as it is or with every CRLF replaced by LF, or that are no longer
-/// regular files.
+/// content hash or legacy raw hash, or that are no longer regular files.
 #[derive(Debug, Clone, Serialize)]
 pub struct ModifiedFile {
     pub kind: ItemKind,
@@ -505,6 +536,38 @@ pub struct OrphanedMcp {
 pub struct InterruptedItem {
     pub kind: ItemKind,
     pub name: String,
+    /// Paths in the pending journal that have no completed file record.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pending_files: Vec<PendingFile>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PendingFile {
+    #[serde(serialize_with = "serialize_relative_path")]
+    pub path: PathBuf,
+    pub state: PendingFileState,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PendingFileState {
+    Present,
+    Missing,
+    Modified,
+    Unreadable,
+}
+
+impl std::fmt::Display for PendingFileState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Present => "present",
+            Self::Missing => "missing",
+            Self::Modified => "modified",
+            Self::Unreadable => "unreadable",
+        })
+    }
 }
 
 /// A dependency-pulled item whose every requirer is no longer installed.
@@ -517,15 +580,21 @@ pub struct OrphanedDependency {
     pub former_requirers: Vec<String>,
 }
 
-/// Files of one item of the global scope that are still at the paths that a
-/// released version wrote, where the current version writes elsewhere (the
-/// Copilot paths). `upskill update --global` moves them.
+/// Paths of one global item in the Copilot layout that a released version
+/// wrote. `upskill update --global` migrates outputs and drops absent records.
 #[derive(Debug, Clone, Serialize)]
 pub struct EarlierLayoutFile {
     pub kind: ItemKind,
     pub name: String,
-    /// Paths relative to the global scope root.
+    /// All earlier paths, relative to the global scope root.
+    #[serde(serialize_with = "serialize_relative_paths")]
     pub files: Vec<PathBuf>,
+    /// Earlier paths that are no longer present on disk.
+    #[serde(
+        skip_serializing_if = "Vec::is_empty",
+        serialize_with = "serialize_relative_paths"
+    )]
+    pub missing_files: Vec<PathBuf>,
 }
 
 /// An item that the lockfiles of both reported scopes record.
@@ -560,8 +629,9 @@ pub struct DoctorReport {
     pub skipped_plugins: Vec<SkippedPlugin>,
     /// MCP server reconciliation results. Entries are present for every MCP
     /// recorded in the lockfile whose bundle the lockfile records; the other
-    /// records are in `orphaned_mcps` only. `McpDoctorStatus::Ok` entries are included
-    /// so callers can distinguish "checked and fine" from "not checked".
+    /// records are in `orphaned_mcps` only. `McpDoctorStatus::Ok` entries are
+    /// included so callers can distinguish "checked and fine" from "not
+    /// checked".
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mcp_entries: Vec<McpDoctorEntry>,
     /// MCP records whose bundle is not in the lockfile. Advisory — does NOT
@@ -574,6 +644,22 @@ pub struct DoctorReport {
     /// Files of a global install at the paths of an earlier version. Always
     /// empty for the project scope. Non-empty → `is_clean()` returns false.
     pub earlier_layout: Vec<EarlierLayoutFile>,
+    /// Files at earlier global paths outside the lockfile's coverage.
+    /// Advisory. Always empty for the project scope.
+    #[serde(serialize_with = "serialize_relative_paths")]
+    pub unrecorded_earlier_layout: Vec<PathBuf>,
+    /// Paths that could not be inspected during the earlier global layout scan.
+    /// Advisory. Omitted when the scan encountered no errors.
+    #[serde(
+        skip_serializing_if = "Vec::is_empty",
+        serialize_with = "serialize_relative_paths"
+    )]
+    pub unreadable_earlier_layout: Vec<PathBuf>,
+    /// Stage and exclusion temporary files in recorded output directories and
+    /// in the output directories of the recorded exclude names.
+    /// Advisory.
+    #[serde(serialize_with = "serialize_relative_paths")]
+    pub leftover_files: Vec<PathBuf>,
     /// Rules installed for opencode whose entry is missing from the global
     /// opencode config. Always empty for the project scope. Non-empty →
     /// `is_clean()` returns false.
@@ -592,8 +678,8 @@ pub struct DoctorReport {
 
 impl DoctorReport {
     /// True when nothing is wrong — every per-client output is on disk,
-    /// every recorded file still has its recorded content (as it is, or with
-    /// every CRLF replaced by LF) and can be read,
+    /// every recorded file can be read and matches its content hash or legacy
+    /// raw hash,
     /// every locally-sourced item still hashes the same, every lockfile
     /// entry has a recoverable source, no installed plugin is missing
     /// from its client, no item has an interrupted operation, and no file of
@@ -624,7 +710,7 @@ impl DoctorReport {
 pub enum UpdateStatus {
     /// The source of the item was applied, and the source hash of the item
     /// equals the hash recorded in the lockfile entry; the item has no
-    /// `pending` record. The status comes from this hash comparison only:
+    /// `pending` record or detected move from the earlier global layout:
     /// an item reported as up to date can have had files written or
     /// deleted (for example a missing output written again, or the files
     /// of a client that the selection no longer targets deleted) or its
@@ -645,6 +731,9 @@ pub enum UpdateStatus {
         old_hash: Option<String>,
         new_hash: Option<String>,
     },
+    /// At least one earlier global Copilot output was moved to the current
+    /// layout, with the same source hash.
+    MovedToCurrentLayout { kept_old_copy: bool },
     /// The item had an interrupted operation (a non-empty `pending`
     /// record) and its source hash did not change. The operation was
     /// completed: its planned files were written and its `pending` record
@@ -679,10 +768,12 @@ pub enum UpdateStatus {
 impl UpdateStatus {
     /// True for a status that counts as a change of the item in the
     /// summaries of `update`: [`UpdateStatus::Updated`],
-    /// [`UpdateStatus::CompletedInterrupted`], and [`UpdateStatus::Removed`].
+    /// [`UpdateStatus::MovedToCurrentLayout`], [`UpdateStatus::CompletedInterrupted`],
+    /// and [`UpdateStatus::Removed`].
     pub fn is_change(&self) -> bool {
         match self {
             UpdateStatus::Updated { .. }
+            | UpdateStatus::MovedToCurrentLayout { .. }
             | UpdateStatus::CompletedInterrupted
             | UpdateStatus::Removed => true,
             UpdateStatus::UpToDate
@@ -735,6 +826,9 @@ pub struct UpdateReport {
     /// Recorded bundles (name, source) that their source no longer holds and
     /// whose records an applied source dropped (issue #649).
     pub vanished_bundles: Vec<(String, String)>,
+    /// Dropped project modules whose exact entries stay in the global
+    /// opencode config.
+    pub kept_opencode_modules: BTreeSet<String>,
     /// Items that an exclude kept out of the run, each once, over all
     /// sources. Also set by a dry run.
     pub excluded: Vec<(ItemKind, String)>,
@@ -742,7 +836,8 @@ pub struct UpdateReport {
     /// Empty for a kind-restricted run; also set by an update dry run.
     pub pack_only_skipped: Vec<(PackOnlyKind, String)>,
     /// Paths recorded when `update` adopted a `schema: 1` lockfile, sorted
-    /// and without duplicates; `None` when no adoption happened.
+    /// and without duplicates; `None` when adoption recorded no paths or
+    /// no adoption happened.
     pub adopted: Option<Vec<String>>,
     /// Modified files that `update` kept: files that the new version of an
     /// item no longer contains, files of an item that its source no longer
@@ -755,12 +850,11 @@ pub struct UpdateReport {
     /// With `--force`: modified or unmanaged files that were replaced or
     /// deleted, including those of items that the source no longer contains.
     pub forced: Vec<PathBuf>,
-    /// Every file that was written with new content (it was absent or held
-    /// other bytes), whose executable bits were set to the target executable
-    /// bits (each executable bit of the planned mode for which the file has
-    /// the matching read bit; other permission bits do not count), or that
-    /// was deleted,
-    /// with or without `--force`.
+    /// Paths created, rewritten with different bytes, deleted, or left in
+    /// place with adjusted executable bits, with or without `--force`.
+    /// Rewrites preserve existing permissions. For unchanged files with a
+    /// planned mode, only executable bits can change, and only on Unix. Each
+    /// executable bit set from that mode requires the matching read bit.
     pub changed: Vec<PathBuf>,
     /// Sources that were previewed.
     pub sources_considered: usize,
@@ -810,6 +904,14 @@ impl UpdateReport {
     }
 }
 
+/// A bundle record change or a plugin or MCP server without a lockfile record.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PreviewBundleChange {
+    RecordBundle { name: String },
+    InstallPlugin { name: String, client: &'static str },
+    AddMcpServer { name: String, client: &'static str },
+}
+
 /// What applying one source of `update` would do now, computed after the
 /// fetch of the source and before any write of it.
 #[derive(Debug, Clone)]
@@ -825,6 +927,9 @@ pub struct SourcePreview {
     pub kept_notes: Vec<PathBuf>,
     /// Hand-shake files that applying the source would create or change.
     pub handshake: Vec<PathBuf>,
+    /// Bundle record writes and unrecorded plugin or MCP registrations
+    /// from the bundles resolved for this source.
+    pub bundle_changes: Vec<PreviewBundleChange>,
     /// Paths adopted from a `schema: 1` lockfile just before this preview.
     pub adopted: Option<Vec<String>>,
     /// Recorded bundles of this source that the source no longer holds and
@@ -842,9 +947,10 @@ impl SourcePreview {
     /// True exactly when a commit would write or delete a file or change an
     /// item record: an item has a non-empty `write`, `delete` or `forced`,
     /// or its action is `Complete` or `Remove`, or it is `record_only`; or a
-    /// hand-shake file would be created or changed; or a vanished bundle
-    /// record would be dropped. A `Skip` item and a
-    /// note in `kept_notes` are not changes. The write of a new source commit
+    /// hand-shake file would be created or changed; or a bundle record would
+    /// be written or dropped; or a plugin or MCP server has no record.
+    /// A `Skip` item and a note in `kept_notes` are not changes.
+    /// The write of a new source commit
     /// to the lockfile entries of a source without changes (except the entries of
     /// skipped items) is not a change.
     pub fn has_changes(&self) -> bool {
@@ -855,6 +961,7 @@ impl SourcePreview {
                 || matches!(item.action, PreviewAction::Complete | PreviewAction::Remove)
                 || item.record_only
         }) || !self.handshake.is_empty()
+            || !self.bundle_changes.is_empty()
             || !self.vanished_bundles.is_empty()
     }
 }
@@ -875,6 +982,7 @@ pub enum SourceDecision {
 pub struct SourceResult {
     pub source: String,
     pub updated: usize,
+    pub moved: usize,
     pub completed: usize,
     pub removed: usize,
     /// Modified files that were kept, counted for this source before the
@@ -893,6 +1001,10 @@ pub struct SourceResult {
 /// and it receives the result of each applied source. `update` never reads
 /// input and never prints; the observer does.
 pub trait UpdateObserver {
+    /// Called once with the non-empty list of skipped sources after all skip
+    /// verdicts are known and before any source preview is passed to the observer.
+    fn skipped_sources(&mut self, _sources: &[SkippedSource]) {}
+
     /// Called once per source, after its preview and before any write of
     /// it. With a dry run, the decision is ignored.
     fn preview(&mut self, preview: &SourcePreview) -> SourceDecision;
@@ -1004,6 +1116,7 @@ mod tests {
             kept_notes: Vec::new(),
             handshake: Vec::new(),
             adopted: None,
+            bundle_changes: Vec::new(),
             vanished_bundles: Vec::new(),
         };
         assert!(!preview.has_changes());
@@ -1072,6 +1185,7 @@ mod tests {
             kind: ItemKind::Skill,
             name: "x".into(),
             files: vec![PathBuf::from(".github/skills/x/SKILL.md")],
+            missing_files: vec![],
         });
         assert!(!report.is_clean());
     }
@@ -1087,6 +1201,7 @@ mod tests {
         dirty.interrupted.push(InterruptedItem {
             kind: ItemKind::Rule,
             name: "x".into(),
+            pending_files: vec![],
         });
         let mut both = DoctorScopes {
             scopes: vec![
@@ -1175,13 +1290,16 @@ mod tests {
     }
 
     #[test]
-    fn is_change_is_true_for_updated_completed_and_removed_only() {
+    fn is_change_is_true_for_updated_moved_completed_and_removed_only() {
         let changes = [
             UpdateStatus::Updated {
                 old_hash: None,
                 new_hash: None,
             },
             UpdateStatus::CompletedInterrupted,
+            UpdateStatus::MovedToCurrentLayout {
+                kept_old_copy: false,
+            },
             UpdateStatus::Removed,
         ];
         for status in &changes {

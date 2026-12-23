@@ -8,10 +8,12 @@
 //! acquisition, run lock cleanup, and [`mark_current_in_file`] perform file I/O.
 //!
 //! Runs sharing a cache directory share a run lock. A run that finds a lock
-//! younger than 60 seconds exits without printing a notice or changing the
-//! cache, also with `--repeat` and when it handles a different repository. It can
-//! print its notice at a later session start. Locks at least 60 seconds old
-//! or dated after the current time are replaced. When the lock cannot be
+//! dated less than 60 seconds before or after the current time exits without
+//! printing a notice or changing the cache, also with `--repeat` and when it
+//! handles a different repository. It can print its notice at a later session
+//! start. Locks dated at least 60 seconds before or after the current time
+//! can be replaced. If the observed token changes or another run creates the
+//! lock before the retry, the run exits silently. When the lock cannot be
 //! acquired for another reason, a run continues without it. A completed run
 //! removes its lock only when its ownership token still matches; an interrupted
 //! run leaves the file until it expires. Checking the token and removing the
@@ -36,6 +38,18 @@
 //!   notice run writes its own state of the root, so the removed entries come
 //!   back until the next check in which every source of the scope answers.
 //!
+//! The recommendations of a project (`upskill.toml`) have their own state in
+//! the `recommend` map, keyed by project root like `scopes`: the time of the
+//! last plugin presence check, the plugin ids that check found missing, and the
+//! ids that the last printed recommendation reported. [`merge_recommend`]
+//! applies that state of a root on save: the plugin check fields come from the
+//! later check, `reported` from the saving run. A saving run whose state lacks
+//! the root removes the root's entry, which can erase the entry that another
+//! run just wrote; the next run recomputes it. Between two notice runs that
+//! continue without the run lock, the `reported` of one run can replace or
+//! erase the `reported` of the other, so a recommendation line can be printed
+//! a second time, or be left out once (#741).
+//!
 //! Besides the per-root checks, a run looks up the latest upskill release (see
 //! [`refresh_release`]): one `git ls-remote --tags` of the upskill repository
 //! at most once in 24 hours, limited to 3 seconds, skipped when
@@ -54,6 +68,7 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::pipeline::{ScopedCheck, SourceStatus, UpdateReport, UpdateStatus};
+use crate::recommend::Missing;
 use crate::release::Version;
 use crate::scope::Scope;
 
@@ -64,7 +79,8 @@ pub const CACHE_FILE_NAME: &str = "notice.json";
 
 /// The name of the run lock file in the upskill cache directory.
 pub const LOCK_FILE_NAME: &str = "notice.lock";
-/// The age in seconds at which a run lock can be replaced.
+/// The minimum difference in seconds between the current time and a lock's
+/// modification time that permits replacement.
 pub const LOCK_MAX_AGE_SECS: u64 = 60;
 
 /// Removes the lock file on drop if its ownership token still matches.
@@ -116,17 +132,18 @@ fn create_run_lock(path: &Path) -> std::io::Result<RunLock> {
 pub enum LockAttempt {
     /// This run created the lock file.
     Held(RunLock),
-    /// Another run holds a lock younger than `LOCK_MAX_AGE_SECS`, the
-    /// observed ownership token changed before removal, or another run
-    /// created a lock between the removal of a stale lock and the retry.
+    /// The lock is dated less than `LOCK_MAX_AGE_SECS` seconds from the current
+    /// time, its token changed before removal, or another run created a lock
+    /// between the removal of a stale lock and the retry.
     Busy,
     /// The lock file cannot be created for another reason.
     Unavailable,
 }
 
-/// Create a run lock, replacing an expired or future-dated lock once.
+/// Create a run lock, replacing a lock dated at least `LOCK_MAX_AGE_SECS`
+/// seconds before or after the current time once.
 ///
-/// `now` is a lower bound: the age of an existing lock uses the later of
+/// `now` is a lower bound: the comparison uses the later of
 /// `now` and a clock reading taken after the lock is observed.
 pub fn acquire_run_lock(path: &Path, now: std::time::SystemTime) -> LockAttempt {
     let dir = path.parent().unwrap_or_else(|| Path::new("."));
@@ -140,7 +157,8 @@ pub fn acquire_run_lock(path: &Path, now: std::time::SystemTime) -> LockAttempt 
     }
     #[cfg(test)]
     tests::BEFORE_LOCK_OBSERVATION.with(|hook| {
-        if let Some(hook) = hook.borrow_mut().take() {
+        let hook = hook.borrow_mut().take();
+        if let Some(hook) = hook {
             hook(path);
         }
     });
@@ -156,19 +174,19 @@ pub fn acquire_run_lock(path: &Path, now: std::time::SystemTime) -> LockAttempt 
         Ok(observed) => observed,
         Err(_) => return LockAttempt::Unavailable,
     };
-    // A run that started at the same time can create the lock after the
-    // caller read the clock. Its lock must count as young, not as dated in
-    // the future, so the age uses a clock reading taken after the observation.
+    // Another run can create the lock after the caller reads the clock.
+    // Use a clock reading taken after observing the lock to count it as young.
     let now = now.max(std::time::SystemTime::now());
-    if now
+    let difference = now
         .duration_since(modified)
-        .is_ok_and(|age| age < std::time::Duration::from_secs(LOCK_MAX_AGE_SECS))
-    {
+        .unwrap_or_else(|skew| skew.duration());
+    if difference < std::time::Duration::from_secs(LOCK_MAX_AGE_SECS) {
         return LockAttempt::Busy;
     }
     #[cfg(test)]
     tests::BEFORE_STALE_LOCK_REMOVAL.with(|hook| {
-        if let Some(hook) = hook.borrow_mut().take() {
+        let hook = hook.borrow_mut().take();
+        if let Some(hook) = hook {
             hook(path);
         }
     });
@@ -179,7 +197,8 @@ pub fn acquire_run_lock(path: &Path, now: std::time::SystemTime) -> LockAttempt 
     }
     #[cfg(test)]
     tests::AFTER_STALE_LOCK_REMOVAL.with(|hook| {
-        if let Some(hook) = hook.borrow_mut().take() {
+        let hook = hook.borrow_mut().take();
+        if let Some(hook) = hook {
             hook(path);
         }
     });
@@ -219,11 +238,29 @@ pub struct ReleaseState {
     pub reported: Option<String>,
 }
 
-/// The cache file: scope root path to state, and the release check state.
+/// State of the recommendations of one project root in the cache file.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RecommendState {
+    /// Unix time in seconds of the last plugin presence check.
+    pub plugins_checked_at: u64,
+    /// The ids (`plugin:<client>:<name>`) that the last plugin check found
+    /// missing, sorted. Bundle misses are not cached: they are computed at
+    /// every run.
+    pub missing_plugins: Vec<String>,
+    /// The ids that the last printed recommendation reported, sorted.
+    pub reported: Vec<String>,
+}
+
+/// The cache file: scope root path to state, the recommendation state by
+/// project root (the `recommend` map; [`merge_recommend`] merges it on save),
+/// and the release check state.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct NoticeCache {
     pub scopes: BTreeMap<String, ScopeState>,
+    /// Recommendation state by project root, keyed like `scopes`.
+    pub recommend: BTreeMap<String, RecommendState>,
     pub release: ReleaseState,
 }
 
@@ -276,9 +313,16 @@ pub fn decide_release(cache: &mut NoticeCache, current: Version, repeat: bool) -
     }
     cache.release.reported = Some(latest_text);
     Some(format!(
-        "upskill {latest} is available (you have {current}): curl -fsSL https://raw.githubusercontent.com/driftsys/upskill/main/install.sh | sh"
+        "upskill {latest} is available (you have {current}): {INSTALL_COMMAND}"
     ))
 }
+
+/// The command that installs the latest release on this platform.
+const INSTALL_COMMAND: &str = if cfg!(windows) {
+    "irm https://raw.githubusercontent.com/driftsys/upskill/main/install.ps1 | iex"
+} else {
+    "curl -fsSL https://raw.githubusercontent.com/driftsys/upskill/main/install.sh | sh"
+};
 
 impl NoticeCache {
     /// An absent, unreadable or invalid file is an empty cache.
@@ -492,23 +536,15 @@ pub fn merge_roots(
 }
 
 /// The `<kind>:<name>` of each item that an applied `update` left at the
-/// version of its source: the statuses `Updated`, `UpToDate`,
-/// `CompletedInterrupted` and `Removed`. An item that was skipped, not
+/// version of its source: the statuses that count as a change and
+/// `UpToDate`. An item that was skipped, not
 /// applied, or whose source was skipped is not current. The old name of
 /// an applied rename is also current, so its cached notice is cleared.
 pub fn current_items(report: &UpdateReport) -> Vec<String> {
     report
         .items
         .iter()
-        .filter(|item| {
-            matches!(
-                item.status,
-                UpdateStatus::UpToDate
-                    | UpdateStatus::Updated { .. }
-                    | UpdateStatus::CompletedInterrupted
-                    | UpdateStatus::Removed
-            )
-        })
+        .filter(|item| item.status.is_change() || item.status == UpdateStatus::UpToDate)
         .map(|item| format!("{}:{}", item.kind, item.name))
         .chain(
             report
@@ -535,9 +571,143 @@ pub fn mark_current_in_file(path: &Path, root: &Path, current: &[String]) {
     }
 }
 
-/// Remove each state whose root path `has_lockfile` rejects.
-pub fn prune(cache: &mut NoticeCache, has_lockfile: impl Fn(&Path) -> bool) {
+/// Remove each scope state whose root path `has_lockfile` rejects, and each
+/// recommendation state whose root path `has_manifest` rejects.
+pub fn prune(
+    cache: &mut NoticeCache,
+    has_lockfile: impl Fn(&Path) -> bool,
+    has_manifest: impl Fn(&Path) -> bool,
+) {
     cache.scopes.retain(|root, _| has_lockfile(Path::new(root)));
+    cache
+        .recommend
+        .retain(|root, _| has_manifest(Path::new(root)));
+}
+
+/// True when the plugin presence check of `root` is due: no state, the period
+/// has passed, or the clock is earlier than the recorded time.
+pub fn needs_plugin_check(cache: &NoticeCache, root: &Path, now: u64) -> bool {
+    match cache.recommend.get(&key(root)) {
+        None => true,
+        Some(state) => {
+            state.plugins_checked_at > now || now - state.plugins_checked_at >= NETWORK_PERIOD_SECS
+        }
+    }
+}
+
+/// The plugin ids that the last plugin check of `root` found missing.
+pub fn cached_missing_plugins(cache: &NoticeCache, root: &Path) -> Vec<String> {
+    cache
+        .recommend
+        .get(&key(root))
+        .map(|state| state.missing_plugins.clone())
+        .unwrap_or_default()
+}
+
+/// Store the result of a plugin check: the time and the missing ids, sorted.
+pub fn record_plugin_check(
+    cache: &mut NoticeCache,
+    root: &Path,
+    mut missing_ids: Vec<String>,
+    now: u64,
+) {
+    missing_ids.sort();
+    missing_ids.dedup();
+    let state = cache.recommend.entry(key(root)).or_default();
+    state.plugins_checked_at = now;
+    state.missing_plugins = missing_ids;
+}
+
+/// The result of one plugin presence check.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PluginProbe {
+    Present,
+    Missing,
+    /// The CLI failed or timed out: the answer is unknown.
+    Unknown,
+    /// The client CLI is not installed.
+    CliNotFound,
+}
+
+/// True when at least one result of a plugin check is an answer: a check
+/// whose results are all `Unknown` (the deadline passed, or every CLI failed)
+/// did not run, and is not recorded, so the next run tries again.
+pub fn plugin_check_answered(results: &[(String, PluginProbe)]) -> bool {
+    results
+        .iter()
+        .any(|(_, probe)| *probe != PluginProbe::Unknown)
+}
+
+/// The ids to cache after a plugin check, from the previously cached ids and
+/// the result for each target id. `Missing` is cached. `Unknown` keeps the
+/// previous state of the id (cached if it was, absent if it was not).
+/// `Present` and `CliNotFound` drop the id, as does an id without a result.
+pub fn plugin_ids_after_check(
+    previous: &[String],
+    results: &[(String, PluginProbe)],
+) -> Vec<String> {
+    results
+        .iter()
+        .filter(|(id, probe)| match probe {
+            PluginProbe::Missing => true,
+            PluginProbe::Unknown => previous.contains(id),
+            PluginProbe::Present | PluginProbe::CliNotFound => false,
+        })
+        .map(|(id, _)| id.clone())
+        .collect()
+}
+
+/// Apply the recommendation state of `root` in `mine` to `fresh`. The plugin
+/// check fields come from the state with the later check, `mine` when equal;
+/// `reported` comes from `mine`. A `mine` without the root removes it.
+pub fn merge_recommend(fresh: &mut NoticeCache, mine: &NoticeCache, root: &Path) {
+    let Some(state) = mine.recommend.get(&key(root)) else {
+        fresh.recommend.remove(&key(root));
+        return;
+    };
+    let merged = match fresh.recommend.get(&key(root)) {
+        Some(current) if current.plugins_checked_at > state.plugins_checked_at => RecommendState {
+            reported: state.reported.clone(),
+            ..current.clone()
+        },
+        _ => state.clone(),
+    };
+    fresh.recommend.insert(key(root), merged);
+}
+
+/// The lines to print for the missing recommended entries of `root`. Returns
+/// no line when `missing` is empty (and clears `reported`), and when the
+/// sorted ids equal `reported` and `repeat` is false. Otherwise sets
+/// `reported` and returns one line for each entry.
+pub fn decide_recommend(
+    cache: &mut NoticeCache,
+    root: &Path,
+    missing: &[Missing],
+    repeat: bool,
+) -> Vec<String> {
+    if missing.is_empty() {
+        if let Some(state) = cache.recommend.get_mut(&key(root)) {
+            state.reported.clear();
+        }
+        return Vec::new();
+    }
+    let mut ids: Vec<String> = missing.iter().map(|m| m.id.clone()).collect();
+    ids.sort();
+    ids.dedup();
+    let state = cache.recommend.entry(key(root)).or_default();
+    if state.reported == ids && !repeat {
+        return Vec::new();
+    }
+    state.reported = ids;
+    missing
+        .iter()
+        .map(|m| {
+            format!(
+                "upskill: this project recommends {}. Run \"{}\".",
+                m.label, m.command
+            )
+        })
+        .collect()
 }
 
 /// Remove from `updates` and `reported` of `root` each entry whose
@@ -673,6 +843,118 @@ mod tests {
             "a lock created before the retry must be busy"
         );
         assert_eq!(fs::read(&path).unwrap(), b"other run");
+    }
+
+    #[test]
+    fn lock_hooks_allow_nested_acquisition() {
+        for hook in [
+            &BEFORE_LOCK_OBSERVATION,
+            &BEFORE_STALE_LOCK_REMOVAL,
+            &AFTER_STALE_LOCK_REMOVAL,
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let outer = dir.path().join("outer.lock");
+            let inner = dir.path().join("inner.lock");
+            let now = future_now();
+            for path in [&outer, &inner] {
+                fs::write(path, "expired owner").unwrap();
+                set_age(path, now, 60);
+            }
+            hook.with(|hook| {
+                *hook.borrow_mut() = Some(Box::new(move |_| {
+                    assert!(matches!(
+                        acquire_run_lock(&inner, now),
+                        LockAttempt::Held(_)
+                    ));
+                }));
+            });
+            assert!(matches!(
+                acquire_run_lock(&outer, now),
+                LockAttempt::Held(_)
+            ));
+        }
+    }
+
+    #[cfg(unix)]
+    fn read_only_lock_dir(dir: &Path) -> Option<impl Drop + '_> {
+        use std::os::unix::fs::PermissionsExt;
+
+        struct Restore<'a>(&'a Path);
+        impl Drop for Restore<'_> {
+            fn drop(&mut self) {
+                let _ = fs::set_permissions(self.0, fs::Permissions::from_mode(0o700));
+            }
+        }
+
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o500)).unwrap();
+        let restore = Restore(dir);
+        // A privileged user may still be able to write to the directory.
+        match fs::write(dir.join("probe"), "") {
+            Ok(()) => None,
+            Err(error) => {
+                assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+                Some(restore)
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn removing_a_matching_lock_returns_the_removal_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("notice.lock");
+        fs::write(&path, "owner").unwrap();
+        let Some(_restore) = read_only_lock_dir(dir.path()) else {
+            return;
+        };
+        let error = remove_lock_if_matches(&path, b"owner").unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+        assert_eq!(fs::read(&path).unwrap(), b"owner");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_initial_lock_creation_is_unavailable() {
+        let dir = tempfile::tempdir().unwrap();
+        let Some(_restore) = read_only_lock_dir(dir.path()) else {
+            return;
+        };
+        let path = dir.path().join("notice.lock");
+        let attempts_before = LOCK_CREATION_ATTEMPTS.with(|attempts| attempts.get());
+        assert!(matches!(
+            acquire_run_lock(&path, SystemTime::now()),
+            LockAttempt::Unavailable
+        ));
+        LOCK_CREATION_ATTEMPTS.with(|attempts| {
+            assert_eq!(attempts.get() - attempts_before, 1);
+        });
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn a_failed_lock_creation_after_removal_is_unavailable() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = lock_path(&dir);
+        let cache_dir = path.parent().unwrap();
+        fs::create_dir(cache_dir).unwrap();
+        fs::write(&path, "expired owner").unwrap();
+        let now = future_now();
+        set_age(&path, now, 60);
+        AFTER_STALE_LOCK_REMOVAL.with(|hook| {
+            *hook.borrow_mut() = Some(Box::new(|path| {
+                let cache_dir = path.parent().unwrap();
+                fs::remove_dir(cache_dir).unwrap();
+                fs::write(cache_dir, "no longer a directory").unwrap();
+            }));
+        });
+        let attempts_before = LOCK_CREATION_ATTEMPTS.with(|attempts| attempts.get());
+        assert!(matches!(
+            acquire_run_lock(&path, now),
+            LockAttempt::Unavailable
+        ));
+        LOCK_CREATION_ATTEMPTS.with(|attempts| {
+            assert_eq!(attempts.get() - attempts_before, 2);
+        });
     }
 
     fn lock_path(dir: &tempfile::TempDir) -> PathBuf {
@@ -849,14 +1131,14 @@ mod tests {
     }
 
     #[test]
-    fn a_lock_dated_after_now_is_replaced() {
+    fn a_lock_dated_60_seconds_after_now_is_replaced() {
         let dir = tempfile::tempdir().unwrap();
         let path = lock_path(&dir);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
-        let now = SystemTime::now();
+        let now = future_now();
         fs::File::create(&path)
             .unwrap()
-            .set_modified(now + Duration::from_secs(3600))
+            .set_modified(now + Duration::from_secs(60))
             .unwrap();
         let attempt = acquire_run_lock(&path, now);
         assert!(matches!(attempt, LockAttempt::Held(_)));
@@ -1315,6 +1597,12 @@ mod tests {
                     },
                 ),
                 item("completed", UpdateStatus::CompletedInterrupted),
+                item(
+                    "moved",
+                    UpdateStatus::MovedToCurrentLayout {
+                        kept_old_copy: true,
+                    },
+                ),
                 UpdatedItem {
                     kind: ItemKind::Agent,
                     name: "removed".into(),
@@ -1343,6 +1631,7 @@ mod tests {
                 "skill:up-to-date",
                 "skill:updated",
                 "skill:completed",
+                "skill:moved",
                 "agent:removed"
             ])
         );
@@ -1385,7 +1674,7 @@ mod tests {
     #[test]
     fn prune_drops_the_roots_that_the_predicate_rejects() {
         let mut cache = cache_of(&[(&root(), &["skill:a@c1"]), (&other_root(), &[])]);
-        prune(&mut cache, |r| r == other_root());
+        prune(&mut cache, |r| r == other_root(), |_| false);
         assert_eq!(cache, cache_of(&[(&other_root(), &[])]));
     }
 
@@ -1558,12 +1847,12 @@ mod tests {
     fn decide_release_prints_once_then_silent() {
         let mut cache = cache_with_latest(ver(0, 10, 0));
         let line = decide_release(&mut cache, ver(0, 9, 4), false);
-        assert_eq!(
-            line.as_deref(),
-            Some(
-                "upskill 0.10.0 is available (you have 0.9.4): curl -fsSL https://raw.githubusercontent.com/driftsys/upskill/main/install.sh | sh"
-            )
-        );
+        let expected = if cfg!(windows) {
+            "upskill 0.10.0 is available (you have 0.9.4): irm https://raw.githubusercontent.com/driftsys/upskill/main/install.ps1 | iex"
+        } else {
+            "upskill 0.10.0 is available (you have 0.9.4): curl -fsSL https://raw.githubusercontent.com/driftsys/upskill/main/install.sh | sh"
+        };
+        assert_eq!(line.as_deref(), Some(expected));
         assert_eq!(decide_release(&mut cache, ver(0, 9, 4), false), None);
     }
 
@@ -1627,5 +1916,184 @@ mod tests {
         record_release(&mut tie, ver(0, 9, 6), 2_000);
         let merged = merge_roots(fresh, &tie, &[], &[]);
         assert_eq!(merged.release.latest.as_deref(), Some("0.9.6"));
+    }
+
+    fn recommend_state(checked_at: u64, missing: &[&str], reported: &[&str]) -> RecommendState {
+        RecommendState {
+            plugins_checked_at: checked_at,
+            missing_plugins: set(missing),
+            reported: set(reported),
+        }
+    }
+
+    fn cache_with(state: Option<RecommendState>) -> NoticeCache {
+        let mut cache = NoticeCache::default();
+        if let Some(state) = state {
+            cache.recommend.insert(key(&root()), state);
+        }
+        cache
+    }
+
+    #[test]
+    fn merge_recommend_keeps_the_later_plugin_check_and_my_reported() {
+        let mut fresh = cache_with(Some(recommend_state(200, &["plugin:claude:b"], &["old"])));
+        let mine = cache_with(Some(recommend_state(100, &["plugin:claude:a"], &["mine"])));
+        merge_recommend(&mut fresh, &mine, &root());
+        assert_eq!(
+            fresh.recommend[&key(&root())],
+            recommend_state(200, &["plugin:claude:b"], &["mine"])
+        );
+    }
+
+    #[test]
+    fn merge_recommend_takes_my_state_when_my_check_is_not_older() {
+        let mut fresh = cache_with(Some(recommend_state(100, &["plugin:claude:b"], &["old"])));
+        let mine = cache_with(Some(recommend_state(100, &["plugin:claude:a"], &["mine"])));
+        merge_recommend(&mut fresh, &mine, &root());
+        assert_eq!(
+            fresh.recommend[&key(&root())],
+            recommend_state(100, &["plugin:claude:a"], &["mine"])
+        );
+    }
+
+    #[test]
+    fn merge_recommend_inserts_into_a_cache_without_the_root() {
+        let mut fresh = cache_with(None);
+        let mine = cache_with(Some(recommend_state(100, &[], &["mine"])));
+        merge_recommend(&mut fresh, &mine, &root());
+        assert_eq!(
+            fresh.recommend[&key(&root())],
+            recommend_state(100, &[], &["mine"])
+        );
+    }
+
+    #[test]
+    fn merge_recommend_removes_the_root_that_mine_lacks() {
+        let mut fresh = cache_with(Some(recommend_state(100, &[], &["old"])));
+        merge_recommend(&mut fresh, &cache_with(None), &root());
+        assert!(fresh.recommend.is_empty());
+    }
+
+    fn missing(id: &str) -> Missing {
+        Missing {
+            id: id.into(),
+            label: format!("label {id}"),
+            command: format!("cmd {id}"),
+        }
+    }
+
+    #[test]
+    fn recommend_prints_once() {
+        let mut cache = NoticeCache::default();
+        let m = [missing("bundle:a#b")];
+        let lines = decide_recommend(&mut cache, &root(), &m, false);
+        assert_eq!(
+            lines,
+            vec!["upskill: this project recommends label bundle:a#b. Run \"cmd bundle:a#b\"."]
+        );
+        assert!(decide_recommend(&mut cache, &root(), &m, false).is_empty());
+    }
+
+    #[test]
+    fn recommend_prints_again_when_set_changes() {
+        let mut cache = NoticeCache::default();
+        decide_recommend(&mut cache, &root(), &[missing("a")], false);
+        let lines = decide_recommend(&mut cache, &root(), &[missing("a"), missing("b")], false);
+        assert_eq!(
+            lines,
+            vec![
+                "upskill: this project recommends label a. Run \"cmd a\".",
+                "upskill: this project recommends label b. Run \"cmd b\"."
+            ]
+        );
+    }
+
+    #[test]
+    fn recommend_repeat_prints_every_time() {
+        let mut cache = NoticeCache::default();
+        let m = [missing("a")];
+        let line = "upskill: this project recommends label a. Run \"cmd a\".";
+        assert_eq!(decide_recommend(&mut cache, &root(), &m, true), vec![line]);
+        assert_eq!(decide_recommend(&mut cache, &root(), &m, true), vec![line]);
+    }
+
+    #[test]
+    fn recommend_empty_clears_reported() {
+        let mut cache = NoticeCache::default();
+        let m = [missing("a")];
+        decide_recommend(&mut cache, &root(), &m, false);
+        assert!(decide_recommend(&mut cache, &root(), &[], false).is_empty());
+        assert!(cache.recommend[&key(&root())].reported.is_empty());
+        assert_eq!(
+            decide_recommend(&mut cache, &root(), &m, false),
+            vec!["upskill: this project recommends label a. Run \"cmd a\"."]
+        );
+    }
+
+    #[test]
+    fn plugin_check_due_after_period_or_clock_back() {
+        let mut cache = NoticeCache::default();
+        assert!(needs_plugin_check(&cache, &root(), 1000));
+        record_plugin_check(&mut cache, &root(), vec!["b".into(), "a".into()], 1000);
+        assert_eq!(cache.recommend[&key(&root())].missing_plugins, ["a", "b"]);
+        assert!(!needs_plugin_check(
+            &cache,
+            &root(),
+            1000 + NETWORK_PERIOD_SECS - 1
+        ));
+        assert!(needs_plugin_check(
+            &cache,
+            &root(),
+            1000 + NETWORK_PERIOD_SECS
+        ));
+        assert!(needs_plugin_check(&cache, &root(), 999));
+    }
+
+    #[test]
+    fn prune_removes_recommend_roots_without_a_manifest() {
+        let mut cache = NoticeCache::default();
+        record_plugin_check(&mut cache, &root(), vec![], 1);
+        prune(&mut cache, |_| true, |_| false);
+        assert!(cache.recommend.is_empty());
+    }
+
+    #[test]
+    fn a_plugin_check_with_only_unknown_results_is_not_an_answer() {
+        let unknown = ("plugin:claude:a".to_string(), PluginProbe::Unknown);
+        assert!(!plugin_check_answered(&[]));
+        assert!(!plugin_check_answered(&[unknown.clone(), unknown.clone()]));
+        for probe in [
+            PluginProbe::Present,
+            PluginProbe::Missing,
+            PluginProbe::CliNotFound,
+        ] {
+            assert!(plugin_check_answered(&[
+                unknown.clone(),
+                ("plugin:claude:b".to_string(), probe)
+            ]));
+            assert!(plugin_check_answered(&[
+                ("plugin:claude:b".to_string(), probe),
+                unknown.clone()
+            ]));
+        }
+    }
+
+    #[test]
+    fn failed_plugin_check_keeps_cached_id_and_not_found_drops_it() {
+        let previous = vec![
+            "plugin:claude:a".to_string(),
+            "plugin:copilot:a".to_string(),
+        ];
+        let results = vec![
+            ("plugin:claude:a".to_string(), PluginProbe::Unknown),
+            ("plugin:copilot:a".to_string(), PluginProbe::CliNotFound),
+            ("plugin:claude:b".to_string(), PluginProbe::Unknown),
+            ("plugin:claude:c".to_string(), PluginProbe::Missing),
+            ("plugin:claude:d".to_string(), PluginProbe::Present),
+        ];
+        assert_eq!(
+            plugin_ids_after_check(&previous, &results),
+            ["plugin:claude:a", "plugin:claude:c"]
+        );
     }
 }

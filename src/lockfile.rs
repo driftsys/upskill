@@ -176,6 +176,12 @@ pub struct LockedBundle {
     /// `update` keeps them when the record names the same source.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub kinds: Vec<ItemKind>,
+    /// The clients that the install selected (`--claude`, `--copilot`,
+    /// `--vscode`, `--opencode` or the `clients` setting), to which
+    /// the plugin step limits the plugins of this bundle (#743). Empty: every
+    /// client. A bare `update` keeps them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub clients: Vec<String>,
     /// The bundles whose `requires` reached this bundle, as `bundle:<name>`.
     /// Empty: the user installed this bundle directly (a root bundle), or the
     /// lockfile predates the field. `update` resolves only root bundles and
@@ -208,9 +214,9 @@ pub struct LockedPlugin {
     /// - vscode: `"<extension-id>"`
     /// - opencode: `"<module>"`
     pub identifier: String,
-    /// Install scope, `"project"` or `"user"`. It selects the Claude Code install
-    /// scope only; the opencode config file comes from the scope of the
-    /// lockfile that holds the entry.
+    /// Install scope, `"project"` or `"user"`. It selects the Claude Code scope.
+    /// opencode config writes use the lockfile scope and CLI-installed opencode
+    /// modules use the global config.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scope: Option<String>,
     /// Bundle that declared this plugin.
@@ -377,21 +383,9 @@ impl Lockfile {
     /// True when a dependency has recorded requirers and none of them is
     /// installed. Direct installs are independent of their requirers.
     pub fn is_orphaned_dependency(&self, entry: &LockedItem) -> bool {
-        self.is_orphaned_dependency_except(entry, |_| false)
-    }
-
-    /// The same check with the requirers scheduled for removal ignored.
-    pub(crate) fn is_orphaned_dependency_except(
-        &self,
-        entry: &LockedItem,
-        removed: impl Fn(&str) -> bool,
-    ) -> bool {
         !entry.direct
             && !entry.required_by.is_empty()
             && entry.required_by.iter().all(|requirer| {
-                if removed(requirer) {
-                    return true;
-                }
                 let Some((kind, name)) = requirer.split_once(':') else {
                     return true;
                 };
@@ -509,10 +503,13 @@ impl Lockfile {
     /// with a trailing newline so editors don't fight us.
     pub fn save(&self, project_root: &Path) -> Result<()> {
         let path = lockfile_path(project_root);
-        let json = serde_json::to_string_pretty(self).context("serialize lockfile")?;
+        let mut json = serde_json::to_string_pretty(self).context("serialize lockfile")?;
+        json.push('\n');
+        if std::fs::read(&path).is_ok_and(|bytes| bytes.windows(2).any(|pair| pair == b"\r\n")) {
+            json = json.replace('\n', "\r\n");
+        }
         let tmp_path = path.with_extension("json.tmp");
-        std::fs::write(&tmp_path, format!("{json}\n"))
-            .with_context(|| format!("write {}", tmp_path.display()))?;
+        std::fs::write(&tmp_path, json).with_context(|| format!("write {}", tmp_path.display()))?;
         std::fs::rename(&tmp_path, &path)
             .with_context(|| format!("rename {} to {}", tmp_path.display(), path.display()))
     }
@@ -942,6 +939,7 @@ mod tests {
         // Build a report with one skill installed for all three clients —
         // the lockfile should record it as one item, not three.
         let report = InstallReport {
+            written_files: 0,
             recorded_items: Default::default(),
             bundles: Vec::new(),
             plugin_results: Vec::new(),
@@ -952,6 +950,7 @@ mod tests {
             conflicts: Vec::new(),
             kept_modified: Vec::new(),
             removed_excluded: Vec::new(),
+            exclusion_cleanup_warnings: Vec::new(),
             kept_excluded: Vec::new(),
             excluded: Vec::new(),
             pack_only_skipped: Vec::new(),
@@ -1303,6 +1302,7 @@ mod tests {
             git_ref: None,
             items: vec![],
             kinds: vec![],
+            clients: vec![],
             required_by: by.iter().map(|s| s.to_string()).collect(),
         };
         let lock = Lockfile {

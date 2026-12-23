@@ -83,12 +83,20 @@ fn opencode_config_dir_with(
 ) -> PathBuf {
     match scope {
         PluginScope::Project => root.to_path_buf(),
-        PluginScope::User => xdg_config_home
-            .map(PathBuf::from)
-            .filter(|v| v.is_absolute())
-            .map(|xdg| xdg.join("opencode"))
-            .unwrap_or_else(|| root.join(".config").join("opencode")),
+        PluginScope::User => opencode_xdg_config_dir(xdg_config_home)
+            .unwrap_or_else(|| opencode_home_config_dir(root)),
     }
+}
+
+fn opencode_xdg_config_dir(xdg_config_home: Option<std::ffi::OsString>) -> Option<PathBuf> {
+    xdg_config_home
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .map(|xdg| xdg.join("opencode"))
+}
+
+fn opencode_home_config_dir(home: &Path) -> PathBuf {
+    home.join(".config").join("opencode")
 }
 
 fn opencode_json_path(scope: PluginScope, root: &Path) -> PathBuf {
@@ -381,6 +389,90 @@ pub fn sync_opencode_global_rules(
     )?)
 }
 
+/// Apply both instruction changes together and restore the old config if
+/// the caller cannot commit the accompanying lockfile.
+pub(crate) fn commit_with_opencode_global_rules(
+    root: &Path,
+    add: &BTreeSet<String>,
+    remove: &BTreeSet<String>,
+    commit: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    let path = opencode_json_path(PluginScope::User, root);
+    let Some(write) = opencode_global_rules_pending(&path, root, add, remove)? else {
+        return commit();
+    };
+    // Write in place, as every other config write does: a symbolic or hard
+    // link to a managed dotfile stays a link, also after a rollback.
+    let backup = match write.action {
+        AncillaryAction::Updated => {
+            // A read-only config fails here, before it is changed.
+            let file = std::fs::OpenOptions::new()
+                .write(true)
+                .open(&path)
+                .with_context(|| format!("write {}", path.display()))?;
+            let mode = file.metadata()?.permissions();
+            let real = path
+                .canonicalize()
+                .with_context(|| format!("resolve {}", path.display()))?;
+            let contents =
+                std::fs::read(&path).with_context(|| format!("read {}", path.display()))?;
+            let saved = stage_opencode_config(&real, &contents, Some(mode))?;
+            Some((contents, saved))
+        }
+        AncillaryAction::Created => None,
+        AncillaryAction::Preserved => unreachable!("a pending write always changes the config"),
+    };
+
+    let Err(err) = write.apply().map(drop).and_then(|()| commit()) else {
+        return Ok(());
+    };
+    let Some((contents, saved)) = backup else {
+        // Delete the created file. When the path is a symbolic link of the
+        // user, delete its target and keep the link. A path that does not
+        // resolve holds no created file.
+        let Ok(created) = path.canonicalize() else {
+            return Err(err);
+        };
+        return match std::fs::remove_file(created) {
+            Err(cause) => Err(err.context(format!("cannot remove {}: {cause}", path.display()))),
+            Ok(()) => Err(err),
+        };
+    };
+    let Err(cause) = std::fs::write(&path, contents) else {
+        return Err(err);
+    };
+    let saved = saved.into_temp_path().keep().with_context(|| {
+        format!(
+            "preserve the backup of {} after a failed restore ({cause})",
+            path.display()
+        )
+    })?;
+    Err(err.context(format!(
+        "cannot restore {} from {}: {cause}",
+        path.display(),
+        saved.display()
+    )))
+}
+
+fn stage_opencode_config(
+    path: &Path,
+    contents: &[u8],
+    permissions: Option<std::fs::Permissions>,
+) -> Result<tempfile::NamedTempFile> {
+    use std::io::Write;
+
+    let parent = path.parent().context("missing opencode config parent")?;
+    let result: Result<_> = (|| {
+        let mut file = tempfile::NamedTempFile::new_in(parent)?;
+        file.write_all(contents)?;
+        if let Some(permissions) = permissions {
+            file.as_file().set_permissions(permissions)?;
+        }
+        Ok(file)
+    })();
+    result.with_context(|| format!("stage {}", path.display()))
+}
+
 /// The names of the rules whose entry the global opencode config under
 /// `root` lists: each string in its `instructions` array that is exactly
 /// `<root>/.agents/rules/<name>/RULE.md`, as [`sync_opencode_global_rules`]
@@ -656,7 +748,18 @@ pub fn write_opencode_plugin_uri(
 /// of `scope` holds `identifier`. False when the file is absent, cannot be
 /// read or parsed, or has no such entry.
 pub fn opencode_plugin_listed(target: &Path, scope: PluginScope, identifier: &str) -> bool {
-    let Ok(raw) = std::fs::read_to_string(opencode_json_path(scope, target)) else {
+    opencode_plugin_listed_at(&opencode_json_path(scope, target), identifier)
+}
+
+/// `opencode plugin add` writes to the global config even in a project.
+pub(crate) fn opencode_module_listed(home: Option<&Path>, identifier: &str) -> bool {
+    opencode_xdg_config_dir(std::env::var_os("XDG_CONFIG_HOME"))
+        .or_else(|| home.map(opencode_home_config_dir))
+        .is_some_and(|dir| opencode_plugin_listed_at(&dir.join(OPENCODE_JSON), identifier))
+}
+
+fn opencode_plugin_listed_at(path: &Path, identifier: &str) -> bool {
+    let Ok(raw) = std::fs::read_to_string(path) else {
         return false;
     };
     let Ok(doc) = serde_json::from_str::<Value>(&raw) else {

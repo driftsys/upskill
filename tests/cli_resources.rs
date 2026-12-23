@@ -94,6 +94,17 @@ fn skill_resources_copied_for_all_clients_no_rewrite() {
     }
 }
 
+#[test]
+fn add_counts_each_entrypoint_and_resource_written() {
+    let e = env();
+    write_item(&e.src, "demo-skill", "SKILL.md", "Body.\n");
+    e.cmd()
+        .args(["add", e.src.to_str().unwrap(), "--claude", "--copilot"])
+        .assert()
+        .success()
+        .stdout(predicates::str::contains("Installed 6 files from"));
+}
+
 /// #539: there are no per-client body files. `SKILL.claude.md` is an
 /// ordinary supporting resource: every client gets the body of `SKILL.md`,
 /// and `SKILL.claude.md` is copied beside the generated skill.

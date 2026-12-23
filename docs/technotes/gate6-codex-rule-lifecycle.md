@@ -116,6 +116,8 @@ delivery
 
 ## Offline replay and checks
 
+The former harness ran the replay with this command.
+
 ```sh
 python3 scripts/qualify-plugin-rules.py --replay-codex-rule-lifecycle docs/technotes/evidence/2026-10-24-codex-rule-lifecycle
 ```

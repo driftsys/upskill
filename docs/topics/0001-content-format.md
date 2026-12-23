@@ -802,8 +802,8 @@ Implementations:
 
 - MUST shell out to the native client CLI for auto-install plugin descriptors —
   MUST NOT manipulate client config files directly, except for the opencode
-  config-write mode which writes the `plugins` array of the `opencode.json` of
-  the scope (§7.3).
+  config-write mode for `plugin_uri`, which writes the `plugins` array of the
+  `opencode.json` of the scope (§7.3).
 - MUST treat plugin install as idempotent (re-running on an already-installed
   plugin is a no-op).
 - MUST use warn-skip when the target client CLI is not found
@@ -940,10 +940,13 @@ version bump.
 
 **Removal:** `upskill remove-mcp <name>` unregisters the named server from every
 target it was configured for and drops the matching `LockedMcp` entries from the
-lockfile. Targets with a native remove verb (Claude `claude mcp remove`, Copilot
-`copilot mcp remove`) are CLI-first, falling back to deleting the entry from the
-target's config file when the CLI is absent; VS Code and opencode are
-config-file only.
+lockfile. `upskill remove-mcp <name> --bundle <bundle>` removes only the records
+of the server whose bundle is `<bundle>`, and unregisters the server only from
+the clients of those records; `upskill doctor` prints this form for the MCP
+record of a bundle that is no longer installed. Targets with a native remove
+verb (Claude `claude mcp remove`, Copilot `copilot mcp remove`) are CLI-first,
+falling back to deleting the entry from the target's config file when the CLI is
+absent; VS Code and opencode are config-file only.
 
 **Reconciliation:** `upskill doctor` reconciles each lockfile MCP entry against
 its target. Claude is queried via `claude mcp list`; the config-write targets
@@ -1507,14 +1510,15 @@ project root. In the global scope it is at `$XDG_CONFIG_HOME/opencode/` when
 `$HOME/.config/opencode/`. A trial with opencode 2.1.4 showed that opencode
 reads `$HOME/.config/opencode/opencode.json` and ignores `$HOME/opencode.json`;
 the `XDG_CONFIG_HOME` location is used when set and absolute. In the trials of
-issue #581, opencode loaded the `instructions` of that location; no trial tested
-the plugin or MCP entries there. An implementation writes the plugin URI of a
-`plugin_uri` descriptor to the `plugins` array of that file. A reader accepts an
-entry under `plugin` or `plugins`. In the global file, opencode expands no `**`
-and resolves a relative `instructions` path against the project directory
-(trials in issue #581). It loads a single absolute file path, so a global
-install writes one absolute `instructions` entry per rule, the path of the
-generated `RULE.md`, and no glob.
+issue #581, opencode loaded the `instructions` of that location. Those trials
+did not test MCP entries. An implementation writes `plugin_uri` entries to the
+`plugins` array of the scope's config. In opencode 2.1.4, `opencode plugin add`
+writes the exact `module` argument to the global config's `plugins` array in
+both scopes. A reader accepts an entry under `plugin` or `plugins`. In the
+global file, opencode expands no `**` and resolves a relative `instructions`
+path against the project directory (trials in issue #581). It loads a single
+absolute file path, so a global install writes one absolute `instructions` entry
+per rule, the path of the generated `RULE.md`, and no glob.
 
 ### 7.4 Formatting guarantee
 
@@ -1565,8 +1569,9 @@ Current version: **1**.
   implementation supports.
 - MUST produce a clear error message identifying the required specification
   version and suggesting an upgrade of the implementing tool.
-- MUST accept files with `schema` equal to or less than the highest supported
-  version.
+- MUST accept `schema` values from `1` through the highest supported version,
+  inclusive. `schema: 0` is invalid and MUST be rejected. The current upskill
+  implementation accepts only `schema: 1`.
 - MUST read an item (rule, skill, agent, command, or hook) without a `schema`
   field as `schema: 1`. Bundle discovery skips a bundle file without `schema`;
   an explicit-path load or lint of that file fails with a parse error (§2.2).

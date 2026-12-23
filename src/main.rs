@@ -15,10 +15,11 @@ use upskill::model::PackOnlyKind;
 use upskill::notice;
 use upskill::pipeline::{
     DoctorReport, DoctorScopes, GitRemote, InstallReport, ItemKind, ListedBundle, ListedItem,
-    OrphanReason, PluginResult, PreviewAction, RemoveFilter, RemoveReport, ScopedCheck, ScopedList,
-    SourceDecision, SourcePreview, SourceResult, SourceStatus, UpdateObserver, UpdateReport,
-    UpdateStatus, check_scopes, doctor_scopes, install_with_lockfile, installed_names, list_scopes,
-    remove, update,
+    OrphanReason, PluginResult, PreviewAction, PreviewBundleChange, RemoveFilter, RemoveReport,
+    ScopedCheck, ScopedList, SkippedSource, SourceDecision, SourcePreview, SourceResult,
+    SourceStatus, UpdateObserver, UpdateReport, UpdateStatus, check_scopes, doctor_scopes,
+    install_with_lockfile_cancellable, installed_names, list_scopes, remove,
+    remove_temporary_clones, update,
 };
 use upskill::plugin::PluginScope;
 use upskill::scaffold::{NewKind, ScaffoldReport, scaffold};
@@ -186,6 +187,7 @@ fn install_signal_handlers() -> anyhow::Result<()> {
         if WAITING_FOR_ANSWER.load(Ordering::SeqCst) {
             // End the question line; nothing is written, so exit now.
             eprintln!();
+            remove_temporary_clones();
             std::process::exit(EXIT_INTERRUPTED);
         }
         eprintln!("\n{} cleaning up", style::warn("interrupted:"));
@@ -220,7 +222,8 @@ fn print_error(err: impl std::fmt::Display) {
 /// cause last), as the `:#` formatter does. The marker layers are left out:
 /// the adoption context of `AdoptedBeforeFailure` (`print_adoption_after_error`
 /// prints the adoption notice instead) and the context of
-/// `SkippedBeforeFailure` (the skip lines are printed instead).
+/// `SkippedBeforeFailure` (the skip lines are printed instead, unless the
+/// terminal observer already printed them).
 fn print_error_chain(err: &anyhow::Error) {
     eprintln!("{} {}", style::error_label("error:"), error_chain_text(err));
 }
@@ -288,15 +291,70 @@ fn client_flags(claude: bool, copilot: bool, vscode: bool, opencode: bool) -> Ve
 /// Resolve the effective client selection from per-invocation flags and the
 /// merged (global + project) config. Precedence: flags > config > all.
 ///
-/// `project_root` is the directory whose `.upskill/config.yaml` is read as the
+/// `project_root` is the directory whose `upskill.toml` is read as the
 /// project layer — `None` for a global-scoped operation, so a `--global`
 /// install is not steered by the unrelated project the shell happens to be in.
+/// A config file that cannot be read or parsed is an error. With `dry_run`, an
+/// old YAML config file that a real run would migrate is read in memory.
 fn resolve_selection(
     flag_clients: &[SelectedClient],
     project_root: Option<&std::path::Path>,
-) -> ClientSelection {
-    let config = config::load_config(home_dir().as_deref(), project_root).unwrap_or_default();
-    config::resolve_client_selection(flag_clients, &config)
+    dry_run: bool,
+) -> anyhow::Result<ClientSelection> {
+    let config = if dry_run {
+        config::migrate::load_config_previewing(home_dir().as_deref(), project_root)?
+    } else {
+        config::load_config(home_dir().as_deref(), project_root)?
+    };
+    Ok(config::resolve_client_selection(flag_clients, &config))
+}
+
+/// Convert the old YAML config files for the scope of an `add` or `update`
+/// and print one stderr line for each file looked at. An error is printed and
+/// returned as the exit code.
+fn migrate_configs(is_global: bool, dry_run: bool) -> Result<(), i32> {
+    use config::migrate::Migration;
+    let home = home_dir();
+    let project_root = project_config_root(is_global);
+    let done = match config::migrate::migrate_yaml_configs(home.as_deref(), project_root, dry_run) {
+        Ok(done) => done,
+        Err(err) => {
+            print_error_chain(&err);
+            return Err(EXIT_ERROR);
+        }
+    };
+    let shown = |path: &std::path::Path| -> String {
+        if let Some(root) = project_root {
+            if let Ok(rel) = path.strip_prefix(root) {
+                return rel.display().to_string();
+            }
+        }
+        if let Some(home) = &home {
+            if let Ok(rel) = path.strip_prefix(home) {
+                return format!("~/{}", rel.display());
+            }
+        }
+        path.display().to_string()
+    };
+    for migration in done {
+        match migration {
+            Migration::Migrated { from, to } => {
+                eprintln!("migrated {} to {}", shown(&from), shown(&to));
+            }
+            Migration::WouldMigrate { from, to } => {
+                eprintln!("would migrate {} to {}", shown(&from), shown(&to));
+            }
+            Migration::BothExist { old, new } => {
+                eprintln!(
+                    "{} {} is no longer read; move its keys to {}",
+                    style::warn("warning:"),
+                    shown(&old),
+                    shown(&new)
+                );
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The project-config root for a scope: the current directory unless the
@@ -352,6 +410,17 @@ fn run_add(args: AddArgs) -> i32 {
 
     let is_global = at.scope == Scope::Global;
 
+    if let Err(code) = migrate_configs(is_global, false) {
+        return code;
+    }
+    let selection = match resolve_selection(&flag_clients, project_config_root(is_global), false) {
+        Ok(selection) => selection,
+        Err(err) => {
+            print_error_chain(&err);
+            return EXIT_ERROR;
+        }
+    };
+
     let options = upskill::pipeline::AddOptions {
         force,
         overwrite: force,
@@ -364,7 +433,9 @@ fn run_add(args: AddArgs) -> i32 {
         kinds,
         source_kinds: Default::default(),
         item_clients: Default::default(),
-        selection: resolve_selection(&flag_clients, project_config_root(is_global)),
+        plugin_selection: selection.clone(),
+        bundle_plugin_selections: Default::default(),
+        selection,
         keep_unwithheld_edits: false,
         keep_recorded_excludes: false,
         keep_recorded_requirers: false,
@@ -374,7 +445,14 @@ fn run_add(args: AddArgs) -> i32 {
     print_scope_line(&at);
 
     print_install_progress(&parsed);
-    match install_with_lockfile(&parsed, &at.root, items, plugin_scope, &options) {
+    match install_with_lockfile_cancellable(
+        &parsed,
+        &at.root,
+        items,
+        plugin_scope,
+        &options,
+        was_interrupted,
+    ) {
         Ok(report) => {
             print_install_report(&report, source);
             print_excluded(&report);
@@ -385,6 +463,9 @@ fn run_add(args: AddArgs) -> i32 {
             print_mcp_results(&report);
             print_kept_modified(&report.kept_modified);
             print_kept_excluded(&report.kept_excluded);
+            for warning in &report.exclusion_cleanup_warnings {
+                eprintln!("{} {warning}", style::warn("warning:"));
+            }
             print_forced(&report.forced);
             if report.conflicts.is_empty() {
                 EXIT_SUCCESS
@@ -416,7 +497,7 @@ fn print_conflicts(conflicts: &[upskill::pipeline::FileConflict]) {
             "skipped {} {}: {} {reason}",
             conflict.kind,
             conflict.name,
-            conflict.path.display()
+            slash_path(&conflict.path)
         );
     }
     eprintln!("Use --force to replace.");
@@ -426,7 +507,7 @@ fn print_conflicts(conflicts: &[upskill::pipeline::FileConflict]) {
 /// stderr, so `-q/--quiet` does not hide it.
 fn print_kept_modified(paths: &[PathBuf]) {
     for path in paths {
-        eprintln!("kept modified file: {}", path.display());
+        eprintln!("kept modified file: {}", slash_path(path));
     }
 }
 
@@ -439,7 +520,7 @@ fn print_kept_excluded(items: &[upskill::pipeline::KeptItem]) {
                 "kept — excluded {} {}: {} was modified",
                 item.kind,
                 item.name,
-                path.display()
+                slash_path(path)
             );
         }
     }
@@ -657,12 +738,14 @@ fn print_install_report(report: &InstallReport, source: &str) {
                 .any(|c| c.kind == item.kind && c.name == item.name)
         })
         .collect();
-    println!(
-        "{} {} files from {}",
-        style::success("Installed"),
-        written.len(),
-        style::dim(source)
-    );
+    if report.written_files > 0 {
+        println!(
+            "{} {} files from {}",
+            style::success("Installed"),
+            report.written_files,
+            style::dim(source)
+        );
+    }
 
     let mut grouped: BTreeMap<(ItemKind, String), Vec<&'static str>> = BTreeMap::new();
     for item in written {
@@ -973,13 +1056,6 @@ fn run_remove(
         }
     };
 
-    if let RemoveFilter::BySource(label) = &filter {
-        if !yes && !confirm_bulk_remove(label) {
-            eprintln!("aborted");
-            return EXIT_SUCCESS;
-        }
-    }
-
     let at = match resolve_scope(global, project, NoFlag::Global) {
         Ok(at) => at,
         Err(err) => {
@@ -987,6 +1063,13 @@ fn run_remove(
             return err.exit_code();
         }
     };
+
+    if let RemoveFilter::BySource(label) = &filter {
+        if !yes && !confirm_bulk_remove(label) {
+            eprintln!("aborted");
+            return EXIT_SUCCESS;
+        }
+    }
 
     print_scope_line(&at);
     match remove(&at, filter, force) {
@@ -996,6 +1079,10 @@ fn run_remove(
             for item in &report.items {
                 print_kept_modified(&item.kept_modified);
             }
+            for path in &report.kept_unrecorded {
+                eprintln!("kept unrecorded file: {}", slash_path(path));
+            }
+            print_kept_opencode_modules(&report.kept_opencode_modules);
             EXIT_SUCCESS
         }
         Err(err) => {
@@ -1004,6 +1091,14 @@ fn run_remove(
             print_failure_hints(&err, &at, names);
             EXIT_ERROR
         }
+    }
+}
+
+fn print_kept_opencode_modules(modules: &std::collections::BTreeSet<String>) {
+    for module in modules {
+        eprintln!(
+            "opencode plugin {module} stays in the global opencode config; run `opencode plugin remove {module}` if no other project uses it"
+        );
     }
 }
 
@@ -1116,7 +1211,7 @@ fn print_skipped(report: &UpdateReport) -> bool {
                     "skipped {} {}: {} was modified or is not managed by upskill",
                     item.kind,
                     item.name,
-                    path.display()
+                    slash_path(path)
                 );
             }
         }
@@ -1124,35 +1219,50 @@ fn print_skipped(report: &UpdateReport) -> bool {
     skipped
 }
 
-/// Print to stderr one line per source that `update` skipped, with its
+/// Print to stderr a diagnostic for each source that `update` skipped, with its
 /// label and the cause, also with `--quiet`: ``source `<label>` could not be
 /// fetched and was skipped: <error>`` for a source that could not be
 /// fetched, and ``source `<label>` was skipped: <reason>`` for a source that
-/// requires an item of a skipped source. Returns true when a source was
-/// skipped; the run then exits with code 1.
-fn print_skipped_sources(report: &UpdateReport) -> bool {
-    for skipped in &report.skipped_sources {
+/// requires an item of a skipped source. Indent non-blank continuation lines.
+fn print_skipped_sources(sources: &[SkippedSource]) {
+    for skipped in sources {
         let what = match skipped.cause {
             upskill::pipeline::SkipCause::Unreachable => "could not be fetched and was skipped",
             upskill::pipeline::SkipCause::RequiresSkipped => "was skipped",
         };
+        let mut lines = skipped.error.lines();
         eprintln!(
             "{} source `{}` {what}: {}",
             style::error_label("error:"),
             skipped.source,
-            skipped.error
+            lines.next().unwrap_or_default()
         );
+        for line in lines.filter(|line| !line.trim().is_empty()) {
+            eprintln!("  {line}");
+        }
     }
-    !report.skipped_sources.is_empty()
 }
 
-/// Print `Changed <n> file(s) written or deleted`.
-fn print_changed_files(count: usize) {
+/// Print the count and paths of files written or deleted.
+fn print_changed_files(paths: &[PathBuf]) {
     println!(
         "{} {} file(s) written or deleted",
         style::success("Changed"),
-        count
+        paths.len()
     );
+    for path in paths {
+        println!("  {}", slash_path(path));
+    }
+}
+
+/// The text of a path relative to the install root. On Windows, each `\` is
+/// printed as `/` so that the line is the same on every platform. On Unix,
+/// `\` can be part of a file name.
+fn slash_path(path: &std::path::Path) -> String {
+    let text = path.display().to_string();
+    #[cfg(windows)]
+    let text = text.replace('\\', "/");
+    text
 }
 
 fn run_update(args: UpdateArgs) -> i32 {
@@ -1184,7 +1294,17 @@ fn run_update(args: UpdateArgs) -> i32 {
 
     let plugin_scope = PluginScope::of(at.scope);
     let is_global = at.scope == Scope::Global;
-    let selection = resolve_selection(&flag_clients, project_config_root(is_global));
+    if let Err(code) = migrate_configs(is_global, dry_run) {
+        return code;
+    }
+    let selection = match resolve_selection(&flag_clients, project_config_root(is_global), dry_run)
+    {
+        Ok(selection) => selection,
+        Err(err) => {
+            print_error_chain(&err);
+            return EXIT_ERROR;
+        }
+    };
 
     print_scope_line(&at);
 
@@ -1218,6 +1338,7 @@ fn run_update(args: UpdateArgs) -> i32 {
             print_plugin_result_list(&report.plugin_results);
             // A dry run writes no file, also not the notice cache.
             if !dry_run {
+                print_kept_opencode_modules(&report.kept_opencode_modules);
                 if let Some(path) = notice_cache_path() {
                     notice::mark_current_in_file(&path, &at.root, &notice::current_items(&report));
                 }
@@ -1232,7 +1353,10 @@ fn run_update(args: UpdateArgs) -> i32 {
                 print_adoption_notice(report.adopted.as_deref());
                 finish_update(&report)
             };
-            if print_skipped_sources(&report) {
+            if !report.skipped_sources.is_empty() {
+                if !ask.skipped_sources_printed {
+                    print_skipped_sources(&report.skipped_sources);
+                }
                 EXIT_ERROR
             } else {
                 code
@@ -1244,11 +1368,11 @@ fn run_update(args: UpdateArgs) -> i32 {
             if !ask.notice_printed {
                 print_adoption_after_error(&err);
             }
-            if let Some(skipped) = err.downcast_ref::<upskill::pipeline::SkippedBeforeFailure>() {
-                print_skipped_sources(&UpdateReport {
-                    skipped_sources: skipped.sources.clone(),
-                    ..UpdateReport::default()
-                });
+            if let Some(skipped) = err
+                .downcast_ref::<upskill::pipeline::SkippedBeforeFailure>()
+                .filter(|_| !ask.skipped_sources_printed)
+            {
+                print_skipped_sources(&skipped.sources);
             }
             print_error_chain(&err);
             print_failure_hints(&err, &at, names);
@@ -1298,7 +1422,10 @@ const NOTICE_TIME_LIMIT: Duration = Duration::from_secs(5);
 /// [`install_notice_signal_handler`]). A failed step prints nothing and writes
 /// nothing to stderr. Under `--quiet`, the checks and the cache update run,
 /// and no line is printed or marked as reported.
-/// A run exits without output when another run holds a lock younger than 60 seconds.
+/// A run exits without output if it finds a lock dated less than 60 seconds
+/// before or after the current time. For a lock dated at least 60 seconds
+/// before or after the current time, it checks the observed token before
+/// removing the lock, then retries creation once.
 fn run_update_notice(repeat: bool) -> i32 {
     let _ = notice_lines(repeat);
     EXIT_SUCCESS
@@ -1335,8 +1462,9 @@ fn notice_lines(repeat: bool) -> Option<()> {
         .filter(|at| notice::needs_check(&cache, &at.root, now))
         .cloned()
         .collect();
+    let mut deadline: Option<Instant> = None;
     if !due.is_empty() {
-        let deadline = Instant::now() + NOTICE_TIME_LIMIT;
+        let deadline = *deadline.insert(Instant::now() + NOTICE_TIME_LIMIT);
         match check_scopes(&due, &[], deadline, &mut GitRemote) {
             Ok(checks) => {
                 for check in checks {
@@ -1363,6 +1491,12 @@ fn notice_lines(repeat: bool) -> Option<()> {
             }
         }
     }
+    let recommend_root = recommend_project_root();
+    if let Some(root) = &recommend_root {
+        for line in recommend_lines(&mut cache, root, repeat, now, &mut deadline) {
+            let _ = writeln!(std::io::stdout().lock(), "{line}");
+        }
+    }
     notice::refresh_release(&mut cache, now);
     let release_line = if style::is_quiet() {
         None
@@ -1381,11 +1515,118 @@ fn notice_lines(repeat: bool) -> Option<()> {
     let fresh = notice::NoticeCache::load(&cache_path);
     let checked: Vec<PathBuf> = due.iter().map(|at| at.root.clone()).collect();
     let mut merged = notice::merge_roots(fresh.clone(), &cache, &handled, &checked);
-    notice::prune(&mut merged, has_lockfile);
+    if let Some(root) = &recommend_root {
+        notice::merge_recommend(&mut merged, &cache, root);
+    }
+    notice::prune(&mut merged, has_lockfile, has_manifest);
     if merged != fresh {
         let _ = merged.save(&cache_path);
     }
     Some(())
+}
+
+/// The project root whose manifest the notice reads: the current directory,
+/// when it is not the home directory and holds an `upskill.toml`. It needs no
+/// lockfile, and no parent directory is searched.
+fn recommend_project_root() -> Option<PathBuf> {
+    let project = scope_root(Scope::Project).ok()?.root;
+    if let Ok(global) = scope_root(Scope::Global) {
+        if same_directory(&project, &global.root) {
+            return None;
+        }
+    }
+    has_manifest(&project).then_some(project)
+}
+
+/// The recommendation lines of the manifest in `root`, and the cache change
+/// that goes with them. Bundle misses come from the global lockfile at every
+/// run. The plugin checks run when due, share the notice deadline, and cache
+/// only the ids of the missing plugins; a failed or timed-out check keeps the
+/// earlier result of that plugin, and a check that gave no answer at all is not
+/// recorded, so that the next run tries again. A malformed manifest or config, or an
+/// unreadable lockfile, gives no line.
+fn recommend_lines(
+    cache: &mut notice::NoticeCache,
+    root: &std::path::Path,
+    repeat: bool,
+    now: u64,
+    deadline: &mut Option<Instant>,
+) -> Vec<String> {
+    use upskill::plugin::{
+        check_claude_plugin_installed_until, check_copilot_plugin_installed_until,
+    };
+    use upskill::recommend::{PluginClient, missing_bundles, missing_plugins, plugin_targets};
+    let global_root = scope_root(Scope::Global).ok().map(|at| at.root);
+    let Ok(Some(manifest)) = upskill::manifest::load_manifest(root) else {
+        return Vec::new();
+    };
+    let Ok(config) = config::load_config(global_root.as_deref(), Some(root)) else {
+        return Vec::new();
+    };
+    let lock = match &global_root {
+        Some(global) => match upskill::lockfile::Lockfile::load(global) {
+            Ok(lock) => Some(lock),
+            Err(_) => return Vec::new(),
+        },
+        None => None,
+    };
+    let mut missing = missing_bundles(&manifest.recommend, lock.as_ref());
+    let targets = plugin_targets(&manifest.recommend, &config.clients);
+    if !targets.is_empty() {
+        if notice::needs_plugin_check(cache, root, now) {
+            let limit = *deadline.get_or_insert_with(|| Instant::now() + NOTICE_TIME_LIMIT);
+            let results: Vec<(String, notice::PluginProbe)> = targets
+                .iter()
+                .map(|(client, plugin)| {
+                    let result = match client {
+                        PluginClient::Claude => check_claude_plugin_installed_until(
+                            &plugin.name,
+                            PluginScope::User,
+                            limit,
+                        ),
+                        PluginClient::Copilot => {
+                            check_copilot_plugin_installed_until(&plugin.name, limit)
+                        }
+                    };
+                    let probe = if result.is_installed() {
+                        notice::PluginProbe::Present
+                    } else if result.is_not_installed() {
+                        notice::PluginProbe::Missing
+                    } else if result.is_cli_not_found() {
+                        notice::PluginProbe::CliNotFound
+                    } else {
+                        notice::PluginProbe::Unknown
+                    };
+                    (upskill::recommend::plugin_id(*client, plugin), probe)
+                })
+                .collect();
+            if notice::plugin_check_answered(&results) {
+                let previous = notice::cached_missing_plugins(cache, root);
+                notice::record_plugin_check(
+                    cache,
+                    root,
+                    notice::plugin_ids_after_check(&previous, &results),
+                    now,
+                );
+            }
+        }
+        let cached = notice::cached_missing_plugins(cache, root);
+        // An id whose entry left the manifest finds no target and drops out.
+        missing.extend(
+            missing_plugins(&targets, |_, _| Some(false))
+                .into_iter()
+                .filter(|m| cached.contains(&m.id)),
+        );
+    }
+    if style::is_quiet() {
+        return Vec::new();
+    }
+    notice::decide_recommend(cache, root, &missing, repeat)
+}
+
+/// True when the directory `root` holds an `upskill.toml`.
+fn has_manifest(root: &std::path::Path) -> bool {
+    root.join(upskill::manifest::MANIFEST_FILE_NAME).is_file()
 }
 
 /// True when the directory `root` holds a lockfile.
@@ -1535,8 +1776,9 @@ impl UpdateObserver for DryRunObserver {
     }
 }
 
-/// The `update` observer for a terminal without `--yes`. For each source it
-/// prints the adoption notice when the source adopted a `schema: 1`
+/// The `update` observer for a terminal without `--yes`. It prints the
+/// skipped-source diagnostics before any source block or question. For each
+/// source it prints the adoption notice when the source adopted a `schema: 1`
 /// lockfile, then the block of the source. For a source with changes it
 /// asks `Apply? [y/N/q]` on stderr and reads one line; see [`parse_answer`].
 /// A source without changes is not applied and is not asked about. After
@@ -1555,9 +1797,16 @@ struct TerminalObserver {
     blocks: usize,
     /// True after the adoption notice was printed.
     notice_printed: bool,
+    /// True after the skipped-source lines were printed.
+    skipped_sources_printed: bool,
 }
 
 impl UpdateObserver for TerminalObserver {
+    fn skipped_sources(&mut self, sources: &[SkippedSource]) {
+        print_skipped_sources(sources);
+        self.skipped_sources_printed = true;
+    }
+
     fn preview(&mut self, preview: &SourcePreview) -> SourceDecision {
         use std::io::{BufRead, Write};
 
@@ -1574,19 +1823,25 @@ impl UpdateObserver for TerminalObserver {
         if !preview.has_changes() {
             return SourceDecision::Skip;
         }
-        if style::is_quiet() {
-            eprint!("Apply changes from {}? [y/N/q] ", preview.source);
-        } else {
-            eprint!("Apply? [y/N/q] ");
-        }
-        let _ = std::io::stderr().flush();
-        let mut line = String::new();
+        // The flag is set before the question is printed, so that an
+        // interrupt after the question is visible always exits at once. The
+        // stderr lock is held until the question is flushed, so that the
+        // newline of the signal handler comes after the question.
+        let mut err = std::io::stderr().lock();
         WAITING_FOR_ANSWER.store(true, Ordering::SeqCst);
         // An interrupt received before the flag was set did not exit.
         if was_interrupted() {
             WAITING_FOR_ANSWER.store(false, Ordering::SeqCst);
             return SourceDecision::Stop;
         }
+        let _ = if style::is_quiet() {
+            write!(err, "Apply changes from {}? [y/N/q] ", preview.source)
+        } else {
+            write!(err, "Apply? [y/N/q] ")
+        };
+        let _ = err.flush();
+        drop(err);
+        let mut line = String::new();
         let read = std::io::stdin().lock().read_line(&mut line);
         WAITING_FOR_ANSWER.store(false, Ordering::SeqCst);
         if was_interrupted() {
@@ -1651,10 +1906,11 @@ fn print_block(preview: &SourcePreview, blocks: &mut usize) {
     }
 }
 
-/// The lines of the block of one source, without colour: the source label,
-/// one line per item that is not up to date, one `write` line per
-/// hand-shake file, `up to date` when there is no such line, then one
-/// `kept modified file` line per note.
+/// The block of one source, without colour. The source label comes first,
+/// followed by item lines and removal hints, audience skips, removed and
+/// updated bundle records, plugin and MCP server lines, and hand-shake file
+/// lines. The block says `up to date` when there are none of these lines.
+/// The block ends with one `kept modified file` line per note.
 ///
 /// An item line names each modified file that is kept, each file that
 /// `--force` replaces or deletes, and for `skip` each file that causes the
@@ -1717,18 +1973,32 @@ fn render_block(preview: &SourcePreview) -> Vec<String> {
             "remove", preview.source
         ));
     }
+    for change in &preview.bundle_changes {
+        lines.push(match change {
+            PreviewBundleChange::RecordBundle { name } => {
+                format!("  {:<8} bundle {name}   lockfile record", "update")
+            }
+            PreviewBundleChange::InstallPlugin { name, client } => {
+                format!("  install plugin {name} ({client})")
+            }
+            PreviewBundleChange::AddMcpServer { name, client } => {
+                format!("  add MCP server {name} ({client})")
+            }
+        });
+    }
     for path in &preview.handshake {
-        lines.push(format!("  {:<8} {}", "write", path.display()));
+        lines.push(format!("  {:<8} {}", "write", slash_path(path)));
     }
     if preview.items.is_empty()
         && preview.details.selection_skipped.is_empty()
         && preview.handshake.is_empty()
+        && preview.bundle_changes.is_empty()
         && preview.vanished_bundles.is_empty()
     {
         lines.push("  up to date".to_string());
     }
     for path in &preview.kept_notes {
-        lines.push(format!("  kept modified file: {}", path.display()));
+        lines.push(format!("  kept modified file: {}", slash_path(path)));
     }
     lines
 }
@@ -1755,7 +2025,7 @@ fn render_item(item: &upskill::pipeline::PreviewItem) -> String {
             "modified or not managed by upskill: {}",
             item.blocking
                 .iter()
-                .map(|p| p.display().to_string())
+                .map(|p| slash_path(p))
                 .collect::<Vec<_>>()
                 .join(", ")
         )),
@@ -1774,11 +2044,11 @@ fn render_item(item: &upskill::pipeline::PreviewItem) -> String {
     }
     for path in &item.kept_modified {
         if item.action == PreviewAction::Remove {
-            details.push(format!("keeps modified {}", path.display()));
+            details.push(format!("keeps modified {}", slash_path(path)));
         } else {
             details.push(format!(
                 "keeps modified {} (no longer produced)",
-                path.display()
+                slash_path(path)
             ));
         }
     }
@@ -1790,7 +2060,7 @@ fn render_item(item: &upskill::pipeline::PreviewItem) -> String {
         } else {
             "replaces"
         };
-        details.push(format!("{lost} {} (--force)", path.display()));
+        details.push(format!("{lost} {} (--force)", slash_path(path)));
     }
     if item.record_only {
         details.push("record only".to_string());
@@ -1805,13 +2075,14 @@ fn render_item(item: &upskill::pipeline::PreviewItem) -> String {
 }
 
 /// The result line printed after a source was applied: the non-zero counts
-/// of `<n> updated`, `<n> completed`, `<n> removed`, `<n> skipped`,
+/// of `<n> updated`, `<n> moved to the current layout`, `<n> completed`, `<n> removed`, `<n> skipped`,
 /// `<n> modified file(s) kept` and `<n> file(s) changed`, separated by
 /// `, `, or `applied` when every count is 0.
 fn render_result(result: &SourceResult) -> String {
     let mut parts = Vec::new();
     for (n, what) in [
         (result.updated, "updated"),
+        (result.moved, "moved to the current layout"),
         (result.completed, "completed"),
         (result.removed, "removed"),
         (result.skipped, "skipped"),
@@ -1833,14 +2104,17 @@ fn render_result(result: &SourceResult) -> String {
     }
 }
 
-/// The closing summary of a terminal run: the items updated, completed or
+/// The closing summary of a terminal run: the items updated, moved, completed or
 /// removed ([`UpdateReport::changed_items`]) out of the items that the run
 /// covers ([`UpdateReport::items_in_run`]), and the sources applied out of the
 /// sources considered, then ` <k> source(s) not applied.` when a source with
 /// changes was not applied, then ` <u> source(s) skipped.` when a source
 /// was skipped (for either [`upskill::pipeline::SkipCause`]), then
 /// ` Stopped; <r> source(s) not examined.` (or ` Stopped.` when no source
-/// remained) after `q` or end of input.
+/// remained) when a preview returns [`SourceDecision::Stop`]. This occurs
+/// after `q`, end of input or a read error, or when the observer sees an
+/// interrupt, including one during the preceding apply. Ctrl-C while
+/// waiting at the question exits with code 130 before the summary.
 fn closing_summary(report: &UpdateReport) -> String {
     let mut line = format!(
         "Updated {} of {} item(s) from {} of {} source(s).",
@@ -1882,10 +2156,12 @@ fn closing_summary(report: &UpdateReport) -> String {
 /// without an empty line before it; after an empty line,
 /// `everything is up to date — nothing to do` when no source was applied,
 /// no source with changes was declined, no file was kept as a note, no item
-/// was skipped, no source was skipped and no lockfile was adopted;
-/// otherwise the closing summary ([`closing_summary`]), followed by `Changed <n> file(s) written or
-/// deleted` when files changed but no item was updated, completed or
-/// removed. Without `--quiet` the blocks named the kept and the skipped
+/// or source was skipped, and no paths were recorded through lockfile
+/// adoption. An adoption that recorded paths without other changes has no
+/// closing summary. Other runs print the closing summary ([`closing_summary`]),
+/// followed by `Changed <n> file(s) written or deleted` and the paths when files
+/// changed but no item was updated, moved, completed or removed. Without
+/// `--quiet` the blocks named the kept and the skipped
 /// files; with `--quiet` it prints each `kept modified file` note and the
 /// `skipped` lines of [`print_skipped`] to stderr. With a skipped item it then prints
 /// `Use --force to replace.` to stderr.
@@ -1905,17 +2181,18 @@ fn finish_terminal_update(report: &UpdateReport) -> i32 {
         && report.sources_not_applied == 0
         && report.kept_modified.is_empty()
         && !skipped
-        && report.adopted.is_none()
         && report.skipped_sources.is_empty()
         && report.details.selection_skipped.is_empty()
     {
-        println!();
-        println!("everything is up to date — nothing to do");
+        if report.adopted.is_none() {
+            println!();
+            println!("everything is up to date — nothing to do");
+        }
     } else {
         println!();
         println!("{}", closing_summary(report));
         if report.changed_items() == 0 && !report.changed.is_empty() {
-            print_changed_files(report.changed.len());
+            print_changed_files(&report.changed);
         }
     }
     if skipped {
@@ -1965,7 +2242,6 @@ fn print_update_report(report: &UpdateReport, dry_run: bool) {
     if changes == 0
         && !skipped
         && report.changed.is_empty()
-        && report.adopted.is_none()
         && report.sources_not_applied == 0
         && report.skipped_sources.is_empty()
         && report.vanished_bundles.is_empty()
@@ -1973,7 +2249,7 @@ fn print_update_report(report: &UpdateReport, dry_run: bool) {
     {
         // The `kept modified file` notes are printed by `finish_update`; a
         // run that prints them does not say that there was nothing to do.
-        if report.kept_modified.is_empty() {
+        if report.adopted.is_none() && report.kept_modified.is_empty() {
             println!("everything is up to date — nothing to do");
         }
         return;
@@ -2004,6 +2280,12 @@ fn print_update_report(report: &UpdateReport, dry_run: bool) {
                     style::success(&format!("updated → {}", short(new_hash)))
                 }
             }
+            UpdateStatus::MovedToCurrentLayout {
+                kept_old_copy: true,
+            } => style::success("moved to the current layout (old copy kept)"),
+            UpdateStatus::MovedToCurrentLayout {
+                kept_old_copy: false,
+            } => style::success("moved to the current layout"),
             UpdateStatus::Removed => style::error_label("removed — no longer in source"),
             UpdateStatus::CompletedInterrupted => style::success("completed — interrupted before"),
             UpdateStatus::SkippedModified { .. } => {
@@ -2043,7 +2325,7 @@ fn print_update_report(report: &UpdateReport, dry_run: bool) {
         );
     }
     if !report.changed.is_empty() && changes == 0 {
-        print_changed_files(report.changed.len());
+        print_changed_files(&report.changed);
     }
     print_forced(&report.forced);
 }
@@ -2059,7 +2341,7 @@ fn print_forced(forced: &[PathBuf]) {
         forced.len()
     );
     for path in forced {
-        println!("  {}", path.display());
+        println!("  {}", slash_path(path));
     }
 }
 
@@ -2084,12 +2366,40 @@ fn run_doctor(global: bool, project: bool, json: bool) -> i32 {
         }
     };
 
+    let manifest_report = if global && !project {
+        None
+    } else {
+        match doctor_manifest() {
+            Ok(report) => report,
+            Err(err) => {
+                print_error_chain(&err);
+                return EXIT_ERROR;
+            }
+        }
+    };
+    // A malformed global `config.toml` fails here as it fails `add`, `update`,
+    // `search` and `index`.
+    if let Some(global) = scope_root(Scope::Global).ok().map(|at| at.root) {
+        if let Err(err) = config::load_config(Some(&global), None) {
+            print_error_chain(&err);
+            return EXIT_ERROR;
+        }
+    }
+    let config_report = doctor_config();
+
     match doctor_scopes(&roots) {
         Ok(report) => {
             if json {
-                print_doctor_json(&report);
+                print_doctor_json(
+                    &report,
+                    manifest_report.as_ref(),
+                    &config_report,
+                    &doctor_leftover_configs(&roots),
+                );
             } else {
                 print_doctor_scopes(&report);
+                print_doctor_manifest(manifest_report.as_ref(), &config_report);
+                print_doctor_leftover_configs(&roots);
             }
             if report.is_clean() {
                 EXIT_SUCCESS
@@ -2104,14 +2414,295 @@ fn run_doctor(global: bool, project: bool, json: bool) -> i32 {
     }
 }
 
-fn print_doctor_json(report: &DoctorScopes) {
+/// What `doctor` reports about the `upskill.toml` of the project.
+struct DoctorManifest {
+    path: PathBuf,
+    unknown_keys: Vec<String>,
+    /// The unknown values of the top-level `clients` list.
+    unknown_clients: Vec<String>,
+    /// (plugin name, value) of each unknown value in a plugin `clients` list.
+    unknown_plugin_clients: Vec<(String, String)>,
+    /// The entries that upskill skips because a value holds a control
+    /// character, such as `recommend.bundles[0]`.
+    invalid_entries: Vec<String>,
+    missing: Vec<upskill::recommend::Missing>,
+    /// The read error of the global lockfile, which skips the check of the
+    /// recommended bundles (#742).
+    lockfile_error: Option<String>,
+}
+
+/// What `doctor` reports about the global `config.toml`.
+struct DoctorConfig {
+    path: PathBuf,
+    unknown_keys: Vec<String>,
+    unknown_clients: Vec<String>,
+}
+
+/// The path of the global `config.toml` with its unknown keys and unknown
+/// `clients` values. An unreadable or malformed file gives none here;
+/// `load_config` names it in an error.
+fn doctor_config() -> DoctorConfig {
+    let path = scope_root(Scope::Global)
+        .map(|at| at.root.join(config::GLOBAL_CONFIG_PATH))
+        .unwrap_or_default();
+    let text = std::fs::read_to_string(&path).unwrap_or_default();
+    DoctorConfig {
+        unknown_keys: config::config_unknown_keys(&text),
+        unknown_clients: upskill::manifest::manifest_unknown_clients(&text),
+        path,
+    }
+}
+
+/// Read the manifest of the project root of the notice, list its unknown keys
+/// and compute the recommendations that this machine lacks. The plugin CLIs
+/// run live, with a limit of 60 seconds. `Ok(None)` without a manifest; an
+/// error for a malformed manifest or config.
+fn doctor_manifest() -> anyhow::Result<Option<DoctorManifest>> {
+    use upskill::plugin::{
+        check_claude_plugin_installed_until, check_copilot_plugin_installed_until,
+    };
+    use upskill::recommend::{PluginClient, missing_bundles, missing_plugins, plugin_targets};
+    let Some(root) = recommend_project_root() else {
+        return Ok(None);
+    };
+    let Some(manifest) = upskill::manifest::load_manifest(&root)? else {
+        return Ok(None);
+    };
+    let path = root.join(upskill::manifest::MANIFEST_FILE_NAME);
+    let text = std::fs::read_to_string(&path).unwrap_or_default();
+    let unknown_keys = upskill::manifest::manifest_unknown_keys(&text);
+    let unknown_clients = upskill::manifest::manifest_unknown_clients(&text);
+    let unknown_plugin_clients = upskill::manifest::manifest_unknown_plugin_clients(&text);
+    let global_root = scope_root(Scope::Global).ok().map(|at| at.root);
+    let config = config::load_config(global_root.as_deref(), Some(&root))?;
+    let loaded = global_root
+        .as_deref()
+        .map(upskill::lockfile::Lockfile::load)
+        .transpose();
+    let (lock, lockfile_error) = match loaded {
+        Ok(lock) => (lock, None),
+        Err(err) => (None, Some(format!("{err:#}"))),
+    };
+    let mut missing = if lockfile_error.is_some() {
+        Vec::new()
+    } else {
+        missing_bundles(&manifest.recommend, lock.as_ref())
+    };
+    let targets = plugin_targets(&manifest.recommend, &config.clients);
+    let limit = Instant::now() + Duration::from_secs(60);
+    missing.extend(missing_plugins(&targets, |client, name| {
+        let result = match client {
+            PluginClient::Claude => {
+                check_claude_plugin_installed_until(name, PluginScope::User, limit)
+            }
+            PluginClient::Copilot => check_copilot_plugin_installed_until(name, limit),
+        };
+        if result.is_installed() {
+            Some(true)
+        } else if result.is_not_installed() {
+            Some(false)
+        } else {
+            None
+        }
+    }));
+    Ok(Some(DoctorManifest {
+        path,
+        unknown_keys,
+        unknown_clients,
+        unknown_plugin_clients,
+        invalid_entries: upskill::recommend::invalid_entries(&manifest.recommend),
+        missing,
+        lockfile_error,
+    }))
+}
+
+/// Informational lines for the manifest and the global config. They do not
+/// change the exit code.
+fn print_doctor_manifest(manifest: Option<&DoctorManifest>, config: &DoctorConfig) {
     if style::is_quiet() {
         return;
     }
-    // serde_json::to_string_pretty cannot fail for owned data — every
-    // field on DoctorScopes derives Serialize and contains no maps with
-    // non-string keys. unwrap is safe.
-    println!("{}", serde_json::to_string_pretty(report).unwrap());
+    if let Some(m) = manifest {
+        if !m.unknown_keys.is_empty()
+            || !m.unknown_clients.is_empty()
+            || !m.unknown_plugin_clients.is_empty()
+            || !m.invalid_entries.is_empty()
+            || !m.missing.is_empty()
+            || m.lockfile_error.is_some()
+        {
+            println!();
+        }
+        if let Some(error) = &m.lockfile_error {
+            println!(
+                "{} the recommended bundles of {} were not checked: {error}",
+                style::dim("note:"),
+                m.path.display()
+            );
+        }
+        for key in &m.unknown_keys {
+            println!(
+                "{} {} has the unknown key `{key}`, which this upskill ignores",
+                style::dim("note:"),
+                m.path.display()
+            );
+        }
+        for client in &m.unknown_clients {
+            println!(
+                "{} {} has the unknown client `{client}` in `clients`, which this upskill ignores",
+                style::dim("note:"),
+                m.path.display()
+            );
+        }
+        for (plugin, client) in &m.unknown_plugin_clients {
+            println!(
+                "{} {} has the unknown client `{client}` for the plugin `{plugin}`, which this upskill ignores",
+                style::dim("note:"),
+                m.path.display()
+            );
+        }
+        for entry in &m.invalid_entries {
+            println!(
+                "{} {} has an invalid entry `{entry}`: a value holds a control character, so this upskill skips the entry",
+                style::dim("note:"),
+                m.path.display()
+            );
+        }
+        for item in &m.missing {
+            println!(
+                "{} {} recommends {}: run \"{}\"",
+                style::dim("note:"),
+                m.path.display(),
+                item.label,
+                item.command
+            );
+        }
+    }
+    if !config.unknown_keys.is_empty() || !config.unknown_clients.is_empty() {
+        println!();
+        for key in &config.unknown_keys {
+            println!(
+                "{} {} has the unknown key `{key}`, which this upskill ignores",
+                style::dim("note:"),
+                config.path.display()
+            );
+        }
+        for client in &config.unknown_clients {
+            println!(
+                "{} {} has the unknown client `{client}` in `clients`, which this upskill ignores",
+                style::dim("note:"),
+                config.path.display()
+            );
+        }
+    }
+}
+
+/// The old YAML config files that still exist.
+fn doctor_leftover_configs(roots: &[ScopeRoot]) -> Vec<PathBuf> {
+    let root_of = |scope: Scope| {
+        roots
+            .iter()
+            .find(|r| r.scope == scope)
+            .map(|r| r.root.as_path())
+    };
+    config::migrate::leftover_yaml_configs(root_of(Scope::Global), root_of(Scope::Project))
+}
+
+/// Advisory lines for old YAML config files that still exist. They do not
+/// change the exit code.
+fn print_doctor_leftover_configs(roots: &[ScopeRoot]) {
+    if style::is_quiet() {
+        return;
+    }
+    let leftovers = doctor_leftover_configs(roots);
+    if leftovers.is_empty() {
+        return;
+    }
+    println!();
+    for path in leftovers {
+        println!(
+            "{} {} is no longer read; `upskill update` migrates it, or delete it when its replacement exists",
+            style::dim("note:"),
+            path.display()
+        );
+    }
+}
+
+/// The `doctor --json` document: the scope report with the optional notes
+/// after it. The keys follow the field order, which commands.md documents.
+#[derive(serde::Serialize)]
+struct DoctorJson<'a> {
+    #[serde(flatten)]
+    report: &'a DoctorScopes,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    manifest: Option<ManifestJson<'a>>,
+    #[serde(skip_serializing_if = "<[String]>::is_empty")]
+    config_unknown_keys: &'a [String],
+    #[serde(skip_serializing_if = "<[String]>::is_empty")]
+    config_unknown_clients: &'a [String],
+    #[serde(skip_serializing_if = "<[PathBuf]>::is_empty")]
+    leftover_configs: &'a [PathBuf],
+}
+
+#[derive(serde::Serialize)]
+struct ManifestJson<'a> {
+    unknown_keys: &'a [String],
+    unknown_clients: &'a [String],
+    unknown_plugin_clients: Vec<UnknownPluginClientJson<'a>>,
+    invalid_entries: &'a [String],
+    missing_recommendations: Vec<MissingJson<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    lockfile_error: Option<&'a str>,
+}
+
+#[derive(serde::Serialize)]
+struct UnknownPluginClientJson<'a> {
+    plugin: &'a str,
+    client: &'a str,
+}
+
+#[derive(serde::Serialize)]
+struct MissingJson<'a> {
+    id: &'a str,
+    command: &'a str,
+}
+
+fn print_doctor_json(
+    report: &DoctorScopes,
+    manifest: Option<&DoctorManifest>,
+    config: &DoctorConfig,
+    leftovers: &[PathBuf],
+) {
+    if style::is_quiet() {
+        return;
+    }
+    let doc = DoctorJson {
+        report,
+        manifest: manifest.map(|m| ManifestJson {
+            unknown_keys: &m.unknown_keys,
+            unknown_clients: &m.unknown_clients,
+            unknown_plugin_clients: m
+                .unknown_plugin_clients
+                .iter()
+                .map(|(plugin, client)| UnknownPluginClientJson { plugin, client })
+                .collect(),
+            invalid_entries: &m.invalid_entries,
+            missing_recommendations: m
+                .missing
+                .iter()
+                .map(|i| MissingJson {
+                    id: &i.id,
+                    command: &i.command,
+                })
+                .collect(),
+            lockfile_error: m.lockfile_error.as_deref(),
+        }),
+        config_unknown_keys: &config.unknown_keys,
+        config_unknown_clients: &config.unknown_clients,
+        leftover_configs: leftovers,
+    };
+    // serde_json::to_string_pretty cannot fail for these types: every key is
+    // a string and every value serializes without error. unwrap is safe.
+    println!("{}", serde_json::to_string_pretty(&doc).unwrap());
 }
 
 fn print_doctor_scopes(report: &DoctorScopes) {
@@ -2172,14 +2763,14 @@ fn print_doctor_report(report: &DoctorReport) {
                 style::name(&m.name)
             );
             for path in &m.missing_files {
-                println!("    - {}", style::dim(&path.display().to_string()));
+                println!("    - {}", style::dim(&slash_path(path)));
             }
         }
     }
 
     if !report.earlier_layout.is_empty() {
         println!(
-            "{} files at earlier global paths ({} item(s)) — run 'upskill update --global' to move them",
+            "{} recorded earlier global paths ({} item(s))",
             style::error_label("doctor:"),
             report.earlier_layout.len()
         );
@@ -2190,8 +2781,52 @@ fn print_doctor_report(report: &DoctorReport) {
                 style::name(&e.name)
             );
             for path in &e.files {
-                println!("    - {}", style::dim(&path.display().to_string()));
+                let remedy = if e.missing_files.contains(path) {
+                    "missing · run 'upskill update --global' to drop the record"
+                } else if report
+                    .unreadable_files
+                    .iter()
+                    .any(|item| item.files.contains(path))
+                {
+                    "unreadable · make the file readable before running 'upskill update --global'"
+                } else if report
+                    .modified_files
+                    .iter()
+                    .any(|item| item.files.contains(path))
+                {
+                    "modified · 'upskill update --global' will keep the old copy by default"
+                } else {
+                    "run 'upskill update --global' to move the output"
+                };
+                println!("    - {} ({remedy})", slash_path(path));
             }
+        }
+    }
+
+    if !report.unrecorded_earlier_layout.is_empty() {
+        println!(
+            "{} unrecorded files at earlier global paths. upskill does not own these files; delete them by hand if you no longer need them",
+            style::dim("note:")
+        );
+        for path in &report.unrecorded_earlier_layout {
+            println!("    - {}", slash_path(path));
+        }
+    }
+
+    if !report.unreadable_earlier_layout.is_empty() {
+        println!(
+            "{} earlier global path scan was incomplete. Make these paths readable and rerun doctor",
+            style::dim("note:")
+        );
+        for path in &report.unreadable_earlier_layout {
+            println!("    - {}", slash_path(path));
+        }
+    }
+
+    if !report.leftover_files.is_empty() {
+        println!("{} leftover upskill temporary files", style::dim("note:"));
+        for path in &report.leftover_files {
+            println!("    - {}", slash_path(path));
         }
     }
 
@@ -2208,7 +2843,7 @@ fn print_doctor_report(report: &DoctorReport) {
                 style::name(&m.name)
             );
             for path in &m.files {
-                println!("    - {}", style::dim(&path.display().to_string()));
+                println!("    - {}", style::dim(&slash_path(path)));
             }
         }
     }
@@ -2227,7 +2862,7 @@ fn print_doctor_report(report: &DoctorReport) {
                 style::dim(&format!("({})", u.error))
             );
             for path in &u.files {
-                println!("    - {}", style::dim(&path.display().to_string()));
+                println!("    - {}", style::dim(&slash_path(path)));
             }
         }
     }
@@ -2337,6 +2972,13 @@ fn print_doctor_report(report: &DoctorReport) {
                 style::dim(kind_label(i.kind)),
                 style::name(&i.name)
             );
+            for file in &i.pending_files {
+                let error = file
+                    .error
+                    .as_deref()
+                    .map_or_else(String::new, |error| format!(", {error}"));
+                println!("    - {} ({}{error})", file.path.display(), file.state);
+            }
         }
     }
 
@@ -2954,11 +3596,40 @@ fn print_scaffold_report(report: &ScaffoldReport) {
     println!("edit the file and replace the TODO body before publishing.");
 }
 
+/// The configuration of `search` and `index`. These commands convert no
+/// file: an old YAML config file whose replacement does not exist is read in
+/// its place, with a note that names it (#740).
+fn load_registry_config() -> anyhow::Result<config::Config> {
+    let home = home_dir();
+    let project_root = Some(std::path::Path::new("."));
+    let pending = config::migrate::migrate_yaml_configs(home.as_deref(), project_root, true)?;
+    if !style::is_quiet() {
+        for migration in &pending {
+            match migration {
+                config::migrate::Migration::WouldMigrate { from, to } => eprintln!(
+                    "{} reading {}; `upskill add` or `upskill update` converts it to {}",
+                    style::dim("note:"),
+                    from.display(),
+                    to.display()
+                ),
+                config::migrate::Migration::BothExist { old, new } => eprintln!(
+                    "{} {} is no longer read; move its keys to {}",
+                    style::warn("warning:"),
+                    old.display(),
+                    new.display()
+                ),
+                config::migrate::Migration::Migrated { .. } => {}
+            }
+        }
+    }
+    config::migrate::load_config_previewing(home.as_deref(), project_root)
+}
+
 fn run_search(query: &str, limit: usize, registry: Option<&str>, kind: Option<&str>) -> i32 {
-    let cfg = match config::load_config(home_dir().as_deref(), Some(std::path::Path::new("."))) {
+    let cfg = match load_registry_config() {
         Ok(c) => c,
         Err(err) => {
-            print_error(&err);
+            print_error_chain(&err);
             return EXIT_ERROR;
         }
     };
@@ -3210,10 +3881,10 @@ fn run_index(registry: Option<&str>, clear: bool) -> i32 {
         return EXIT_SUCCESS;
     }
 
-    let cfg = match config::load_config(home_dir().as_deref(), Some(std::path::Path::new("."))) {
+    let cfg = match load_registry_config() {
         Ok(c) => c,
         Err(err) => {
-            print_error(&err);
+            print_error_chain(&err);
             return EXIT_ERROR;
         }
     };
@@ -3292,6 +3963,7 @@ mod tests {
             kept_notes: Vec::new(),
             handshake: Vec::new(),
             adopted: None,
+            bundle_changes: Vec::new(),
             vanished_bundles: Vec::new(),
         }
     }

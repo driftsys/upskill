@@ -20,10 +20,10 @@ initial blockers below are historical; the full campaign remains incomplete.
 ## Implemented mechanics
 
 `scripts/qualify-plugin-rules.py --prepare --client codex --root /tmp/new-probe`
-creates a new disposable project, a separate home, two plugin packages and a
-fixture descriptor. Substitute `opencode` for its v2 candidate. The directory
-must not already exist and must be outside the repository. Nothing is installed
-by this command; no model is called. It neither reads nor copies credentials.
+created a disposable project, a separate home, two plugin packages and a fixture
+descriptor. The v2 candidate used `opencode` in place of `codex`. The command
+required a new directory outside the repository and prepared fixtures without
+installing packages, invoking a model, or reading or copying credentials.
 
 Each rule has its own payload and unpredictable marker. Team `AGENTS.md` has a
 separate marker and mode `0640`. No managed contributions are inserted into that

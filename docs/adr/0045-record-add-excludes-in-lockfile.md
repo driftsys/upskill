@@ -1,7 +1,7 @@
 # AD-0045 — Record the excludes of `add` in the lockfile
 
-Status: **accepted**; decision 5 amended on 2026-11-23 (see the end of this
-record). Resolves bullet 4 of
+Status: **accepted**; decision 5 amended on 2026-11-23 and, with decision 8, on
+2026-12-09 (see the end of this record). Resolves bullet 4 of
 [#570](https://github.com/driftsys/upskill/issues/570). Related:
 [#598](https://github.com/driftsys/upskill/issues/598). The behaviour is
 specified in
@@ -87,7 +87,8 @@ How a later `add` changes the set:
    scope with no items, and `list --json` has an `excludes` key for each scope
    that has at least one exclude and omits the key when the list is empty.
 8. `remove` records no exclude and prunes none. `doctor` has no check for
-   excludes.
+   excludes, except that it searches the output directories of the recorded
+   names for leftover temporary files.
 9. The lockfile schema number is 3. `load` reads `schema` 1, 2 and 3, and every
    save writes `schema: 3`; a `schema: 2` file has the same shape and is written
    back as `schema: 3` without other change. The reason: upskill v0.9.2 and
@@ -143,9 +144,9 @@ records (`orphan_excludes`). The per-scope set needs neither.
   lockfile.
 
 Satisfies: #570, #613. Code: `src/lockfile.rs`, `src/pipeline/prepared.rs`,
-`src/pipeline/install.rs`, `src/pipeline/bundle_plan.rs`,
-`src/pipeline/lifecycle.rs`, `src/pipeline/mod.rs`, `src/pipeline/report.rs`,
-`src/main.rs`. Tests: `tests/cli_update_excludes.rs`.
+`src/pipeline/install.rs`, `src/pipeline/lifecycle.rs`, `src/pipeline/mod.rs`,
+`src/pipeline/output.rs`, `src/pipeline/plan.rs`, `src/pipeline/rename.rs`,
+`src/pipeline/report.rs`, `src/main.rs`. Tests: `tests/cli_update_excludes.rs`.
 
 ## Amendment: keep required_by links on exclude removal (2026-11-23)
 
@@ -168,11 +169,15 @@ which is a cascade removal. The filter now also takes an entry whose
 `required_by` is not empty, names no requirer that the lockfile records, and is
 listed by no recorded bundle of the source. A member of a recorded bundle
 follows its bundle: when the bundle no longer lists it in the source, `update`
-removes it as `no longer in source`, as it did before. This is the `doctor`
+removes it as `no longer in source`, as it did before, unless an installed item
+that the run did not evaluate and does not remove requires it, while the source
+of the member still holds it
+([#750](https://github.com/driftsys/upskill/issues/750)). This is the `doctor`
 condition for an orphaned dependency, shared as
 `Lockfile::is_orphaned_dependency`. An entry that still has an installed
-requirer keeps the earlier behaviour: when that requirer no longer requires the
-entry in the source, `update` still removes the entry as `no longer in source`.
+requirer that the run evaluates keeps the earlier behaviour: when that requirer
+no longer requires the entry in the source, `update` still removes the entry as
+`no longer in source`.
 
 Known limit: `doctor` cannot tell an item installed by name before it was
 required (`add e`, then `add d`) from a pure dependency. After the exclude of
@@ -184,3 +189,25 @@ installed by name. `update` uses it to decide which items stay, but `doctor`
 
 A lockfile from which an earlier `add --exclude` already deleted links is not
 repaired: the deleted links do not return.
+
+## Amendment: order of the exclude removal (2026-12-09)
+
+Decision 5 does not state the order of the removal. The order is:
+
+1. Save the pending journal of the run and write the planned outputs.
+2. Rename each file of the excluded items to
+   `.upskill-excluded-<16 hex digits>.tmp` in its own directory. The digits come
+   from the SHA-256 of the file name.
+3. Write the hand-shake files.
+4. Save the lockfile without the removed items. This save commits the removal.
+5. Delete the temporary files.
+6. Install plugins, configure MCP servers, and save their records.
+
+A failure in steps 2 to 4 renames the files back. After a kill in these steps,
+the lockfile still records the files, and the next command that changes an item
+renames each absent recorded file back when the content of its temporary file
+matches the recorded hash (#714).
+
+Alternative not taken: a journal of the moves in the lockfile. The fixed
+temporary name and the recorded hash hold the same information, so the lockfile
+schema does not change.

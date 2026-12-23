@@ -20,8 +20,8 @@ The [dated campaign](gate6-plugin-profile-inventory.md) pins Codex 0.164.0. Each
 model request checks the native version. Claude 2.1.308, Copilot 1.0.103 and
 OpenCode 2.1.4 run no controls in this packet.
 
-The existing `scripts/qualify-plugin-rules.py` creates two distinct disposable
-Git roots and a neutral managed delivery root. The positive project's native
+The former `scripts/qualify-plugin-rules.py` created two distinct disposable Git
+roots and a neutral managed delivery root. The positive project's native
 `.codex/config.toml` contains a fresh instruction marker. The candidate project
 references a package-owned `agent.toml` through `agents.<name>.config_file`.
 That file sets its name, description and developer instructions, with no sandbox

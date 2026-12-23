@@ -22,7 +22,7 @@ The row uses the [2026-10-24 campaign](gate6-plugin-profile-inventory.md):
 Claude 2.1.308. Codex 0.164.0, Copilot 1.0.103 and OpenCode 2.1.4 do not run in
 this packet. Model selection remains private.
 
-The existing `scripts/qualify-plugin-rules.py` builds a neutral managed source
+The former `scripts/qualify-plugin-rules.py` built a neutral managed source
 outside the repository and documented discovery roots. It contains a local
 marketplace and a self-contained package with one `SessionStart` shell hook. The
 hook reads one filename from its package-owned `rules/index`, accepts only its

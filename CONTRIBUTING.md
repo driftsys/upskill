@@ -61,6 +61,10 @@ Bootstrap installs or updates `git-std` and `prim` from their latest stable
 GitHub releases, verifies archive checksums, and activates the hooks. It
 requires network access; commit and push hooks do not download tools.
 
+When `GITHUB_TOKEN` is set and nonempty, bootstrap authenticates release lookups
+to avoid GitHub's shared unauthenticated rate limit on CI runners. If an
+authenticated lookup fails, bootstrap retries it once without the token.
+
 ## PR checklist
 
 1. Run `just fmt && just verify` before opening.

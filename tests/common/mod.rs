@@ -77,7 +77,20 @@ pub fn update_in_terminal_interrupted(
     args: &[&str],
     at: &str,
 ) -> serde_json::Value {
-    run_update_in_terminal(root, home, args, "", true, Some(at), &[])
+    update_in_terminal_interrupted_with_env(root, home, args, at, &[])
+}
+
+/// As [`update_in_terminal_interrupted`], with extra environment variables.
+#[cfg(unix)]
+#[allow(dead_code)] // Not every test binary that includes this module uses it.
+pub fn update_in_terminal_interrupted_with_env(
+    root: &Path,
+    home: &Path,
+    args: &[&str],
+    at: &str,
+    env: &[(&str, String)],
+) -> serde_json::Value {
+    run_update_in_terminal(root, home, args, "", true, Some(at), env)
 }
 
 #[cfg(unix)]
@@ -100,12 +113,24 @@ fn run_update_in_terminal(
     for (key, value) in env {
         update.env(key, value);
     }
+    run_in_terminal(&update, home, input, merge, interrupt_at)
+}
+
+#[cfg(unix)]
+#[allow(dead_code)]
+pub fn run_in_terminal(
+    command: &Command,
+    home: &Path,
+    input: &str,
+    merge: bool,
+    interrupt_at: Option<&str>,
+) -> serde_json::Value {
     let spec = serde_json::json!({
-        "program": update.get_program().to_str().unwrap(),
-        "args": update.get_args().map(|arg| arg.to_str().unwrap()).collect::<Vec<_>>(),
-        "cwd": update.get_current_dir().unwrap(),
+        "program": command.get_program().to_str().unwrap(),
+        "args": command.get_args().map(|arg| arg.to_str().unwrap()).collect::<Vec<_>>(),
+        "cwd": command.get_current_dir().unwrap(),
         "home": home,
-        "env": update.get_envs().map(|(key, value)| {
+        "env": command.get_envs().map(|(key, value)| {
             (key.to_str().unwrap(), value.map(|value| value.to_str().unwrap()))
         }).collect::<Vec<_>>(),
         "input": input,

@@ -1156,6 +1156,100 @@ fn lint_name_collision_uses_the_declared_name_of_a_rule_or_agent() {
     }
 }
 
+#[test]
+fn lint_checks_a_hidden_bundle_file_for_contents_and_name_collisions() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    let source = tmp.path().join("reg");
+    write(
+        &source.join(".ok/SKILL.md"),
+        "---\nschema: 1\nname: .ok\ndescription: Hidden skill.\n---\n\nBody.\n",
+    );
+    write(
+        &source.join(".ok.bundle.yaml"),
+        concat!(
+            "schema: 1\nname: .ok\ndescription: Hidden bundle.\nitems:\n  skills: [.ok]\n",
+            "lsps:\n  ra:\n    command: rust-analyzer\n    extensions: { '.': rust }\n",
+        ),
+    );
+    common::upskill_cmd(&home)
+        .current_dir(&source)
+        .arg("lint")
+        .assert()
+        .failure()
+        .stdout(predicates::str::contains("2 file(s) checked"))
+        .stdout(predicates::str::contains(
+            "extension `.` must have at least one character after the dot",
+        ))
+        .stdout(predicates::str::contains(
+            "bundle name '.ok' collides with skill '.ok'",
+        ));
+}
+
+#[test]
+fn lint_reports_the_first_item_kind_that_collides_with_a_bundle_name() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    let source = tmp.path().join("reg");
+    write(
+        &source.join("alpha/RULE.md"),
+        "---\nschema: 1\nname: shared\ndescription: A rule.\n---\n\nBody.\n",
+    );
+    write(
+        &source.join("zeta/AGENT.md"),
+        "---\nschema: 1\nname: shared\ndescription: An agent.\n---\n\nBody.\n",
+    );
+    write(
+        &source.join("shared.bundle.yaml"),
+        "schema: 1\nname: shared\ndescription: A bundle.\nitems:\n  rules: [shared]\n",
+    );
+    common::upskill_cmd(&home)
+        .current_dir(&source)
+        .arg("lint")
+        .assert()
+        .failure()
+        .stdout(predicates::str::contains(
+            "bundle name 'shared' collides with rule 'shared'",
+        ));
+}
+
+#[test]
+fn lint_checks_each_co_located_item_name_for_bundle_collisions() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    let source = tmp.path().join("reg");
+    write(
+        &source.join("shared/SKILL.md"),
+        "---\nschema: 1\nname: shared\ndescription: A skill.\n---\n\nBody.\n",
+    );
+    write(
+        &source.join("shared/RULE.md"),
+        "---\nschema: 1\nname: guard\ndescription: A rule.\n---\n\nBody.\n",
+    );
+    for (name, kind) in [("shared", "skills"), ("guard", "rules")] {
+        write(
+            &source.join(format!("{name}.bundle.yaml")),
+            &format!(
+                "schema: 1\nname: {name}\ndescription: A bundle.\nitems:\n  {kind}: [{name}]\n"
+            ),
+        );
+    }
+    common::upskill_cmd(&home)
+        .current_dir(&source)
+        .arg("lint")
+        .assert()
+        .failure()
+        .stdout(predicates::str::contains(
+            "bundle name 'shared' collides with skill 'shared'",
+        ))
+        .stdout(predicates::str::contains(
+            "bundle name 'guard' collides with rule 'guard'",
+        ));
+}
+
 /// The bundle walk does not follow symbolic links, as in `pack` and `add`:
 /// a linked bundle file is not checked.
 #[cfg(unix)]

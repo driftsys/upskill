@@ -34,8 +34,15 @@ if ! command -v upskill >/dev/null 2>&1; then
   if [ "$(cat "$marker" 2>/dev/null)" = "$today" ]; then
     exit 0
   fi
+  # Git Bash and MSYS2 on Windows: the native installer runs in PowerShell.
+  case "$(uname -s 2>/dev/null)" in
+  MINGW* | MSYS* | CYGWIN*)
+    install='irm https://raw.githubusercontent.com/driftsys/upskill/main/install.ps1 | iex'
+    ;;
+  *) install='curl -fsSL https://raw.githubusercontent.com/driftsys/upskill/main/install.sh | sh' ;;
+  esac
   emit "The upskill CLI is not installed. Install it with:
-curl -fsSL https://raw.githubusercontent.com/driftsys/upskill/main/install.sh | sh"
+$install"
   { mkdir -p "$cache/upskill" && printf '%s\n' "$today" >"$marker"; } >/dev/null 2>&1
   exit 0
 fi

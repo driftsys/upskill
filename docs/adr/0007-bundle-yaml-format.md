@@ -1,6 +1,6 @@
 # Bundle file format — YAML, not Markdown-with-frontmatter
 
-**Status**: Proposed (2026-05-21)
+**Status**: Accepted (2026-05-21)
 
 ## Context
 

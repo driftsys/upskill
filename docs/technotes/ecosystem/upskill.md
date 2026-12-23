@@ -241,7 +241,8 @@ prints, for example,
 ``skipped 2 command item(s), 1 hook item(s): only `upskill pack` writes them``.
 A request for a command or a hook by name is an error that names `pack`.
 
-**The project manifest is new** (PR #734, ADR-0048 on `main`).
+**The project manifest is new** (PR #734,
+[ADR-0048](../../adr/0048-project-manifest.md)).
 
 - `upskill.toml`, at the project root, replaces `.upskill/config.yaml`. The
   global configuration is `~/.config/upskill/config.toml`.

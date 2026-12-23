@@ -41,10 +41,11 @@ date of that run. `-` marks an absent version or date.
 `upskill doctor` prints this table after the report of the scopes, in the
 section `Support levels:`, and `upskill doctor --json` holds it in the key
 `support`. The table does not depend on the version of an installed client: the
-recorded version is the one of the smoke run. (The plugin check of `doctor` runs
-`opencode --version` for a recorded opencode plugin whose record has no
-`config_write` and whose identifier is not in the `opencode.json` of its scope;
-that does not change the table.)
+recorded version is the one of the smoke run. For an opencode module plugin,
+`doctor` checks the global config in both scopes and runs `opencode --version`
+if the exact identifier is absent. URI plugins are checked in the config for
+their scope. An unmarked project record is checked as a URI when the project
+config lists its exact identifier.
 
 ## Known limits of the experimental OpenCode level
 
@@ -52,12 +53,13 @@ that does not change the table.)
 `.agents/rules/<name>/RULE.md` and `.opencode/agents/` are not documented
 personal locations. In the global scope, upskill writes one `instructions` entry
 per rule, the absolute path of its `RULE.md`, to the opencode config file that
-opencode reads. upskill also writes the opencode plugin and MCP entries to
-`$XDG_CONFIG_HOME/opencode/opencode.json` or `~/.config/opencode/opencode.json`.
-A trial with opencode 2.1.4 confirmed the second file. In the trials of issue
-#581, opencode loaded the `instructions` of the first file; no trial tested the
-plugin or MCP entries there. OpenCode stays experimental until its design
-settles these paths.
+opencode reads. The global config is `$XDG_CONFIG_HOME/opencode/opencode.json`
+when `XDG_CONFIG_HOME` is absolute, or `~/.config/opencode/opencode.json`
+otherwise. In opencode 2.1.4, `opencode plugin add` writes module entries to
+that file in both scopes. upskill writes URI plugin and MCP entries to the
+config for their scope. The trials of issue #581 confirmed that opencode loads
+`instructions` from the XDG location. Those trials did not test MCP entries.
+OpenCode stays experimental until its design settles these paths.
 
 ## Run the smoke test
 
@@ -137,8 +139,8 @@ integration tests `tests/cli_opencode_rules.rs` and
 - `$HOME/opencode.json`: a global `add` no longer reads or changes it, and
   writes no rules glob for opencode. The global add writes one `instructions`
   entry per rule to the global opencode config file, and `remove` deletes it.
-  The opencode plugin and MCP entries go to the global opencode config file
-  (`~/.config/opencode/opencode.json`, or under `$XDG_CONFIG_HOME`).
+  Global URI plugin and MCP entries go to that file. Module plugins use the
+  global config in both scopes.
 - Global `add` and `update` write no `$HOME/.vscode/settings.json`, and
   `update --dry-run` does not preview it. A file that an earlier version created
   stays in place and can be deleted. Claude Code reads `~/.claude/rules` and

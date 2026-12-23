@@ -47,7 +47,44 @@ opencode has a plugin format that carries content, and no content of the project
 owner is installed with `add`.
 
 The next work is an architecture decision record for
-[rules delivered from a plugin by hooks](rule-delivery-trial.md).
+[rules delivered from a plugin by hooks](rule-delivery-trial.md). The record
+must start from the three records of the next section.
+
+### Records that the studies did not take into account
+
+The studies were written on a branch that was 25 commits behind `main`. Three
+accepted records on `main` already decide parts of what this note proposes.
+Where this note differs from them, the records are right about the present
+state:
+
+- [AD-0046](../../adr/0046-plugin-mvp-components.md), Decision 2, states that
+  rules stay with `init` and that `pack` never renders a `RULE.md` as a hook. A
+  decision to deliver rules by hooks amends that record.
+- [AD-0047](../../adr/0047-plugin-first-setup.md) makes the plugin
+  `upskill@metapowers` the setup path. The accepted direction continues that
+  record; it is not a new start.
+- [AD-0049](../../adr/0049-codex-project-rules-reader.md) decides the delivery
+  of project rules for Codex: `add` writes one committed index file,
+  `.upskill/codex-rules.md`, and one reader hook in the setup plugin prints the
+  file at the start of a session. upskill never writes `AGENTS.md` for a rule.
+  Every statement of this note about a section of `AGENTS.md` for the Codex
+  adapter is therefore outdated.
+
+AD-0049 gives a second design for the same problem, and the next record must
+compare the two:
+
+| Point                         | Rule text in the hook of each bundle plugin | Committed index and one reader hook (AD-0049)          |
+| ----------------------------- | ------------------------------------------- | ------------------------------------------------------ |
+| Install step in the project   | none                                        | `add` writes the index                                 |
+| Two bundle plugins installed  | each gives its rules; a rule can come twice | one reader, each rule one time                         |
+| Rules of the project reviewed | no, they come with the plugin               | yes, the team commits the index                        |
+| Subagents                     | a second hook, as tried                     | not decided; the reader runs at the start of a session |
+| After a clear                 | needs the source `clear`                    | the matcher is `startup` and `compact`                 |
+
+The [trial of the techniques](rule-delivery-trial.md) agrees with the Codex
+trials of AD-0049 on two points: a plugin hook does not run before the user
+trusts it, and the Agent Plugins 1.0 manifest installs on Codex 0.179.0. It adds
+that the 1.1.0 manifest is refused.
 
 ## The vision used for the comparison
 
@@ -345,9 +382,9 @@ This is a proposal for the decision session. It records no decision.
 - A consumer manifest with a frozen install. Project output is committed, and
   plugins are the main route for shared content, so a check mode covers the
   need. upskill v0.10.0 added a project manifest, `upskill.toml`, that holds
-  settings and recommendations. ADR-0048 states the intent to make it a
-  declarative manifest, so this point is open again and belongs to the decision
-  session.
+  settings and recommendations. [ADR-0048](../../adr/0048-project-manifest.md)
+  states the intent to make it a declarative manifest, so this point is open
+  again and belongs to the decision session.
 - A hosted registry.
 - Scopes by team or user identity, as in sx.
 - Derivation of commands from prompts, and a separate compile step for rules, as

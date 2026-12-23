@@ -117,10 +117,11 @@ for each scope that has updates, for example
 given set of updates once (with `--repeat`, at every run until `upskill update`
 runs), contacts the sources at most once in 24 hours, never fetches or installs,
 and exits 0 in every case after argument parsing. The repeat ends for an item
-when an applied `update` reports it as updated, up to date, completed after an
-interruption, or removed, or applies its rename and clears the old name from the
-cache. A dry run, an `update` that stops with an error, and a modified item that
-`update` skips do not end it. When nothing is new it prints nothing.
+when an applied `update` reports it as updated, moved to the current layout, up
+to date, completed after an interruption, or removed, or applies its rename and
+clears the old name from the cache. A dry run, an `update` that stops with an
+error, and a modified item that `update` skips do not end it. When nothing is
+new it prints nothing.
 
 To set it up, install the `upskill` plugin from the `driftsys/metapowers`
 marketplace: `claude plugin marketplace add driftsys/metapowers`, then
@@ -150,10 +151,10 @@ When you receive the line:
 In Claude Code the line is not printed again for the same set of updates, also
 when the user does not update. In Copilot CLI the line is given to the agent at
 every session start until `upskill update` runs. The repeat ends for an item
-when an applied `update` reports it as updated, up to date, completed after an
-interruption, or removed, or applies its rename and clears the old name from the
-cache. A dry run, an `update` that stops with an error, and a modified item that
-`update` skips do not end it.
+when an applied `update` reports it as updated, moved to the current layout, up
+to date, completed after an interruption, or removed, or applies its rename and
+clears the old name from the cache. A dry run, an `update` that stops with an
+error, and a modified item that `update` skips do not end it.
 
 ### Vendoring a third-party bundle (e.g., superpowers)
 
@@ -173,11 +174,12 @@ install.
 1. Run `upskill remove <item-name>` (or `upskill remove --source <label>` to
    remove every item installed from one source — use the label shown in
    `upskill list` or the lockfile).
-2. `remove` deletes only the files recorded for the item with their recorded
-   hash (a copy with CRLF line endings in place of LF also counts). It keeps
-   each recorded file that you edited, prints `kept modified file: <path>`, and
-   still drops the item from the lockfile. To delete edited files as well, run
-   the command with `--force`.
+2. `remove` deletes files whose content matches the item's recorded hashes. LF
+   and CRLF line endings compare equally in UTF-8 files. It also deletes
+   unrecorded upskill temporary files from the item's own output directories. It
+   keeps each recorded file that you edited, prints
+   `kept modified file: <path>`, and still drops the item from the lockfile. To
+   delete edited files as well, run the command with `--force`.
 3. Verify with `upskill list` that the item is gone and `upskill doctor` that
    nothing else depended on it.
 4. Commit the changed lockfile and the deleted per-client files. For each kept
@@ -185,15 +187,12 @@ install.
 
 ### Auditing for drift or misrouted content
 
-1. Run `upskill doctor`. It verifies the installed state matches the lockfile
-   (per-client files present, hashes consistent, no orphans).
+1. Run `upskill doctor` to compare recorded outputs and local source hashes with
+   the lockfile. See the findings below for what it reports.
 2. For each finding, decide whether the drift is in the consumer project
    (someone hand-edited generated output → re-run `upskill update --force`) or
    in the source registry (an item changed shape upstream → review and
    `upskill update`).
-3. If `doctor` surfaces a content-shape concern (vague description, oversized
-   rule), the fix lives in the source registry — hand off to
-   `upskill-prompt-distilling`'s audit section there.
 
 ## Interpreting upskill output
 
@@ -206,7 +205,7 @@ errors for CI use.
 
 Common findings:
 
-- Missing `name:` / `description:` in frontmatter
+- Frontmatter parse errors, such as a missing required `description:`
 - `metadata.version` not quoted (YAML float coercion risk)
 - Invalid directory layout (entry file not in its own folder, etc.)
 - Bundle `items:` list references a name not present in the registry
@@ -230,9 +229,29 @@ findings:
   without `--force`, `update` keeps the edit: with a `kept modified file` note
   when nothing else of the item would change (see below), otherwise it skips the
   item and exits 1)
-- Lockfile references an item whose source is no longer reachable
-- Orphan per-client files not recorded in the lockfile (a previous install or
-  hand-creation that needs reconciling)
+- Unreadable recorded files (`unreadable_files`). Make them readable and rerun
+  `doctor`.
+- Stale source hashes (`stale_hashes`) for items installed from local paths.
+- Lockfile entries with no recoverable local source (`orphan_entries`). The
+  source path is gone, the source is unreadable, or the item is missing from it.
+- Items installed only as dependencies of items that are no longer installed
+  (`orphaned_dependencies`).
+- Interrupted installs. Rerun the same command to complete them. Paths recorded
+  only in `pending` are listed with their states. For a new item with no
+  completed file record, read those states under `interrupted`.
+- Recorded global Copilot entry files and resources at the earlier paths under
+  `.github/` (`earlier_layout`). Run `upskill update --global` to move unchanged
+  outputs and drop records for missing files. Update keeps edited earlier copies
+  by default. Make unreadable files readable before updating.
+- Unrecorded files at earlier global Copilot paths
+  (`unrecorded_earlier_layout`). Delete them by hand if you no longer need them.
+  upskill leaves them in place.
+- Unreadable paths from an incomplete earlier global Copilot scan
+  (`unreadable_earlier_layout`). Make the paths readable and rerun `doctor`.
+- Stage and exclusion temporary files in recorded output directories
+  (`leftover_files`). Removing an item also deletes these files from its own
+  directories. `remove` keeps these files in shared kind directories or in
+  directories that contain another item's recorded paths.
 - Plugin recorded as installed but missing from the client (uninstalled
   out-of-band → `update` reinstalls it for a source without a kind restriction,
   also in a terminal run for a source whose preview changes nothing; a source
@@ -242,15 +261,21 @@ findings:
 - Plugin skipped at install time because the client CLI was not on PATH, or
   opencode was below version 2 or gave no version (informational warning —
   install the CLI, or opencode 2 or later, then run `update --yes`)
+- MCP servers missing from client registration or whose registration could not
+  be verified (`mcp_entries`), and MCP records whose bundle is absent from the
+  lockfile (`orphaned_mcps`).
+- Missing entries for installed rules in the global opencode config
+  (`missing_rule_entries`) and stale entries for rules the lockfile does not
+  record as installed for opencode (`stale_rule_entries`).
 
 Exits 0 when clean. Exits 1 when drift is found in either scope (missing
 outputs, modified files, unreadable files, stale hashes, orphan entries, missing
 plugins, MCP servers of an installed bundle that are not registered, interrupted
-items: an `add` or `update` that did not complete, which running the same
-command again completes, or `earlier_layout` files: global-scope files at the
-earlier Copilot paths under `.github/`, which `update --global` moves). Skipped
-plugins are warnings only and do not affect the exit code. An item that both
-lockfiles record gets a note, which does not affect the exit code.
+items, recorded earlier global paths, or missing or stale global opencode rule
+entries). Skipped plugins, temporary leftovers, unrecorded earlier global paths,
+incomplete earlier layout scans, orphaned dependencies, unverified MCP
+registrations, orphaned MCP records and items present in both scopes are
+advisory.
 
 Each client and kind has a support level, which `doctor` prints in the section
 `Support levels:` and `doctor --json` holds under `support`:
@@ -293,18 +318,17 @@ than from this skill.
   and a run with `--yes` or without a terminal prints
   `skipped <kind> <name>: <path> was modified or is not managed by upskill`.
   `upskill update --force` replaces the edit. A file that upskill did not write,
-  at a destination where it differs from the generated bytes, makes `update`
-  skip the item unless `--force` is given. In a terminal without `--yes`,
-  `upskill update` prints one block per source and asks `Apply? [y/N/q]` only
-  for a source that would change something; the `kept modified file` note and a
-  `skip` line are not changes. An interrupted item (an `add` or `update` that
-  did not complete) is shown as a `complete` line, and `update` asks and
-  completes it on `y`. `upskill add` skips an item in the same way when a
-  destination was edited or was not written by upskill (`add --force` replaces
-  it). For an item with a `files` record in a `schema: 2` lockfile,
-  `upskill doctor` reports each edited file as modified and exits 1. For a
-  `schema: 1` lockfile or an item with an empty `files` record, `doctor` only
-  checks that the entry files exist.
+  at a destination where its content hash differs from the planned file, makes
+  `update` skip the item unless `--force` is given. In a terminal without
+  `--yes`, `upskill update` prints one block per source and asks
+  `Apply? [y/N/q]` only for a source that would change something; the
+  `kept modified file` note and a `skip` line are not changes. An interrupted
+  item (an `add` or `update` that did not complete) is shown as a `complete`
+  line, and `update` asks and completes it on `y`. `upskill add` skips an item
+  in the same way when a destination was edited or was not written by upskill
+  (`add --force` replaces it). `upskill doctor` checks the hashes of recorded
+  files and exits 1 for modified files. When an item has neither completed nor
+  pending file records, `doctor` checks whether its entry files exist.
 
 ### Scope
 
@@ -409,10 +433,8 @@ no lockfile and does not install or publish the output. With `--catalog <root>`,
 it writes `.claude-plugin/marketplace.json` and
 `.github/plugin/marketplace.json` below that root for the selected clients. A
 non-empty client directory needs `--force`, which replaces it; the new content
-is written in full before any client directory changes. Plugin output remains
-experimental until a smoke test with a hosted git marketplace passes in both
-clients. The local-marketplace smoke test of 2026-11-19 ran the earlier
-`commands/init.md` layout; the current layout has not passed a smoke test yet.
+is written in full before any client directory changes. A smoke test with a
+hosted git marketplace passed in both clients on 2026-11-28.
 
 The plugin carries skills, agents, command items as user-only skills, MCP
 servers (`.mcp.json`) and LSP servers (`.lsp.json` for Claude Code, `lsp.json`
@@ -435,7 +457,10 @@ does not. Every entry of that source whose kind is outside the restriction stays
 unchanged; reinstall it explicitly to update it.
 
 The embedded notice hook calls `update --notice`. Runs sharing a cache use
-`notice.lock`: a lock younger than 60 seconds makes another run exit silently. A
-session in another repository may therefore get no notice until its next session
-start. Concurrent reclamation of an expired lock can still duplicate a notice.
-This lock does not protect install, update or removal.
+`notice.lock`. A run that finds a lock dated less than 60 seconds before or
+after the current time exits silently. A lock dated at least 60 seconds before
+or after the current time is removed only if the observed token still matches.
+The run then retries creation once. A session in another repository may
+therefore get no notice until its next session start. Concurrent reclamation of
+an expired lock can still duplicate a notice. This lock does not protect
+install, update or removal.

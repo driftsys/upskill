@@ -273,11 +273,11 @@ fn global_update_moves_a_released_install_without_force() {
     let out = run(&e, &e.outside, &["update", "--global", "--yes"]);
     assert!(out.status.success(), "{}", stderr(&out));
     assert_moved(&e);
-    // The items are reported as up to date because their source did not
-    // change; the moved files are reported by this line.
     let text = stdout(&out);
-    assert!(
-        text.contains("Changed 8 file(s) written or deleted"),
+    assert!(text.contains("Updated 4 of 4 item(s)"), "{text}");
+    assert_eq!(
+        text.matches("moved to the current layout").count(),
+        4,
         "{text}"
     );
 }
@@ -314,6 +314,16 @@ fn global_update_keeps_an_edited_file_at_the_old_path() {
         "edited by the user\n"
     );
     assert!(stderr(&out).contains(OLD[1]) || stdout(&out).contains(OLD[1]));
+    let lock = fs::read_to_string(e.home.join(".upskill-lock.json")).unwrap();
+    assert!(lock.contains(NEW[1]), "{lock}");
+    let text = stdout(&out);
+    assert!(text.contains("Updated 4 of 4 item(s)"), "{text}");
+    assert!(
+        text.lines().any(|line| line.contains("api-conventions")
+            && line.contains("moved to the current layout")
+            && line.contains("old copy kept")),
+        "{text}"
+    );
 }
 
 #[test]
@@ -616,6 +626,284 @@ fn doctor_lists_an_absent_recorded_file_at_an_earlier_path_as_earlier_layout() {
             .is_empty(),
         "{v}"
     );
+}
+
+#[test]
+fn doctor_gives_distinct_earlier_layout_remedies_for_entry_and_resource_paths() {
+    let e = env();
+    let resources = e.source.join("create-api-endpoint/scripts");
+    fs::create_dir(&resources).unwrap();
+    for file in ["missing.sh", "present.sh"] {
+        fs::write(resources.join(file), "echo example\n").unwrap();
+    }
+    let install = run(
+        &e,
+        &e.outside,
+        &["add", "--global", e.source.to_str().unwrap()],
+    );
+    assert!(install.status.success(), "{}", stderr(&install));
+    let old = ".github/skills/create-api-endpoint";
+    let new = ".copilot/skills/create-api-endpoint";
+    fs::create_dir_all(e.home.join(".github/skills")).unwrap();
+    fs::rename(e.home.join(new), e.home.join(old)).unwrap();
+    let lock = e.home.join(".upskill-lock.json");
+    fs::write(&lock, fs::read_to_string(&lock).unwrap().replace(new, old)).unwrap();
+    let missing_entry = format!("{old}/SKILL.md");
+    let missing_resource = format!("{old}/scripts/missing.sh");
+    let present_resource = format!("{old}/scripts/present.sh");
+    for path in [&missing_entry, &missing_resource] {
+        fs::remove_file(e.home.join(path)).unwrap();
+    }
+
+    let (code, report) = doctor_json(&e, &e.outside, &["--global"]);
+    assert_eq!(code, Some(1), "{report}");
+    let item = &report["scopes"][0]["earlier_layout"][0];
+    assert_eq!(
+        item["files"],
+        serde_json::json!([missing_entry, missing_resource, present_resource]),
+        "{item}"
+    );
+    assert_eq!(
+        item["missing_files"],
+        serde_json::json!([missing_entry, missing_resource]),
+        "{item}"
+    );
+    let out = run(&e, &e.outside, &["doctor", "--global"]);
+    let text = stdout(&out);
+    for path in [&missing_entry, &missing_resource] {
+        assert!(
+            text.lines()
+                .any(|line| line.contains(path) && line.contains("drop the record")),
+            "{text}"
+        );
+    }
+    assert!(
+        text.lines()
+            .any(|line| line.contains(&present_resource) && line.contains("move")),
+        "{text}"
+    );
+
+    let out = run(&e, &e.outside, &["update", "--global", "--yes"]);
+    assert!(out.status.success(), "{}", stderr(&out));
+    let (code, report) = doctor_json(&e, &e.outside, &["--global"]);
+    assert_eq!(code, Some(0), "{report}");
+    assert!(e.home.join(new).join("scripts/present.sh").is_file());
+}
+
+#[test]
+fn doctor_reports_unrecorded_earlier_global_paths_without_claiming_them() {
+    let e = env();
+    let paths = [
+        ".github/agents/local.agent.md",
+        ".github/instructions/local.instructions.md",
+        ".github/skills/local/references/note.md",
+    ];
+    let extra = ".github/workflows/ci.yml";
+    for path in paths.into_iter().chain([extra]) {
+        let file = e.home.join(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, "user file").unwrap();
+    }
+    let (code, report) = doctor_json(&e, &e.outside, &["--global"]);
+    assert_eq!(code, Some(0), "{report}");
+    assert_eq!(
+        report["scopes"][0]["unrecorded_earlier_layout"],
+        serde_json::json!(paths),
+        "{report}"
+    );
+    let text = stdout(&run(&e, &e.outside, &["doctor", "--global"]));
+    #[cfg(windows)]
+    let text = text.replace('\\', "/");
+    assert!(
+        text.contains(
+            "upskill does not own these files; delete them by hand if you no longer need them"
+        ),
+        "{text}"
+    );
+    for path in paths {
+        assert!(text.contains(path), "{text}");
+        assert_eq!(fs::read_to_string(e.home.join(path)).unwrap(), "user file");
+    }
+    let (_, project) = doctor_json(&e, &e.home, &[]);
+    assert_eq!(
+        project["scopes"][0]["unrecorded_earlier_layout"],
+        serde_json::json!(paths)
+    );
+    let (_, project) = doctor_json(&e, &e.outside, &["--project"]);
+    assert_eq!(
+        project["scopes"][0]["unrecorded_earlier_layout"],
+        serde_json::json!([])
+    );
+}
+
+#[test]
+fn doctor_does_not_report_differently_cased_recorded_paths_as_unrecorded() {
+    let e = env();
+    released_global_install(&e);
+    let recorded = e.home.join(OLD[0]);
+    let lowercase = recorded.with_file_name("skill.md");
+    let temporary = recorded.with_file_name("case-probe.md");
+    fs::rename(&recorded, &temporary).unwrap();
+    fs::rename(&temporary, &lowercase).unwrap();
+
+    let (code, report) = doctor_json(&e, &e.outside, &["--global"]);
+    assert_eq!(code, Some(1), "{report}");
+    assert!(
+        earlier_layout_files(&report, 0)
+            .iter()
+            .any(|path| path == OLD[0])
+    );
+    let unrecorded = if recorded.exists() {
+        serde_json::json!([])
+    } else {
+        serde_json::json!([".github/skills/create-api-endpoint/skill.md"])
+    };
+    assert_eq!(
+        report["scopes"][0]["unrecorded_earlier_layout"], unrecorded,
+        "{report}"
+    );
+    if recorded.exists() {
+        let kind_dir = e.home.join(".github/skills");
+        let temporary = kind_dir.with_file_name("case-probe");
+        fs::rename(&kind_dir, &temporary).unwrap();
+        fs::rename(&temporary, kind_dir.with_file_name("Skills")).unwrap();
+        let (_, report) = doctor_json(&e, &e.outside, &["--global"]);
+        assert_eq!(
+            report["scopes"][0]["unrecorded_earlier_layout"],
+            serde_json::json!([]),
+            "{report}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn doctor_reports_an_unreadable_earlier_directory_and_scans_its_siblings() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let e = env();
+    let skills = e.home.join(".github/skills");
+    for name in ["first", "second"] {
+        let dir = skills.join(name);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("note.md"), "example").unwrap();
+    }
+    let mut entries = fs::read_dir(&skills).unwrap();
+    // Block the directory that the filesystem returns first so the next
+    // entry is only reported if the scan continues.
+    let blocked_dir = entries.next().unwrap().unwrap().path();
+    let visible_file = entries.next().unwrap().unwrap().path().join("note.md");
+    let blocked = blocked_dir.strip_prefix(&e.home).unwrap().to_str().unwrap();
+    let visible = visible_file
+        .strip_prefix(&e.home)
+        .unwrap()
+        .to_str()
+        .unwrap();
+
+    let permissions = fs::metadata(&blocked_dir).unwrap().permissions();
+    fs::set_permissions(&blocked_dir, fs::Permissions::from_mode(0o000)).unwrap();
+    let unreadable = fs::read_dir(&blocked_dir).is_err();
+    let json = run(&e, &e.outside, &["doctor", "--global", "--json"]);
+    let human = run(&e, &e.outside, &["doctor", "--global"]);
+    fs::set_permissions(&blocked_dir, permissions).unwrap();
+    if !unreadable {
+        return;
+    }
+
+    assert!(json.status.success(), "{}", stderr(&json));
+    let report: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
+    let scope = &report["scopes"][0];
+    assert_eq!(
+        scope["unreadable_earlier_layout"],
+        serde_json::json!([blocked]),
+        "{scope}"
+    );
+    assert_eq!(
+        scope["unrecorded_earlier_layout"],
+        serde_json::json!([visible]),
+        "{scope}"
+    );
+    assert!(human.status.success(), "{}", stderr(&human));
+    let text = stdout(&human);
+    assert!(
+        text.contains("earlier global path scan was incomplete"),
+        "{text}"
+    );
+    assert!(text.contains(blocked), "{text}");
+}
+
+#[test]
+fn doctor_explains_that_update_keeps_a_modified_earlier_resource() {
+    let e = env();
+    let resources = e.source.join("create-api-endpoint/scripts");
+    fs::create_dir(&resources).unwrap();
+    fs::write(resources.join("run.sh"), "echo example\n").unwrap();
+    let install = run(
+        &e,
+        &e.outside,
+        &["add", "--global", e.source.to_str().unwrap()],
+    );
+    assert!(install.status.success(), "{}", stderr(&install));
+    let old = ".github/skills/create-api-endpoint/scripts/run.sh";
+    let new = ".copilot/skills/create-api-endpoint/scripts/run.sh";
+    fs::create_dir_all(e.home.join(old).parent().unwrap()).unwrap();
+    fs::rename(e.home.join(new), e.home.join(old)).unwrap();
+    let lock = e.home.join(".upskill-lock.json");
+    fs::write(&lock, fs::read_to_string(&lock).unwrap().replace(new, old)).unwrap();
+    fs::write(e.home.join(old), "user edit").unwrap();
+
+    let out = run(&e, &e.outside, &["doctor", "--global"]);
+    assert_eq!(out.status.code(), Some(1));
+    let text = stdout(&out);
+    assert!(
+        text.lines().any(|line| line.contains(old)
+            && line.contains("update --global")
+            && line.contains("keep the old copy")),
+        "{text}"
+    );
+}
+
+#[test]
+fn doctor_reports_an_edited_earlier_file_after_its_record_is_removed() {
+    let e = env();
+    released_global_install(&e);
+    let edited = e.home.join(OLD[1]);
+    fs::write(&edited, "user edit").unwrap();
+    let update = run(&e, &e.outside, &["update", "--global", "--yes"]);
+    assert!(update.status.success(), "{}", stderr(&update));
+    let remove = run(&e, &e.outside, &["remove", "--global", "api-conventions"]);
+    assert!(remove.status.success(), "{}", stderr(&remove));
+    let (code, report) = doctor_json(&e, &e.outside, &["--global"]);
+    assert_eq!(code, Some(0), "{report}");
+    assert_eq!(
+        report["scopes"][0]["unrecorded_earlier_layout"],
+        serde_json::json!([OLD[1]]),
+        "{report}"
+    );
+    assert!(e.home.join(NEW[0]).is_file());
+    let remove = run(
+        &e,
+        &e.outside,
+        &["remove", "--global", "--force", "create-api-endpoint"],
+    );
+    assert!(remove.status.success(), "{}", stderr(&remove));
+    assert!(!e.home.join(NEW[0]).exists());
+    assert_eq!(fs::read_to_string(edited).unwrap(), "user edit");
+}
+
+#[cfg(unix)]
+#[test]
+fn remove_by_source_checks_scope_before_asking_for_confirmation() {
+    let e = env();
+    let mut command = common::upskill_cmd(&e.home);
+    command
+        .current_dir(&e.home)
+        .args(["remove", "--project", "--source", "local:example"]);
+    let result = common::run_in_terminal(&command, &e.home, "n\n", false, None);
+    assert_eq!(result["returncode"], 2, "{result}");
+    let error = result["stderr"].as_str().unwrap();
+    assert!(error.contains("home directory"), "{result}");
+    assert!(!error.contains("remove every item"), "{result}");
 }
 
 #[test]

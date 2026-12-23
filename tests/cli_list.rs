@@ -277,7 +277,20 @@ fn list_shows_the_recorded_excludes_of_a_scope_without_items() {
         .assert()
         .success();
     let out = String::from_utf8(assert.get_output().stdout.clone()).unwrap();
-    assert!(out.contains("No items installed"), "{out}");
+    // Compare the last path component only: on Windows the printed root can
+    // use the short (8.3) or the long spelling of the temporary directory.
+    let leaf = tmp
+        .path()
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    let header = out.lines().next().unwrap_or_default();
+    assert!(
+        header.starts_with("project (") && header.ends_with(&format!("{leaf})")),
+        "{out}"
+    );
+    assert_eq!(out.lines().nth(1), Some("  No items installed."), "{out}");
     assert!(out.contains("excluded: api-conventions"), "{out}");
 }
 

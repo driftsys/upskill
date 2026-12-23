@@ -152,6 +152,13 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>, is_root: bool) -> Result<()> {
         Err(_) if !is_root => return Ok(()),
         Err(e) => return Err(e).with_context(|| format!("read_dir {}", dir.display())),
     };
+    walk_entries(entries, out)
+}
+
+fn walk_entries(
+    entries: impl Iterator<Item = std::io::Result<fs::DirEntry>>,
+    out: &mut Vec<PathBuf>,
+) -> Result<()> {
     for entry in entries {
         let entry = entry?;
         let path = entry.path();
@@ -192,6 +199,25 @@ mod tests {
         }
         fs::write(&path, content).unwrap();
         path
+    }
+
+    #[test]
+    fn bundle_files_finds_hidden_files_but_skips_hidden_directories() {
+        let tmp = tempfile::tempdir().unwrap();
+        let hidden = write_file(tmp.path(), ".ok.bundle.yaml", "");
+        let nested = write_file(tmp.path(), "a/b/deep.bundle.yaml", "");
+        write_file(tmp.path(), "a/.hidden/skip.bundle.yaml", "");
+        write_file(tmp.path(), "a/b/other.yaml", "");
+        let mut paths = bundle_files(tmp.path()).unwrap();
+        paths.sort();
+        assert_eq!(paths, [hidden, nested]);
+    }
+
+    #[test]
+    fn the_bundle_walk_propagates_an_error_from_the_directory_iterator() {
+        let error = std::io::Error::other("could not enumerate bundle entry");
+        let error = walk_entries(std::iter::once(Err(error)), &mut Vec::new()).unwrap_err();
+        assert_eq!(error.to_string(), "could not enumerate bundle entry");
     }
 
     const PLATFORM: &str = "schema: 1

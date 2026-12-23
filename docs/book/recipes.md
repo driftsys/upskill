@@ -115,10 +115,10 @@ What you get depends on the client:
   agent did not do so in any run. For this reason the Copilot plugin calls
   `upskill update --notice --repeat`: the notice is given to the agent at every
   session start until `upskill update` runs. The repeat ends for an item when an
-  applied `update` reports it as updated, up to date, completed after an
-  interruption, or removed, or applies its rename and clears the old name from
-  the cache. A dry run, an `update` that stops with an error, and a modified
-  item that `update` skips do not end it. Issue
+  applied `update` reports it as updated, moved to the current layout, up to
+  date, completed after an interruption, or removed, or applies its rename and
+  clears the old name from the cache. A dry run, an `update` that stops with an
+  error, and a modified item that `update` skips do not end it. Issue
   [#530](https://github.com/driftsys/upskill/issues/530) records the trials.
 
 In Claude Code a given set of updates is announced once.

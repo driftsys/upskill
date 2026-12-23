@@ -147,3 +147,68 @@ fn search_unreachable_registry_exits_one() {
         .code(1)
         .stderr(contains("error:"));
 }
+
+/// An old YAML config file is read with a note, and not converted (#740).
+#[test]
+fn search_reads_the_registries_of_an_old_yaml_config_with_a_note() {
+    let cwd = tempdir().expect("must create temp dir");
+    let home = cwd.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    let old = cwd.path().join(".upskill/config.yaml");
+    fs::create_dir_all(old.parent().unwrap()).unwrap();
+    fs::write(&old, "registries:\n  - name: mine\n    source: ./missing\n").unwrap();
+
+    common::upskill_cmd(&home)
+        .current_dir(cwd.path())
+        .args(["search", "rust", "--registry", "mine"])
+        .assert()
+        .stderr(
+            is_match(
+                r"note: reading \S*\.upskill[/\\]config\.yaml; .* converts it to \S*upskill\.toml",
+            )
+            .unwrap(),
+        )
+        .stderr(contains("registry 'mine' not found").not());
+    assert!(old.exists());
+    assert!(!cwd.path().join("upskill.toml").exists());
+
+    // With the new file too, the old file is not read and a warning names both.
+    fs::write(cwd.path().join("upskill.toml"), "").unwrap();
+    common::upskill_cmd(&home)
+        .current_dir(cwd.path())
+        .args(["search", "rust", "--registry", "mine"])
+        .assert()
+        .stderr(is_match(r"warning: \S*\.upskill[/\\]config\.yaml is no longer read; move its keys to \S*upskill\.toml").unwrap())
+        .stderr(contains("registry 'mine' not found"));
+}
+
+/// `index` reads an old global YAML config file with a note, and `--quiet`
+/// hides the note (#740).
+#[test]
+fn index_reads_the_registries_of_an_old_global_yaml_config() {
+    let cwd = tempdir().expect("must create temp dir");
+    let home = cwd.path().join("home");
+    let old = home.join(".config/upskill/config.yaml");
+    fs::create_dir_all(old.parent().unwrap()).unwrap();
+    fs::write(&old, "registries:\n  - name: mine\n    source: ./missing\n").unwrap();
+
+    common::upskill_cmd(&home)
+        .current_dir(cwd.path())
+        .args(["index", "--registry", "mine"])
+        .assert()
+        .stderr(
+            is_match(
+                r"note: reading \S*upskill[/\\]config\.yaml; .* converts it to \S*upskill[/\\]config\.toml",
+            )
+            .unwrap(),
+        )
+        .stderr(contains("registry 'mine' not found").not());
+    common::upskill_cmd(&home)
+        .current_dir(cwd.path())
+        .args(["index", "--registry", "mine", "--quiet"])
+        .assert()
+        .stderr(contains("note: reading").not())
+        .stderr(contains("registry 'mine' not found").not());
+    assert!(old.exists());
+    assert!(!home.join(".config/upskill/config.toml").exists());
+}

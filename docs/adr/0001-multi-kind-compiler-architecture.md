@@ -1,6 +1,6 @@
 # Multi-kind compiler architecture — v0.2 redesign umbrella
 
-**Status**: Proposed (2026-05-01)
+**Status**: Accepted (2026-05-01)
 
 ## Context
 

@@ -1,6 +1,6 @@
 # Flat item layout — drop kind subdirectories
 
-**Status**: Proposed (2026-05-13)
+**Status**: Accepted (2026-05-13)
 
 ## Context
 

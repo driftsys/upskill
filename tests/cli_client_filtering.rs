@@ -2,7 +2,7 @@
 //!
 //! A consumer restricts which clients an install targets, either
 //! per-invocation (`--claude` / `--copilot` / `--vscode` / `--opencode`) or
-//! persistently via `clients:` in config. No selection preserves the default
+//! persistently via `clients` in config. No selection preserves the default
 //! (emit for all clients). Precedence: flag > project config > global config
 //! > default (all).
 
@@ -112,7 +112,7 @@ fn copilot_and_vscode_share_github_tree() {
     assert!(!skill_opencode(&project, "code-review").exists());
 }
 
-/// AC: a persistent project `clients:` config restricts an `add` without
+/// AC: a persistent project `clients` config restricts an `add` without
 /// flags.
 #[test]
 fn project_config_clients_restricts_without_flags() {
@@ -122,8 +122,7 @@ fn project_config_clients_restricts_without_flags() {
     let registry = tmp.path().join("registry");
     stage_skill_registry(&registry, "code-review");
     let project = stage_project(tmp.path());
-    fs::create_dir_all(project.join(".upskill")).unwrap();
-    fs::write(project.join(".upskill/config.yaml"), "clients: [claude]\n").unwrap();
+    fs::write(project.join("upskill.toml"), "clients = [\"claude\"]\n").unwrap();
 
     common::upskill_cmd(&home)
         .current_dir(&project)
@@ -145,8 +144,7 @@ fn invocation_flag_overrides_config() {
     let registry = tmp.path().join("registry");
     stage_skill_registry(&registry, "code-review");
     let project = stage_project(tmp.path());
-    fs::create_dir_all(project.join(".upskill")).unwrap();
-    fs::write(project.join(".upskill/config.yaml"), "clients: [claude]\n").unwrap();
+    fs::write(project.join("upskill.toml"), "clients = [\"claude\"]\n").unwrap();
 
     // Config says claude-only, but the flag selects opencode only.
     common::upskill_cmd(&home)
@@ -169,15 +167,14 @@ fn project_config_overrides_global_config() {
     fs::create_dir_all(home.join(".config/upskill")).unwrap();
     // Global selects all three; project narrows to claude.
     fs::write(
-        home.join(".config/upskill/config.yaml"),
-        "clients: [claude, copilot, opencode]\n",
+        home.join(".config/upskill/config.toml"),
+        "clients = [\"claude\", \"copilot\", \"opencode\"]\n",
     )
     .unwrap();
     let registry = tmp.path().join("registry");
     stage_skill_registry(&registry, "code-review");
     let project = stage_project(tmp.path());
-    fs::create_dir_all(project.join(".upskill")).unwrap();
-    fs::write(project.join(".upskill/config.yaml"), "clients: [claude]\n").unwrap();
+    fs::write(project.join("upskill.toml"), "clients = [\"claude\"]\n").unwrap();
 
     common::upskill_cmd(&home)
         .current_dir(&project)
@@ -347,8 +344,7 @@ fn global_install_ignores_project_config() {
     stage_skill_registry(&registry, "code-review");
     // cwd is a project whose config narrows to claude...
     let project = stage_project(tmp.path());
-    fs::create_dir_all(project.join(".upskill")).unwrap();
-    fs::write(project.join(".upskill/config.yaml"), "clients: [claude]\n").unwrap();
+    fs::write(project.join("upskill.toml"), "clients = [\"claude\"]\n").unwrap();
 
     // ...but --global targets $HOME and must not read that project config.
     common::upskill_cmd(&home)
@@ -493,4 +489,428 @@ fn codex_and_claude_audience_writes_only_claude_file() {
 
     assert!(!skill_claude(&other, "mixed").exists());
     assert!(!skill_opencode(&other, "mixed").exists());
+}
+
+/// AC: `clients` in the project manifest `upskill.toml` restricts an `add`.
+#[test]
+fn clients_from_upskill_toml_restrict_add() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    let registry = tmp.path().join("registry");
+    stage_skill_registry(&registry, "code-review");
+    let project = stage_project(tmp.path());
+    fs::write(project.join("upskill.toml"), "clients = [\"claude\"]\n").unwrap();
+
+    common::upskill_cmd(&home)
+        .current_dir(&project)
+        .args(["add", registry.to_str().unwrap()])
+        .assert()
+        .success();
+
+    assert!(skill_claude(&project, "code-review").exists());
+    assert!(!skill_copilot(&project, "code-review").exists());
+}
+
+/// AC: `add` converts `.upskill/config.yaml` to `upskill.toml`, deletes the
+/// YAML file, and applies the migrated selection in the same run.
+#[test]
+fn add_migrates_project_yaml_config() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    let registry = tmp.path().join("registry");
+    stage_skill_registry(&registry, "code-review");
+    let project = stage_project(tmp.path());
+    fs::create_dir_all(project.join(".upskill")).unwrap();
+    fs::write(
+        project.join(".upskill/config.yaml"),
+        "clients: [claude]\nregistries:\n  - name: team\n    source: https://git.example.com/team/skills\n",
+    )
+    .unwrap();
+
+    common::upskill_cmd(&home)
+        .current_dir(&project)
+        .args(["add", registry.to_str().unwrap()])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains(
+            "migrated .upskill/config.yaml to upskill.toml",
+        ));
+
+    let manifest = fs::read_to_string(project.join("upskill.toml")).unwrap();
+    assert!(manifest.contains("clients = [\"claude\"]"), "{manifest}");
+    assert!(manifest.contains("name = \"team\""), "{manifest}");
+    assert!(manifest.contains("https://git.example.com/team/skills"));
+    assert!(!project.join(".upskill/config.yaml").exists());
+    assert!(
+        !project.join(".upskill").exists(),
+        "an empty .upskill directory is removed"
+    );
+    assert!(skill_claude(&project, "code-review").exists());
+    assert!(!skill_copilot(&project, "code-review").exists());
+}
+
+/// AC: `update --global` converts the global `config.yaml` to `config.toml`.
+#[test]
+fn update_migrates_global_yaml_config() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    fs::create_dir_all(home.join(".config/upskill")).unwrap();
+    fs::write(
+        home.join(".config/upskill/config.yaml"),
+        "clients: [opencode]\n",
+    )
+    .unwrap();
+    let project = stage_project(tmp.path());
+
+    common::upskill_cmd(&home)
+        .current_dir(&project)
+        .args(["update", "--global"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains(
+            "migrated ~/.config/upskill/config.yaml to ~/.config/upskill/config.toml",
+        ));
+
+    let migrated = fs::read_to_string(home.join(".config/upskill/config.toml")).unwrap();
+    assert!(migrated.contains("clients = [\"opencode\"]"), "{migrated}");
+    assert!(!home.join(".config/upskill/config.yaml").exists());
+}
+
+/// AC: when both files exist, nothing is merged or deleted, a warning is
+/// printed, and the manifest applies.
+#[test]
+fn both_configs_present_warns_and_keeps_both() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    let registry = tmp.path().join("registry");
+    stage_skill_registry(&registry, "code-review");
+    let project = stage_project(tmp.path());
+    fs::create_dir_all(project.join(".upskill")).unwrap();
+    fs::write(project.join(".upskill/config.yaml"), "clients: [copilot]\n").unwrap();
+    fs::write(project.join("upskill.toml"), "clients = [\"claude\"]\n").unwrap();
+
+    common::upskill_cmd(&home)
+        .current_dir(&project)
+        .args(["add", registry.to_str().unwrap()])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains(
+            "warning: .upskill/config.yaml is no longer read; move its keys to upskill.toml",
+        ));
+
+    assert_eq!(
+        fs::read_to_string(project.join(".upskill/config.yaml")).unwrap(),
+        "clients: [copilot]\n"
+    );
+    assert_eq!(
+        fs::read_to_string(project.join("upskill.toml")).unwrap(),
+        "clients = [\"claude\"]\n"
+    );
+    assert!(skill_claude(&project, "code-review").exists());
+    assert!(!skill_copilot(&project, "code-review").exists());
+}
+
+/// AC: a YAML config file that cannot be parsed stops the migration with
+/// exit 1, names the file, and is kept.
+#[test]
+fn malformed_yaml_config_fails_migration() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    let registry = tmp.path().join("registry");
+    stage_skill_registry(&registry, "code-review");
+    let project = stage_project(tmp.path());
+    fs::create_dir_all(project.join(".upskill")).unwrap();
+    fs::write(project.join(".upskill/config.yaml"), "clients: [").unwrap();
+
+    common::upskill_cmd(&home)
+        .current_dir(&project)
+        .args(["add", registry.to_str().unwrap()])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains(".upskill/config.yaml"));
+
+    assert!(project.join(".upskill/config.yaml").exists());
+    assert!(!project.join("upskill.toml").exists());
+}
+
+/// AC: a malformed `upskill.toml` stops `add` with exit 1, names the file,
+/// and generates nothing.
+#[test]
+fn malformed_upskill_toml_fails_add() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    let registry = tmp.path().join("registry");
+    stage_skill_registry(&registry, "code-review");
+    let project = stage_project(tmp.path());
+    fs::write(project.join("upskill.toml"), "clients = [").unwrap();
+
+    common::upskill_cmd(&home)
+        .current_dir(&project)
+        .args(["add", registry.to_str().unwrap()])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("upskill.toml"));
+
+    assert!(!skill_claude(&project, "code-review").exists());
+    assert!(!skill_copilot(&project, "code-review").exists());
+    assert!(!project.join(".upskill-lock.json").exists());
+}
+
+/// AC: a malformed `upskill.toml` stops `update` with exit 1 and names the
+/// file.
+#[test]
+fn malformed_upskill_toml_fails_update() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    let project = stage_project(tmp.path());
+    fs::write(project.join("upskill.toml"), "clients = [").unwrap();
+
+    common::upskill_cmd(&home)
+        .current_dir(&project)
+        .args(["update"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("upskill.toml"));
+}
+
+/// AC: a malformed global `config.toml` stops `update`, `search` and `index`
+/// with exit 1 and names the file.
+#[test]
+fn malformed_global_config_toml_fails_update_search_and_index() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    fs::create_dir_all(home.join(".config/upskill")).unwrap();
+    fs::write(home.join(".config/upskill/config.toml"), "clients = [").unwrap();
+    let project = stage_project(tmp.path());
+
+    for args in [vec!["update"], vec!["search", "rust"], vec!["index"]] {
+        common::upskill_cmd(&home)
+            .current_dir(&project)
+            .args(&args)
+            .assert()
+            .code(1)
+            .stderr(predicate::str::contains("config.toml"));
+    }
+}
+
+/// AC: `doctor` lists an old YAML config file that still exists and keeps its
+/// exit code.
+#[test]
+fn doctor_lists_leftover_yaml_config() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    let project = stage_project(tmp.path());
+    fs::create_dir_all(project.join(".upskill")).unwrap();
+    fs::write(project.join(".upskill/config.yaml"), "clients: [claude]\n").unwrap();
+
+    common::upskill_cmd(&home)
+        .current_dir(&project)
+        .args(["doctor", "--project"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            ".upskill/config.yaml is no longer read",
+        ));
+    assert!(project.join(".upskill/config.yaml").exists());
+}
+
+/// AC: `update --dry-run` migrates nothing, says what it would do, and
+/// previews with the old file's `clients`.
+#[test]
+fn update_dry_run_does_not_migrate() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    let project = stage_project(tmp.path());
+    fs::create_dir_all(project.join(".upskill")).unwrap();
+    fs::write(project.join(".upskill/config.yaml"), "clients: [claude]\n").unwrap();
+
+    common::upskill_cmd(&home)
+        .current_dir(&project)
+        .args(["update", "--dry-run"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains(
+            "would migrate .upskill/config.yaml to upskill.toml",
+        ));
+
+    assert!(project.join(".upskill/config.yaml").exists());
+    assert!(!project.join("upskill.toml").exists());
+}
+
+/// AC: `clients` in `upskill.toml` selects the clients of `update`, which
+/// moves an install recorded for another client.
+#[test]
+fn clients_from_upskill_toml_restrict_update() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    let registry = tmp.path().join("registry");
+    stage_skill_registry(&registry, "code-review");
+    let project = stage_project(tmp.path());
+
+    common::upskill_cmd(&home)
+        .current_dir(&project)
+        .args(["add", registry.to_str().unwrap(), "--claude"])
+        .assert()
+        .success();
+    assert!(skill_claude(&project, "code-review").exists());
+    fs::write(project.join("upskill.toml"), "clients = [\"copilot\"]\n").unwrap();
+
+    common::upskill_cmd(&home)
+        .current_dir(&project)
+        .args(["update", "--yes"])
+        .assert()
+        .success();
+
+    assert!(skill_copilot(&project, "code-review").exists());
+    assert!(!skill_claude(&project, "code-review").exists());
+}
+
+/// AC: `update --dry-run` previews with the `clients` of the old YAML file
+/// that a real run would migrate. An install for Copilot only, and a YAML
+/// file that selects Claude, make the preview show an update.
+#[test]
+fn update_dry_run_previews_with_the_clients_of_the_yaml_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    let registry = tmp.path().join("registry");
+    stage_skill_registry(&registry, "code-review");
+    let project = stage_project(tmp.path());
+
+    common::upskill_cmd(&home)
+        .current_dir(&project)
+        .args(["add", registry.to_str().unwrap(), "--copilot"])
+        .assert()
+        .success();
+    fs::create_dir_all(project.join(".upskill")).unwrap();
+    fs::write(project.join(".upskill/config.yaml"), "clients: [claude]\n").unwrap();
+
+    common::upskill_cmd(&home)
+        .current_dir(&project)
+        .args(["update", "--dry-run"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("update   skill code-review"));
+
+    assert!(project.join(".upskill/config.yaml").exists());
+    assert!(!project.join("upskill.toml").exists());
+    assert!(skill_copilot(&project, "code-review").exists());
+    assert!(!skill_claude(&project, "code-review").exists());
+}
+
+/// AC: an unknown value in `clients` is ignored and the known values keep
+/// their meaning, in `upskill.toml` and in the global `config.toml`.
+#[test]
+fn unknown_client_values_are_ignored_and_known_ones_apply() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    let registry = tmp.path().join("registry");
+    stage_skill_registry(&registry, "code-review");
+    let project = stage_project(tmp.path());
+    fs::write(
+        project.join("upskill.toml"),
+        "clients = [\"claude\", \"codex\"]\n",
+    )
+    .unwrap();
+
+    common::upskill_cmd(&home)
+        .current_dir(&project)
+        .args(["add", registry.to_str().unwrap()])
+        .assert()
+        .success();
+    assert!(skill_claude(&project, "code-review").exists());
+    assert!(!skill_copilot(&project, "code-review").exists());
+
+    let other = stage_project(&tmp.path().join("second"));
+    fs::create_dir_all(home.join(".config/upskill")).unwrap();
+    fs::write(
+        home.join(".config/upskill/config.toml"),
+        "clients = [\"codex\", \"copilot\"]\n",
+    )
+    .unwrap();
+    common::upskill_cmd(&home)
+        .current_dir(&other)
+        .args(["add", registry.to_str().unwrap()])
+        .assert()
+        .success();
+    assert!(skill_copilot(&other, "code-review").exists());
+    assert!(!skill_claude(&other, "code-review").exists());
+}
+
+/// AC: a `clients` list with no known value behaves as `clients = []`: the
+/// built-in default selects every client.
+#[test]
+fn only_unknown_client_values_select_the_default() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    let registry = tmp.path().join("registry");
+    stage_skill_registry(&registry, "code-review");
+    let project = stage_project(tmp.path());
+    fs::write(project.join("upskill.toml"), "clients = [\"codex\"]\n").unwrap();
+
+    common::upskill_cmd(&home)
+        .current_dir(&project)
+        .args(["add", registry.to_str().unwrap()])
+        .assert()
+        .success();
+
+    assert!(skill_claude(&project, "code-review").exists());
+    assert!(skill_copilot(&project, "code-review").exists());
+    assert!(skill_opencode(&project, "code-review").exists());
+}
+
+/// AC: a project `clients` list with no known value yields to the global
+/// `config.toml` list.
+#[test]
+fn only_unknown_project_clients_yield_to_the_global_list() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    fs::create_dir_all(home.join(".config/upskill")).unwrap();
+    fs::write(
+        home.join(".config/upskill/config.toml"),
+        "clients = [\"copilot\"]\n",
+    )
+    .unwrap();
+    let registry = tmp.path().join("registry");
+    stage_skill_registry(&registry, "code-review");
+    let project = stage_project(tmp.path());
+    fs::write(project.join("upskill.toml"), "clients = [\"codex\"]\n").unwrap();
+
+    common::upskill_cmd(&home)
+        .current_dir(&project)
+        .args(["add", registry.to_str().unwrap()])
+        .assert()
+        .success();
+
+    assert!(skill_copilot(&project, "code-review").exists());
+    assert!(!skill_claude(&project, "code-review").exists());
+    assert!(!skill_opencode(&project, "code-review").exists());
+}
+
+/// AC: a `clients` value that is not a string is still an error.
+#[test]
+fn non_string_client_value_fails() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    let project = stage_project(tmp.path());
+    fs::write(project.join("upskill.toml"), "clients = [1]\n").unwrap();
+
+    common::upskill_cmd(&home)
+        .current_dir(&project)
+        .args(["update"])
+        .assert()
+        .code(1)
+        .stderr(predicate::str::contains("upskill.toml"));
 }

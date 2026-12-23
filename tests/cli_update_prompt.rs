@@ -228,6 +228,123 @@ fn interrupt_at_the_question_exits_130_and_changes_nothing() {
 }
 
 #[test]
+fn interrupt_at_the_question_removes_the_temporary_clone() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let project = tmp.path().join("project");
+    let upstream = tmp.path().join("upstream");
+    let clone_dir = tmp.path().join("temp-clones");
+    for dir in [&home, &project.join(".git"), &upstream, &clone_dir] {
+        fs::create_dir_all(dir).unwrap();
+    }
+
+    let git_config = home.join("gitconfig");
+    let remote = "https://example.invalid/team/skills";
+    fs::write(
+        &git_config,
+        format!(
+            "[url \"file://{}\"]\n\tinsteadOf = {remote}.git\n",
+            upstream.display()
+        ),
+    )
+    .unwrap();
+    let env = [
+        ("GIT_CONFIG_GLOBAL", git_config.display().to_string()),
+        ("GIT_CONFIG_NOSYSTEM", "1".to_string()),
+        ("GIT_ALLOW_PROTOCOL", "file".to_string()),
+        ("TMPDIR", clone_dir.display().to_string()),
+        ("UPSKILL_NO_UPDATE_CHECK", "1".to_string()),
+    ];
+    let git = |args: &[&str]| {
+        let output = std::process::Command::new("git")
+            .current_dir(&upstream)
+            .envs(env.iter().map(|(key, value)| (*key, value)))
+            .args(["-c", "user.name=Test", "-c", "user.email=test@example.com"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    git(&["init", "-q", "--initial-branch=main"]);
+    write_skill(&upstream, "skills", "one", "One.");
+    git(&["add", "."]);
+    git(&["commit", "-qm", "Initial skill"]);
+    let mut add = common::upskill_cmd(&home);
+    for (key, value) in &env {
+        add.env(key, value);
+    }
+    add.current_dir(&project)
+        .args(["add", remote, "--project", "--claude"])
+        .assert()
+        .success();
+    change_source(&upstream, "skills", "one");
+    git(&["commit", "-qam", "Change skill"]);
+    assert_eq!(fs::read_dir(&clone_dir).unwrap().count(), 0);
+
+    let result = common::update_in_terminal_interrupted_with_env(
+        &project,
+        &home,
+        &["--project"],
+        QUESTION,
+        &env,
+    );
+
+    assert_eq!(result["returncode"], 130, "{result}");
+    assert!(stdout(&result).contains(QUESTION), "{result}");
+    // The handler exited at the question; the run did not unwind normally.
+    assert!(!stdout(&result).contains("cleaning up"), "{result}");
+    let remaining: Vec<_> = fs::read_dir(&clone_dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert!(remaining.is_empty(), "temporary clones left: {remaining:?}");
+}
+
+#[test]
+fn terminal_update_reports_an_unreachable_source_once_before_the_question() {
+    let (tmp, home) = two_sources(&["--claude"]);
+    let unreachable = label(tmp.path(), "two");
+    fs::remove_dir_all(tmp.path().join("b")).unwrap();
+    change_source(tmp.path(), "a", "one");
+
+    let result = common::update_in_terminal_merged(tmp.path(), &home, &["--project"], "y\n");
+
+    assert_eq!(result["returncode"], 1, "{result}");
+    let output = stdout(&result);
+    let skip = format!("source `{unreachable}` could not be fetched and was skipped");
+    assert_eq!(output.matches(&skip).count(), 1, "{output}");
+    assert!(
+        output.find(&skip).unwrap() < output.find(QUESTION).expect("missing question"),
+        "{output}"
+    );
+}
+
+/// The skip line is printed once also when a later source fails: the error
+/// path does not print it again (#730).
+#[test]
+fn terminal_update_that_fails_after_a_skip_prints_the_skip_line_once() {
+    let (tmp, home) = two_sources(&["--claude"]);
+    let unreachable = label(tmp.path(), "two");
+    fs::remove_dir_all(tmp.path().join("b")).unwrap();
+    // Source `a` still exists but holds no item, so it fails later.
+    fs::remove_dir_all(tmp.path().join("a")).unwrap();
+    fs::create_dir_all(tmp.path().join("a")).unwrap();
+
+    let result = common::update_in_terminal_merged(tmp.path(), &home, &["--project"], "y\n");
+
+    assert_eq!(result["returncode"], 1, "{result}");
+    let output = stdout(&result);
+    let skip = format!("source `{unreachable}` could not be fetched and was skipped");
+    assert_eq!(output.matches(&skip).count(), 1, "{output}");
+    let error = output.find("resolved to no items").expect("missing error");
+    assert!(output.find(&skip).unwrap() < error, "{output}");
+}
+
+#[test]
 fn a_source_without_a_change_asks_nothing() {
     let (tmp, home) = two_sources(&["--claude"]);
     change_source(tmp.path(), "b", "two");
@@ -313,10 +430,12 @@ fn a_narrowed_selection_lists_the_deletion_and_asks() {
         "{result}"
     );
     assert!(
-        out.contains(
+        out.contains(&format!(
             "\nUpdated 0 of 2 item(s) from 2 of 2 source(s).\n\
-             Changed 2 file(s) written or deleted\n"
-        ),
+             Changed 2 file(s) written or deleted\n  {}\n  {}\n",
+            copilot_skill(Path::new(""), "one").display(),
+            copilot_skill(Path::new(""), "two").display()
+        )),
         "{result}"
     );
 }
@@ -597,13 +716,14 @@ fn every_source_up_to_date_prints_nothing_to_do() {
 }
 
 #[test]
-fn a_run_that_only_adopts_does_not_print_nothing_to_do() {
+fn a_run_that_only_adopts_has_no_closing_summary() {
     let (tmp, home) = two_sources(&["--claude"]);
     downgrade_to_schema_1(tmp.path());
     let result = common::update_in_terminal(tmp.path(), &home, &["--project"], "");
     assert_eq!(result["returncode"], 0, "{result}");
     assert!(stderr(&result).contains("note: adopted"), "{result}");
     assert!(!stdout(&result).contains("nothing to do"), "{result}");
+    assert!(!stdout(&result).contains("Updated 0"), "{result}");
     assert!(!stderr(&result).contains("Apply"), "{result}");
     assert_eq!(lockfile(tmp.path())["schema"], 3);
 }

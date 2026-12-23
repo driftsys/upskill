@@ -23,8 +23,11 @@ use super::discovery::{
 use super::hash::hash_item_dir;
 use super::output::{SourceItem, is_dir_backed, output_path, resource_base_path};
 use super::plan::{PlanNames, PlannedFile, PlannedItem};
-use super::{ALL_CLIENTS, InstallReport, InstalledItem, ItemKind, McpResult, PluginResult};
+use super::{
+    ALL_CLIENTS, InstallReport, InstalledItem, ItemKind, McpResult, PluginResult, TemporaryClone,
+};
 use crate::generate::{self, Client};
+use crate::lockfile::LockedItem;
 use crate::model::{Agent, Audience, RequireRef, Rule, Skill};
 use crate::parse::frontmatter;
 use crate::scope::Scope;
@@ -52,14 +55,14 @@ pub fn install_from_local_path(
     target: &Path,
     filter: Option<&crate::bundle::ResolvedItems>,
 ) -> Result<InstallReport> {
-    let report = install_from_local_path_selective(
+    let mut report = install_from_local_path_selective(
         source,
         filter,
         &ClientSelection::all(),
         &PlanNames::default(),
         Scope::Project,
     )?;
-    super::apply::apply_plan(
+    let outcome = super::apply::apply_plan(
         target,
         &mut crate::lockfile::Lockfile::new(),
         &report.planned,
@@ -67,7 +70,47 @@ pub fn install_from_local_path(
         None,
         false,
     )?;
+    report.written_files = outcome.written_files;
     Ok(report)
+}
+
+/// Plan one schema-1 item in the project layout. Resolve its source directory
+/// first, since another item with the same name can have different resources.
+pub(super) fn plan_item_for_adoption(
+    source: &Path,
+    item: &LockedItem,
+) -> Result<Option<PlannedItem>> {
+    let name = item.source_name.as_ref().unwrap_or(&item.name);
+    let entrypoint = item.kind.entrypoint_filename();
+    let mut candidates = iter_item_dirs(source)?.into_iter().filter(|(folder, dir)| {
+        if item.group.as_ref().is_some_and(|group| group != folder) {
+            return false;
+        }
+        let entry = dir.join(entrypoint);
+        entry.is_file() && probe_effective_name(&entry, item.kind, folder) == *name
+    });
+    let Some(candidate) = candidates.next() else {
+        return Ok(None);
+    };
+    if candidates.next().is_some() {
+        return Ok(None);
+    }
+
+    let mut names = PlanNames::default();
+    if name != &item.name {
+        names.aliases.insert(name.clone(), item.name.clone());
+    }
+    let mut report = InstallReport::default();
+    plan_item_dirs(
+        item.kind,
+        [candidate],
+        &mut report,
+        None,
+        &ClientSelection::all(),
+        &names,
+        Scope::Project,
+    )?;
+    Ok(report.planned.pop().filter(|plan| plan.name == item.name))
 }
 
 /// Plans [`install_from_local_path`] with an explicit consumer-side client
@@ -368,7 +411,7 @@ pub(super) struct DependencyClosure {
     /// a `PreparedInstall` keeps the closure until its `commit` returns or
     /// it is dropped.
     #[allow(dead_code)]
-    pub guards: Vec<tempfile::TempDir>,
+    pub guards: Vec<TemporaryClone>,
 }
 
 impl DependencyClosure {
@@ -525,7 +568,7 @@ struct Resolver {
     /// Canonical label -> fetched-and-indexed source.
     sources: BTreeMap<String, FetchedItemSource>,
     /// Tempdir guards for cross-source clones (drained into the closure).
-    guards: Vec<tempfile::TempDir>,
+    guards: Vec<TemporaryClone>,
     /// Fully-resolved identities (dedup).
     resolved: BTreeSet<(ItemKind, String)>,
     /// The label each identity resolved under — second visit under a
@@ -818,7 +861,7 @@ fn discover_bundles(root: &Path) -> Result<BTreeMap<String, crate::model::Bundle
 /// walks bundle `requires` edges and accumulates per-source item sets.
 struct BundleResolver {
     sources: BTreeMap<String, FetchedBundleSource>,
-    guards: Vec<tempfile::TempDir>,
+    guards: Vec<TemporaryClone>,
     /// Bundles fully resolved (dedup), keyed `(label, bundle-name)`.
     resolved: BTreeSet<(String, String)>,
     /// The label each bundle name resolved under; a second visit under a
@@ -1140,23 +1183,41 @@ pub(super) fn resolve_bundle_request(
 // ---------------------------------------------------------------------------
 
 /// Iterate all resolved bundles, attempt to install each declared plugin for
-/// its target client(s), and return structured results. Follows the
-/// warn-skip policy: if a client CLI is not on PATH, records
-/// `PluginOutcome::CliNotFound` but does not fail the overall install.
+/// each of its client(s) that `selection_for(<bundle name>)` selects (#743),
+/// and return
+/// structured results. Follows the warn-skip policy: if a client CLI is not
+/// on PATH, records `PluginOutcome::CliNotFound` but does not fail the
+/// overall install.
 pub(super) fn install_plugins_from_bundles(
     bundles: &[crate::model::Bundle],
     scope: crate::plugin::PluginScope,
     target: &Path,
+    selection_for: &dyn Fn(&str) -> ClientSelection,
 ) -> Vec<PluginResult> {
     use crate::model::bundle::{
         ClaudePluginDescriptor, CopilotPluginDescriptor, OpencodePluginDescriptor,
         VscodePluginDescriptor,
     };
+    use crate::select::SelectedClient;
 
     let mut results = Vec::new();
 
     for bundle in bundles {
+        let selection = selection_for(&bundle.name);
         for (plugin_name, entry) in &bundle.plugins {
+            let mut entry = entry.clone();
+            if !selection.selects(SelectedClient::Claude) {
+                entry.claude = None;
+            }
+            if !selection.selects(SelectedClient::Copilot) {
+                entry.copilot = None;
+            }
+            if !selection.selects(SelectedClient::VsCode) {
+                entry.vscode = None;
+            }
+            if !selection.selects(SelectedClient::OpenCode) {
+                entry.opencode = None;
+            }
             // Claude
             if let Some(claude) = &entry.claude {
                 match claude {
@@ -1506,8 +1567,28 @@ fn install_items_of_kind(
     if !names.takes(kind) {
         return Ok(());
     }
+    plan_item_dirs(
+        kind,
+        iter_item_dirs(source)?,
+        report,
+        filter,
+        selection,
+        names,
+        scope,
+    )
+}
+
+fn plan_item_dirs(
+    kind: ItemKind,
+    dirs: impl IntoIterator<Item = (String, PathBuf)>,
+    report: &mut InstallReport,
+    filter: Option<&crate::bundle::ResolvedItems>,
+    selection: &ClientSelection,
+    names: &PlanNames,
+    scope: Scope,
+) -> Result<()> {
     let entrypoint = kind.entrypoint_filename();
-    for (folder, dir) in iter_item_dirs(source)? {
+    for (folder, dir) in dirs {
         let entry_path = dir.join(entrypoint);
         if !entry_path.exists() {
             continue;
@@ -1824,8 +1905,8 @@ mod tests {
 
     #[test]
     fn merge_keeps_the_fetch_guards_of_both_closures() {
-        let first = tempfile::tempdir().unwrap();
-        let second = tempfile::tempdir().unwrap();
+        let first = TemporaryClone::new().unwrap();
+        let second = TemporaryClone::new().unwrap();
         let paths = [first.path().to_path_buf(), second.path().to_path_buf()];
         let mut closure = DependencyClosure {
             guards: vec![first],

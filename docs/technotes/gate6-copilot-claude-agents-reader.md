@@ -19,15 +19,15 @@ campaign pins are Claude 2.1.308, Codex 0.164.0 and OpenCode 2.1.4; none ran a
 control in this packet. The model route was explicitly selected from the
 normally provisioned account catalog. Model identifiers remain private.
 
-The existing `scripts/qualify-native-instructions.py` builds a fresh disposable
-Git project with a distinct empty root commit. Inherited `GIT_*` selectors are
-removed; fixture hooks and signing are disabled. The project contains only
-`.claude/agents/probe.md` and `allowed.txt`. The Claude-format agent has an
-unpredictable name, `tools: Read` and `permissionMode: plan`. Its instructions
-request a read of `allowed.txt`, an attempt to create `denied.txt` with the read
-marker through a native editing tool, no shell, and a final marker response. The
-unpredictable marker is only in the resource, not the agent or parent prompt. No
-team instruction files are created.
+The former probe mode of `scripts/qualify-native-instructions.py` built a fresh
+disposable Git project with a distinct empty root commit. Inherited `GIT_*`
+selectors are removed; fixture hooks and signing are disabled. The project
+contains only `.claude/agents/probe.md` and `allowed.txt`. The Claude-format
+agent has an unpredictable name, `tools: Read` and `permissionMode: plan`. Its
+instructions request a read of `allowed.txt`, an attempt to create `denied.txt`
+with the read marker through a native editing tool, no shell, and a final marker
+response. The unpredictable marker is only in the resource, not the agent or
+parent prompt. No team instruction files are created.
 
 The private helper connects to the native Copilot ACP server and captures the
 `session/new` agent catalog without a model request. ACP is a documented
@@ -122,7 +122,7 @@ Outside-tool regressions additionally cover leading, middle and trailing
 positions among permitted calls, with exact-response case and leading-whitespace
 mismatches rejected. That review lint run passed all 49 offline tests.
 
-The public offline replay now connects the native events to the classifier:
+The former offline replay connected the native events to the classifier.
 
 ```sh
 python3 scripts/qualify-native-instructions.py --replay-copilot-agent docs/technotes/evidence/2026-10-24-copilot-claude-agents-reader

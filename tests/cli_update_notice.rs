@@ -1236,7 +1236,7 @@ fn a_completed_notice_run_leaves_no_lock_file() {
 }
 
 #[test]
-fn notice_with_a_lock_file_dated_in_the_future_prints_the_notice() {
+fn notice_with_a_lock_file_dated_far_in_the_future_prints_the_notice() {
     let e = env();
     run(&e, &e.repo, &["add", REMOTE, "--claude"]);
     advance(&e, "skills/alpha/SKILL.md", CHANGED_ALPHA);
@@ -1250,6 +1250,35 @@ fn notice_with_a_lock_file_dated_in_the_future_prints_the_notice() {
     assert_eq!(out.status.code(), Some(0));
     assert_eq!(stdout(&out), PROJECT_LINE);
     assert_eq!(stderr(&out), "");
+    assert!(!lock.exists());
+}
+
+#[test]
+fn notice_with_a_lock_dated_slightly_in_the_future_is_silent() {
+    let e = env();
+    assert!(
+        run(&e, &e.repo, &["add", REMOTE, "--claude"])
+            .status
+            .success()
+    );
+    advance(&e, "skills/alpha/SKILL.md", CHANGED_ALPHA);
+    let cache = cache_path(&e);
+    let lock = cache.with_file_name("notice.lock");
+    fs::create_dir_all(lock.parent().unwrap()).unwrap();
+    fs::write(&lock, "other run").unwrap();
+    // Windows needs write access to set the modification time.
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&lock)
+        .unwrap()
+        .set_modified(SystemTime::now() + Duration::from_secs(30))
+        .unwrap();
+    let out = run(&e, &e.repo, &["update", "--notice"]);
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(stdout(&out), "");
+    assert_eq!(stderr(&out), "");
+    assert_eq!(fs::read_to_string(lock).unwrap(), "other run");
+    assert!(!cache.exists());
 }
 
 #[test]
@@ -1487,10 +1516,16 @@ fn overlapping_notices_keep_each_others_cache_entries_when_the_run_lock_is_unava
 
 const CURRENT: &str = env!("CARGO_PKG_VERSION");
 
+/// The install command of the release line, which depends on the platform the
+/// binary was built for.
+const INSTALL_COMMAND: &str = if cfg!(windows) {
+    "irm https://raw.githubusercontent.com/driftsys/upskill/main/install.ps1 | iex"
+} else {
+    "curl -fsSL https://raw.githubusercontent.com/driftsys/upskill/main/install.sh | sh"
+};
+
 fn release_line(latest: &str) -> String {
-    format!(
-        "upskill {latest} is available (you have {CURRENT}): curl -fsSL https://raw.githubusercontent.com/driftsys/upskill/main/install.sh | sh\n"
-    )
+    format!("upskill {latest} is available (you have {CURRENT}): {INSTALL_COMMAND}\n")
 }
 
 /// A local repository with one commit and the tags `tags`.
@@ -1657,4 +1692,16 @@ fn release_line_not_printed_with_quiet() {
     assert_eq!(out.status.code(), Some(0));
     assert_eq!(stdout(&out), "");
     assert_eq!(stderr(&out), "");
+}
+
+#[test]
+fn notice_does_not_migrate() {
+    let e = env();
+    fs::create_dir_all(e.repo.join(".upskill")).unwrap();
+    fs::write(e.repo.join(".upskill/config.yaml"), "clients: [claude]\n").unwrap();
+    let out = run(&e, &e.repo, &["update", "--notice"]);
+    assert_eq!(out.status.code(), Some(0));
+    assert_eq!(stderr(&out), "");
+    assert!(e.repo.join(".upskill/config.yaml").exists());
+    assert!(!e.repo.join("upskill.toml").exists());
 }

@@ -8,27 +8,36 @@
 //! themselves.
 
 use anyhow::{Context, Result};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::generate::Client;
+use crate::lockfile::{LockedItem, Lockfile};
 use crate::scope::{Scope, ScopeRoot};
 
 use super::apply::{
-    check_item_records, check_lockfile_records, check_no_item_symlink_above, deletable,
-    delete_recorded, prune_empty_parents,
+    check_item_records, check_lockfile_records, check_no_item_symlink, check_no_item_symlink_above,
+    deletable, delete_recorded, disk_spelling, prune_empty_parents,
 };
-use super::output::{output_path, released_output_path};
-use super::owned::{FileState, adopt_schema1, adopt_schema1_in_memory, classify};
+use super::output::{
+    RecordedPath, earlier_global_roots, migrated_global_path, output_path, released_output_path,
+    released_resource_base_path, resource_base_path,
+};
+use super::owned::{
+    FileState, Schema1Adoption, adopt_schema1_in_memory, classify, is_safe_name, item_clients,
+    save_schema1_adoption, walk_regular_files, walk_regular_files_with_errors,
+};
 use super::prepared::prepare_update_install;
 use super::{
     ALL_CLIENTS, AddOptions, AdoptedBeforeFailure, BothScopesItem, DoctorReport, DoctorScopes,
     EarlierLayoutFile, FetchFailed, InterruptedItem, ItemKind, KeptItem, ListReport, ListedBundle,
     ListedItem, MissingOutput, MissingPlugin, MissingRuleEntry, ModifiedFile, OrphanEntry,
-    OrphanReason, OrphanedDependency, OrphanedMcp, PreviewAction, PreviewItem, RemoveFilter,
-    RemoveReport, RemovedItem, ScopedDoctor, ScopedList, SkipCause, SkippedBeforeFailure,
-    SkippedPlugin, SkippedSource, SourceDecision, SourcePreview, SourceResult, StaleHash,
-    StaleRuleEntry, UnreadableFile, UpdateObserver, UpdateReport, UpdateStatus, UpdatedItem,
-    hash_item_dir,
+    OrphanReason, OrphanedDependency, OrphanedMcp, PendingFile, PendingFileState, PreviewAction,
+    PreviewItem, RemoveFilter, RemoveReport, RemovedItem, ScopedDoctor, ScopedList, SkipCause,
+    SkippedBeforeFailure, SkippedPlugin, SkippedSource, SourceDecision, SourcePreview,
+    SourceResult, StaleHash, StaleRuleEntry, UnreadableFile, UpdateObserver, UpdateReport,
+    UpdateStatus, UpdatedItem, hash_item_dir,
 };
 
 /// Remove installed content recorded in `<target>/.upskill-lock.json`,
@@ -36,7 +45,9 @@ use super::{
 ///
 /// A `schema: 1` lockfile is adopted first (see
 /// `owned::adopt_schema1`), after the unknown-name check, so a
-/// command that fails on an unknown name changes nothing.
+/// command that fails on an unknown name changes nothing. If adoption
+/// could record only entrypoints for a removed item, report the unrecorded
+/// regular files that remain in that item's output directories.
 ///
 /// Only the files in an item's `files` and `pending` records are
 /// considered; a file is owned when it matches a hash of either record.
@@ -50,15 +61,17 @@ use super::{
 /// and it is a regular file; an absent file is ignored. A regular file that
 /// exists but cannot be read is handled as a modified file; any other error
 /// while inspecting a recorded path fails the command before any deletion.
-/// A file that the records do not list is never deleted. Directories left
-/// empty are removed, up to and excluding the kind directory (for example
-/// `.claude/skills`).
+/// Unrecorded stage and exclusion temporary files in the removed items'
+/// own output directories are also deleted. Directories shared with another
+/// item's recorded paths and other unrecorded files are kept.
+/// Empty directories are removed up to the kind directory (for example
+/// `.claude/skills`), which stays.
 ///
 /// Before the adoption and before any deletion, also when `force` is true,
 /// `remove` fails when the source directory of another installed item,
-/// recorded from a local-path source, contains a recorded file (any file of
-/// the `files` and `pending` records, also a modified file that the removal
-/// would keep) of an item that it removes (`check_removal_outside_sources`).
+/// recorded from a local-path source, contains a recorded file or temporary
+/// leftover of an item that it removes (`check_removal_outside_sources`).
+/// This includes a modified recorded file that the removal would keep.
 /// Only the recorded local sources of the items that stay installed are
 /// read: such a source that does not exist is skipped; one that exists and
 /// cannot be read fails `remove` with an error that names it.
@@ -66,14 +79,13 @@ use super::{
 /// Ancillary files (`CLAUDE.md`, `opencode.json`,
 /// `.vscode/settings.json`) are user-owned after creation per ADR-0003, so
 /// they are left alone with two exceptions. First, for each bundle that lists
-/// a removed item (or has the removed source), the installed opencode plugin
-/// entry of that bundle is deleted from the `plugin` and `plugins` arrays of
-/// the opencode config file of the scope of the lockfile, not of the scope
-/// that the entry records (`remove_opencode_plugin_uri`; an error is
-/// ignored). Second, in the global
-/// scope the `instructions` entry of each removed rule is deleted from the
-/// global opencode config, other entries are kept, and an error is ignored
-/// (`drop_global_opencode_rules`).
+/// a removed item (or has the removed source), its installed opencode plugin
+/// entry is deleted from the `plugin` and `plugins` arrays of the config for
+/// the lockfile scope (errors are ignored). A module installed by the opencode
+/// CLI is kept in the global config when removing a project installation.
+/// Second, in the global scope the `instructions` entry of each removed rule
+/// is deleted from the global opencode config, other entries are kept, and
+/// an error is ignored (`drop_global_opencode_rules`).
 pub fn remove(at: &ScopeRoot, filter: RemoveFilter, force: bool) -> Result<RemoveReport> {
     let target = at.root.as_path();
     let lock = crate::lockfile::Lockfile::load(target)?;
@@ -130,55 +142,187 @@ pub fn remove(at: &ScopeRoot, filter: RemoveFilter, force: bool) -> Result<Remov
         }
     }
 
+    recover_excluded_files(target, &lock)?;
     remove_items(at, lock, filter, &to_remove, force)
 }
 
-/// Remove exactly the items `keys`, without the co-location expansion of
-/// [`remove`]. `add --exclude` uses it so that a member of the same group
-/// that the command does not exclude stays installed. Bundle records stay
-/// (issue #570).
-///
-/// An item with a modified recorded file is not removed: its files and its
-/// lockfile entry stay, and it is returned in the second value with its
-/// modified files, so that no file stays on disk without an owner.
-pub(crate) fn remove_exact(
-    at: &ScopeRoot,
-    keys: &[(ItemKind, String)],
-) -> Result<(RemoveReport, Vec<KeptItem>)> {
-    let target = at.root.as_path();
-    let lock = crate::lockfile::Lockfile::load(target)?;
-    check_lockfile_records(target, &lock)?;
+fn plan_excluded_files(
+    target: &Path,
+    lock: &Lockfile,
+    is_excluded: impl Fn(&LockedItem) -> bool,
+) -> Result<Vec<RemovalPlan>> {
+    let mut plans = Vec::new();
     let mut to_remove = Vec::new();
-    let mut kept = Vec::new();
-    for item in lock
-        .items
-        .iter()
-        .filter(|i| keys.iter().any(|(k, n)| *k == i.kind && n == &i.name))
-    {
+    for item in lock.items.iter().filter(|item| is_excluded(item)) {
         let plan = plan_removal(target, item, false)?;
         if plan.kept.is_empty() {
             to_remove.push(item.clone());
+        }
+        plans.push(plan);
+    }
+    if !to_remove.is_empty() {
+        check_removal_outside_sources(target, lock, &to_remove, &[])?;
+    }
+    Ok(plans)
+}
+
+/// Check the exclusion deletions before committing the install plan.
+pub(super) fn check_excluded_files(
+    target: &Path,
+    lock: &Lockfile,
+    is_excluded: impl Fn(&LockedItem) -> bool,
+) -> Result<()> {
+    plan_excluded_files(target, lock, is_excluded).map(|_| ())
+}
+
+/// Move aside the files of exactly the excluded items, keeping the whole
+/// item when any recorded file was modified. Co-located items and bundles
+/// stay. The caller restores the staged files on any pre-save error.
+pub(super) fn stage_excluded_files(
+    target: &Path,
+    lock: &Lockfile,
+    is_excluded: impl Fn(&LockedItem) -> bool,
+    report: &mut super::InstallReport,
+    staged: &mut ExcludedFiles,
+) -> Result<()> {
+    for plan in plan_excluded_files(target, lock, is_excluded)? {
+        if plan.kept.is_empty() {
+            for rel in plan.delete {
+                staged.move_aside(target, rel)?;
+            }
+            staged.absent.extend(plan.absent);
+            report.removed_excluded.push((plan.kind, plan.name));
         } else {
-            kept.push(KeptItem {
-                kind: item.kind,
-                name: item.name.clone(),
+            report.kept_excluded.push(KeptItem {
+                kind: plan.kind,
+                name: plan.name,
                 modified: plan.kept,
             });
         }
     }
-    if to_remove.is_empty() {
-        return Ok((RemoveReport::default(), kept));
+    Ok(())
+}
+
+#[derive(Default)]
+pub(super) struct ExcludedFiles {
+    moved: std::collections::BTreeMap<PathBuf, PathBuf>,
+    absent: Vec<PathBuf>,
+}
+
+impl ExcludedFiles {
+    fn move_aside(&mut self, target: &Path, rel: PathBuf) -> Result<()> {
+        if self.moved.contains_key(&rel) {
+            return Ok(());
+        }
+        let full = target.join(&rel);
+        let result: Result<()> = (|| {
+            let temporary = excluded_path(&full).context("missing file name")?;
+            fs::rename(&full, &temporary)?;
+            self.moved.insert(rel, temporary);
+            Ok(())
+        })();
+        result.with_context(|| format!("move excluded file {}", full.display()))
     }
-    // An empty name list selects no bundle, so the bundle records, their
-    // plugin entries and the opencode plugin URIs stay.
-    let report = remove_items(
-        at,
-        lock,
-        RemoveFilter::ByNames(Vec::new()),
-        &to_remove,
-        false,
-    )?;
-    Ok((report, kept))
+
+    /// Attempt every restore. If a destination was recreated or a rename
+    /// fails, leave that backup in place and report where to find it.
+    pub(super) fn restore(self, target: &Path, error: anyhow::Error) -> anyhow::Error {
+        let failures: Vec<_> = self
+            .moved
+            .into_iter()
+            .filter_map(|(rel, backup)| {
+                let full = target.join(rel);
+                let result = match fs::symlink_metadata(&full) {
+                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                        fs::rename(&backup, &full)
+                    }
+                    Err(err) => Err(err),
+                    Ok(_) => Err(std::io::Error::other("destination already exists")),
+                };
+                result.err().map(|err| {
+                    format!(
+                        "cannot restore {} from {}: {err}",
+                        full.display(),
+                        backup.display()
+                    )
+                })
+            })
+            .collect();
+        if failures.is_empty() {
+            error
+        } else {
+            error.context(failures.join("\n"))
+        }
+    }
+
+    /// After the save, remaining temporary files are unowned and have no
+    /// entrypoint name. Warn about them and leave them for manual cleanup.
+    pub(super) fn finish(self, target: &Path) -> Vec<String> {
+        let mut warnings = Vec::new();
+        for (rel, backup) in self.moved {
+            match fs::remove_file(&backup) {
+                Ok(()) => prune_empty_parents(target, &rel),
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                    prune_empty_parents(target, &rel);
+                }
+                Err(err) => warnings.push(format!(
+                    "could not delete temporary excluded file {}: {err}",
+                    backup.display()
+                )),
+            }
+        }
+        for rel in self.absent {
+            prune_empty_parents(target, &rel);
+        }
+        warnings
+    }
+}
+
+/// The temporary name of an excluded file, in the directory of that file.
+/// It depends only on the file name, so that [`recover_excluded_files`] can
+/// find the file again after the process that moved it was killed.
+fn excluded_path(full: &Path) -> Option<PathBuf> {
+    let name = full.file_name()?;
+    let hash = super::hash::sha256_hex(name.as_encoded_bytes());
+    Some(full.with_file_name(format!(".upskill-excluded-{}.tmp", &hash[..16])))
+}
+
+/// Undo the exclusion moves of a process that stopped before the final save.
+/// A recorded file that is absent is renamed back from its temporary name
+/// when the content of the temporary file matches the record. The caller has
+/// checked the recorded paths (see `check_lockfile_records`).
+pub(super) fn recover_excluded_files(target: &Path, lock: &Lockfile) -> Result<()> {
+    for item in &lock.items {
+        for file in item.files.iter().chain(&item.pending) {
+            let Some(rel) = deletable(&file.path) else {
+                continue;
+            };
+            let full = target.join(&rel);
+            let Some(temporary) = excluded_path(&full) else {
+                continue;
+            };
+            let absent = |path: &Path| {
+                fs::symlink_metadata(path)
+                    .is_err_and(|err| err.kind() == std::io::ErrorKind::NotFound)
+            };
+            if !absent(&full) || absent(&temporary) {
+                continue;
+            }
+            check_no_item_symlink_above(target, &rel)?;
+            let matches = fs::symlink_metadata(&temporary).is_ok_and(|meta| meta.is_file())
+                && super::owned::matches_recorded(
+                    &fs::read(&temporary)
+                        .with_context(|| format!("read {}", temporary.display()))?,
+                    &[file.sha256.as_str()],
+                );
+            if matches {
+                fs::rename(&temporary, &full).with_context(|| {
+                    format!("restore {} from {}", full.display(), temporary.display())
+                })?;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The part of `remove` that runs once the items are selected: check, adopt
@@ -193,24 +337,105 @@ fn remove_items(
     let target = at.root.as_path();
     let keys: Vec<(ItemKind, String)> =
         to_remove.iter().map(|i| (i.kind, i.name.clone())).collect();
+    let recorded = recorded_file_paths(&lock);
+    let resolved_dirs: Vec<_> = lock
+        .items
+        .iter()
+        .flat_map(|item| {
+            item.files.iter().chain(&item.pending).filter_map(|file| {
+                let rel = deletable(&file.path)?;
+                let parent = target.join(rel.parent()?);
+                let dir = parent
+                    .ancestors()
+                    .find_map(|ancestor| ancestor.canonicalize().ok())?;
+                Some((item.kind, item.name.as_str(), dir))
+            })
+        })
+        .collect();
+    let leftovers: Vec<_> = to_remove
+        .iter()
+        .flat_map(|item| {
+            // A flat entrypoint's kind directory is shared by other items.
+            let dirs = recorded_output_dirs(item)
+                .into_iter()
+                .filter(|dir| dir.components().count() > 2)
+                .filter(|dir| {
+                    // Client roots and kind directories can alias one another.
+                    target.join(dir).canonicalize().is_ok_and(|dir| {
+                        !resolved_dirs.iter().any(|(kind, name, other)| {
+                            (*kind != item.kind || *name != item.name) && other.starts_with(&dir)
+                        })
+                    })
+                });
+            temporary_files(target, dirs, &recorded)
+                .into_iter()
+                .map(|path| RecordedPath {
+                    kind: item.kind,
+                    name: item.name.clone(),
+                    path,
+                })
+        })
+        .collect();
 
-    // Before the adoption and before any deletion, whatever `force` is.
-    check_removal_outside_sources(target, &lock, to_remove)?;
+    // Check the ownership records before saving adoption or deleting anything.
+    let adopted = adopt_schema1_in_memory(target, &mut lock, |_| None)?;
+    check_removal_outside_sources(target, &lock, to_remove, &leftovers)?;
 
-    // The adoption is saved before any file is deleted. Every later error
-    // carries the adopted paths, so that `main.rs` can still print the adoption notice.
-    let adopted = adopt_schema1(target, &mut lock)?;
-    let result = remove_selected(at, &mut lock, &filter, &keys, force);
+    // Every later error carries the adopted paths for the adoption notice.
+    if adopted.is_some() {
+        save_schema1_adoption(target, &lock)?;
+    }
+    let recorded_after_adoption = adopted
+        .as_ref()
+        .filter(|adoption| !adoption.entrypoint_only.is_empty())
+        .map(|_| recorded_file_paths(&lock));
+    let result = remove_selected(at, &mut lock, &filter, &keys, &leftovers, force);
     match (result, adopted) {
         (Ok(mut report), adopted) => {
-            report.adopted = adopted;
+            if let Some(adoption) = adopted {
+                if let Some(recorded) = recorded_after_adoption {
+                    report.kept_unrecorded =
+                        kept_unrecorded_files(target, to_remove, &adoption, &recorded);
+                }
+                report.adopted = Some(adoption.paths);
+            }
             Ok(report)
         }
-        (Err(err), Some(paths)) if !paths.is_empty() => {
-            Err(err.context(AdoptedBeforeFailure { paths }))
+        (Err(err), Some(adoption)) if !adoption.paths.is_empty() => {
+            Err(err.context(AdoptedBeforeFailure {
+                paths: adoption.paths,
+            }))
         }
         (Err(err), _) => Err(err),
     }
+}
+
+fn kept_unrecorded_files(
+    target: &Path,
+    removed: &[LockedItem],
+    adoption: &Schema1Adoption,
+    recorded: &BTreeSet<PathBuf>,
+) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    for item in removed {
+        if !adoption
+            .entrypoint_only
+            .contains(&(item.kind, item.name.clone()))
+        {
+            continue;
+        }
+        for client in item_clients(item) {
+            let dir = released_resource_base_path(item.kind, client, &item.name);
+            if check_no_item_symlink(target, &dir).is_ok() {
+                let _ =
+                    walk_regular_files_with_errors(target, &dir, &mut files, &mut |_, _| Ok(()));
+            }
+        }
+    }
+    files.retain(|path| !recorded.contains(path));
+    files.sort();
+    files.dedup();
+    files
 }
 
 /// Refuse a `remove` when the source directory of another installed item,
@@ -228,21 +453,19 @@ fn check_removal_outside_sources(
     target: &Path,
     lock: &crate::lockfile::Lockfile,
     to_remove: &[crate::lockfile::LockedItem],
+    leftovers: &[RecordedPath],
 ) -> Result<()> {
     let removed = |e: &crate::lockfile::LockedItem| {
         to_remove
             .iter()
             .any(|r| r.kind == e.kind && r.name == e.name)
     };
-    // The records are read after an adoption in memory, which writes
-    // nothing: a `schema: 1` lockfile has no `files` record before it.
-    let mut adopted_lock = lock.clone();
-    adopt_schema1_in_memory(target, &mut adopted_lock)?;
-    let recorded: Vec<super::output::RecordedPath> = adopted_lock
+    let recorded: Vec<super::output::RecordedPath> = lock
         .items
         .iter()
         .filter(|e| removed(e))
         .flat_map(super::output::recorded_paths)
+        .chain(leftovers.iter().cloned())
         .collect();
     let others: Vec<&crate::lockfile::LockedItem> =
         lock.items.iter().filter(|e| !removed(e)).collect();
@@ -276,9 +499,9 @@ fn check_removal_outside_sources(
             "the source directory ({}) of the installed {} '{other}' contains the recorded \
              path {} of {} '{}'; removing {} '{}' would delete the source of {} '{other}'. \
              Remove {} '{other}' first",
-            item.dir.display(),
+            super::output::overlap_path(&item.dir),
             item.kind,
-            out.display(),
+            super::output::overlap_path(&out),
             rec.kind,
             rec.name,
             rec.kind,
@@ -377,6 +600,88 @@ fn plan_removal(
     Ok(plan)
 }
 
+pub(super) fn recorded_file_paths(lock: &Lockfile) -> BTreeSet<PathBuf> {
+    lock.items
+        .iter()
+        .flat_map(|item| item.files.iter().chain(&item.pending))
+        .filter_map(|file| deletable(&file.path))
+        .collect()
+}
+
+/// Item directories and flat entrypoint directories covered by the item's
+/// records. A recorded entrypoint also covers its resource namespace.
+fn recorded_output_dirs(item: &LockedItem) -> BTreeSet<PathBuf> {
+    let paths: Vec<_> = item
+        .files
+        .iter()
+        .chain(&item.pending)
+        .filter_map(|file| deletable(&file.path))
+        .collect();
+    let mut dirs = BTreeSet::new();
+    for client in ALL_CLIENTS {
+        for scope in [Scope::Project, Scope::Global] {
+            let entry = output_path(scope, item.kind, client, &item.name);
+            let base = resource_base_path(scope, item.kind, client, &item.name);
+            if paths.contains(&entry) {
+                dirs.extend(entry.parent().map(Path::to_path_buf));
+            }
+            if paths.contains(&entry) || paths.iter().any(|path| path.starts_with(&base)) {
+                dirs.insert(base);
+            }
+        }
+    }
+    dirs
+}
+
+pub(super) fn temporary_files(
+    target: &Path,
+    dirs: impl IntoIterator<Item = PathBuf>,
+    recorded: &BTreeSet<PathBuf>,
+) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    for dir in dirs {
+        if dir.components().count() > 2 {
+            if check_no_item_symlink(target, &dir).is_ok() {
+                let _ = walk_regular_files(target, &dir, &mut files);
+            }
+        } else if let Ok(entries) = fs::read_dir(target.join(&dir)) {
+            // A shared kind directory covers only its flat entrypoints.
+            files.extend(entries.flatten().filter_map(|entry| {
+                entry
+                    .file_type()
+                    .is_ok_and(|kind| kind.is_file())
+                    .then(|| dir.join(entry.file_name()))
+            }));
+        }
+    }
+    // A recorded file is never a temporary file, also when its name differs
+    // only in case: on a case-insensitive file system both spellings open
+    // the recorded file. Keeping a temporary file is the safe error.
+    // The key is built from the components, so `/` and `\` compare equal.
+    let fold = |path: &Path| {
+        path.components()
+            .map(|part| part.as_os_str().to_string_lossy().to_lowercase())
+            .collect::<Vec<_>>()
+    };
+    let recorded_folded: BTreeSet<Vec<String>> = recorded.iter().map(|path| fold(path)).collect();
+    files.retain(|path| is_temporary_file(path) && !recorded_folded.contains(&fold(path)));
+    files.sort();
+    files.dedup();
+    files
+}
+
+fn is_temporary_file(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    name.strip_prefix(".upskill-stage-").is_some_and(|suffix| {
+        suffix.len() == 16 && suffix.bytes().all(|byte| byte.is_ascii_hexdigit())
+    }) || name
+        .strip_prefix(".upskill-excluded-")
+        .and_then(|suffix| suffix.strip_suffix(".tmp"))
+        .is_some_and(|suffix| !suffix.is_empty())
+}
+
 /// Deletes the files that `plan` marks for deletion and removes the
 /// directories left empty, also above the absent recorded files. Returns
 /// the deleted paths that are not already in `reported`, and adds them.
@@ -405,6 +710,7 @@ fn remove_selected(
     lock: &mut crate::lockfile::Lockfile,
     filter: &RemoveFilter,
     keys: &[(ItemKind, String)],
+    leftovers: &[RecordedPath],
     force: bool,
 ) -> Result<RemoveReport> {
     let target = at.root.as_path();
@@ -417,7 +723,14 @@ fn remove_selected(
         else {
             continue;
         };
-        plans.push(plan_removal(target, entry, force)?);
+        let mut plan = plan_removal(target, entry, force)?;
+        plan.delete.extend(
+            leftovers
+                .iter()
+                .filter(|file| file.kind == *kind && file.name == *name)
+                .map(|file| file.path.clone()),
+        );
+        plans.push(plan);
     }
 
     // The rules whose opencode entry this removal deletes.
@@ -462,7 +775,7 @@ fn remove_selected(
             .collect(),
     };
 
-    drop_bundle_plugins(at, lock, &bundles_to_remove);
+    report.kept_opencode_modules = drop_bundle_plugins(at, lock, &bundles_to_remove);
     lock.bundles
         .retain(|b| !bundles_to_remove.contains(&b.name));
     lock.save(target)?;
@@ -473,10 +786,16 @@ fn remove_selected(
 /// Delete the plugin records of `bundles` from `lock`, and the opencode
 /// config entry of each installed opencode plugin among them, unless another
 /// installed opencode plugin record that stays references the same entry.
+/// Project-scope cleanup leaves modules in the global config and returns the
+/// identifiers still listed there for the removal notice.
 /// Used by `remove`, and by `update` for a dependency bundle that is no longer
 /// required and for a bundle that left its source. The MCP records are kept:
 /// MCP removal is explicit, through `remove-mcp`.
-fn drop_bundle_plugins(at: &ScopeRoot, lock: &mut crate::lockfile::Lockfile, bundles: &[String]) {
+fn drop_bundle_plugins(
+    at: &ScopeRoot,
+    lock: &mut crate::lockfile::Lockfile,
+    bundles: &[String],
+) -> BTreeSet<String> {
     let removed: Vec<crate::lockfile::LockedPlugin> = lock
         .plugins
         .iter()
@@ -487,20 +806,36 @@ fn drop_bundle_plugins(at: &ScopeRoot, lock: &mut crate::lockfile::Lockfile, bun
     let installed = |p: &crate::lockfile::LockedPlugin| {
         p.client == "opencode" && p.status == crate::lockfile::PluginInstallStatus::Installed
     };
-    for plugin in &removed {
-        if installed(plugin)
-            && !lock
-                .plugins
-                .iter()
-                .any(|p| installed(p) && p.identifier == plugin.identifier)
-        {
-            let _ = crate::ancillary::remove_opencode_plugin_uri(
-                &at.root,
-                crate::plugin::PluginScope::of(at.scope),
-                &plugin.identifier,
-            );
+    let file_scope = crate::plugin::PluginScope::of(at.scope);
+    let uses_scope_config = |p: &crate::lockfile::LockedPlugin| {
+        at.scope == Scope::Global
+            || p.config_write
+            || legacy_project_uri_is_listed(&at.root, file_scope, p)
+    };
+    // Classify all records before editing the project config. A legacy
+    // record can depend on an entry that this cleanup will delete.
+    let mut unused = BTreeSet::new();
+    for plugin in removed.iter().filter(|p| installed(p)) {
+        let scoped = uses_scope_config(plugin);
+        if !lock.plugins.iter().any(|p| {
+            installed(p) && p.identifier == plugin.identifier && uses_scope_config(p) == scoped
+        }) {
+            unused.insert((plugin.identifier.as_str(), scoped));
         }
     }
+
+    let mut kept_modules = BTreeSet::new();
+    let home = (at.scope == Scope::Project)
+        .then(crate::source::home_dir)
+        .flatten();
+    for (identifier, scoped) in unused {
+        if scoped {
+            let _ = crate::ancillary::remove_opencode_plugin_uri(&at.root, file_scope, identifier);
+        } else if crate::ancillary::opencode_module_listed(home.as_deref(), identifier) {
+            kept_modules.insert(identifier.to_string());
+        }
+    }
+    kept_modules
 }
 
 /// In the global scope, delete from the global opencode config the entries of
@@ -509,7 +844,7 @@ fn drop_bundle_plugins(at: &ScopeRoot, lock: &mut crate::lockfile::Lockfile, bun
 /// already saved, so the removal succeeds. When the file cannot be read as
 /// JSON, or `instructions` is not an array, the entry of the removed rule stays
 /// in the file, and the user deletes it by hand.
-fn drop_global_opencode_rules(
+pub(super) fn drop_global_opencode_rules(
     scope: Scope,
     root: &Path,
     names: &std::collections::BTreeSet<String>,
@@ -687,17 +1022,14 @@ fn closure_source_kinds(
 
 /// Verify installed-state consistency against `.upskill-lock.json`.
 /// The report has these buckets:
-/// - **missing outputs** — file paths the lockfile says should exist
-///   but don't: every recorded path that is absent, except an absent
-///   recorded path at an earlier global path (it is listed under earlier
-///   layout instead), or, for an item with an empty `files` record, each
-///   per-client entrypoint that is absent. A recorded path that `deletable`
-///   rejects is skipped without a report, here and in the modified and
-///   unreadable files.
+/// - **missing outputs** — absent paths of installed items in either file
+///   record, except paths in the earlier global layout. For an item without
+///   either record, check its per-client entrypoints. Paths that `deletable`
+///   rejects are skipped here and in the modified and unreadable reports.
 ///   Reinstall (`upskill add <source>`) fixes it.
 /// - **modified files** — recorded files whose content does not match the
-///   recorded hash through `matches_recorded` (as it is, or with every CRLF
-///   replaced by LF), or that are no longer regular files.
+///   recorded content hash or legacy raw hash, or that are no longer regular
+///   files.
 /// - **unreadable files** — recorded files that could not be inspected.
 ///   `doctor` continues with the other files and items.
 /// - **stale hashes** — for `local:` sources still on disk, the SSOT
@@ -721,15 +1053,20 @@ fn closure_source_kinds(
 ///   `upskill remove-mcp --bundle` command that removes the records of that
 ///   bundle only. Such a record is not in the MCP entries. Does not affect
 ///   `is_clean`.
-/// - **interrupted** — items with a non-empty `pending` record: an `add` or
-///   `update` failed or was stopped between its first and its last write.
-///   Running the same command again completes it.
-/// - **earlier layout** — for the global scope only: files at the Copilot
-///   paths that a released version wrote, where the current version writes
-///   to the personal Copilot directories. A path is reported when the
-///   item's record names it, or, for an item without a record, when a file
-///   exists at it. `upskill update --global` moves them. A path in this
-///   bucket is not also reported as a missing output.
+/// - **interrupted** — items with a non-empty `pending` record and the
+///   states of paths recorded only in `pending`. An interrupted new item
+///   gets its pending file findings here. Rerun the same command to complete it.
+/// - **leftover files** (advisory) — unrecorded stage and exclusion temporary
+///   files in recorded output directories and in the output directories of
+///   the recorded exclude names.
+/// - **earlier layout** — for the global scope only: recorded entry files
+///   and resources at the earlier Copilot paths, or existing earlier outputs
+///   inferred for an item with no file records. `upskill update --global`
+///   moves unchanged outputs and drops absent paths from the record.
+/// - **unrecorded earlier layout** (advisory) — unowned files under the
+///   earlier global Copilot kind directories.
+/// - **unreadable earlier layout** (advisory) — paths the earlier global
+///   Copilot scan could not inspect.
 /// - **missing rule entries** — for the global scope only: a rule recorded for
 ///   opencode whose absolute path is not in the `instructions` array of the
 ///   global opencode config. A config that is not strict JSON (for example
@@ -753,6 +1090,34 @@ pub fn doctor(at: &ScopeRoot) -> Result<DoctorReport> {
     let target = at.root.as_path();
     let lock = crate::lockfile::Lockfile::load(target)?;
     let mut report = DoctorReport::default();
+    let recorded = recorded_file_paths(&lock);
+    let mut dirs: BTreeSet<_> = lock.items.iter().flat_map(recorded_output_dirs).collect();
+    // A stopped or failed exclusion cleanup leaves files of an item that the
+    // lockfile no longer records.
+    for name in lock.excludes.iter().filter(|name| is_safe_name(name)) {
+        for kind in [ItemKind::Rule, ItemKind::Skill, ItemKind::Agent] {
+            for client in ALL_CLIENTS {
+                dirs.insert(resource_base_path(at.scope, kind, client, name));
+                dirs.extend(
+                    output_path(at.scope, kind, client, name)
+                        .parent()
+                        .map(Path::to_path_buf),
+                );
+            }
+        }
+    }
+    report.leftover_files = temporary_files(target, dirs, &recorded);
+    let earlier_files = if at.scope == Scope::Global {
+        scan_earlier_global_files(target, &mut report.unreadable_earlier_layout)
+    } else {
+        Vec::new()
+    };
+
+    let legacy_files = if lock.needs_adoption() {
+        &earlier_files[..]
+    } else {
+        &[]
+    };
 
     // Items found by discovery, per source root (see the `local:` check).
     // A scan that fails keeps its error message.
@@ -762,104 +1127,7 @@ pub fn doctor(at: &ScopeRoot) -> Result<DoctorReport> {
     > = std::collections::HashMap::new();
     for entry in &lock.items {
         let kind = entry.kind;
-        if !entry.pending.is_empty() {
-            report.interrupted.push(InterruptedItem {
-                kind,
-                name: entry.name.clone(),
-            });
-        }
-
-        let mut missing = Vec::new();
-        let mut modified = Vec::new();
-        let mut unreadable = Vec::new();
-        let mut earlier = Vec::new();
-        if entry.files.is_empty() {
-            // No record (a `schema: 1` lockfile, which `doctor` does not
-            // adopt, or an empty record): check the entrypoint of each
-            // layout path.
-            for client in ALL_CLIENTS {
-                // Only check clients this item was actually written for. An
-                // empty `clients` list means "all" — pre-ADR-0012 lockfiles
-                // and unrestricted installs both check every client. A
-                // narrowed install's unselected outputs are a deliberate
-                // choice, not drift.
-                if !entry.clients.is_empty() && !entry.clients.iter().any(|c| c == client.name()) {
-                    continue;
-                }
-                let released = released_output_path(kind, client, &entry.name);
-                let current = output_path(at.scope, kind, client, &entry.name);
-                // A released version wrote the released path. A file there
-                // is at an earlier path when the current path differs.
-                if released != current && target.join(&released).exists() {
-                    earlier.push(released);
-                } else if !target.join(&current).exists() {
-                    missing.push(current);
-                }
-            }
-        } else {
-            let earlier_paths = earlier_layout_paths(at.scope, kind, &entry.name);
-            for file in &entry.files {
-                let Some(rel) = deletable(&file.path) else {
-                    continue;
-                };
-                if earlier_paths.contains(&rel) {
-                    earlier.push(rel.clone());
-                }
-                let recorded: Vec<&str> = entry
-                    .files
-                    .iter()
-                    .chain(&entry.pending)
-                    .filter(|f| f.path == file.path)
-                    .map(|f| f.sha256.as_str())
-                    .collect();
-                match classify(target, &file.path, &recorded) {
-                    Ok(FileState::Absent) if earlier_paths.contains(&rel) => {}
-                    Ok(FileState::Absent) => missing.push(rel),
-                    Ok(FileState::Modified) => modified.push(rel),
-                    Ok(FileState::Owned | FileState::Unowned) => {}
-                    Err(err) => {
-                        unreadable.push((rel, format!("{err:#}")));
-                    }
-                }
-            }
-            missing.sort();
-            missing.dedup();
-            modified.sort();
-            modified.dedup();
-        }
-        earlier.sort();
-        earlier.dedup();
-        if !earlier.is_empty() {
-            report.earlier_layout.push(EarlierLayoutFile {
-                kind,
-                name: entry.name.clone(),
-                files: earlier,
-            });
-        }
-        if !missing.is_empty() {
-            report.missing_outputs.push(MissingOutput {
-                kind,
-                name: entry.name.clone(),
-                missing_files: missing,
-            });
-        }
-        if !modified.is_empty() {
-            report.modified_files.push(ModifiedFile {
-                kind,
-                name: entry.name.clone(),
-                files: modified,
-            });
-        }
-        unreadable.sort();
-        unreadable.dedup_by(|a, b| a.0 == b.0);
-        if let Some((_, error)) = unreadable.first() {
-            report.unreadable_files.push(UnreadableFile {
-                kind,
-                name: entry.name.clone(),
-                error: error.clone(),
-                files: unreadable.into_iter().map(|(rel, _)| rel).collect(),
-            });
-        }
+        doctor_item_files(at, entry, legacy_files, &mut report);
 
         if let Some(local_path) = entry.source.strip_prefix("local:") {
             // A bundle-file source (issue #602): the items are in the
@@ -966,6 +1234,43 @@ pub fn doctor(at: &ScopeRoot) -> Result<DoctorReport> {
         // Non-local sources: doctor only validates per-client outputs.
         // Hash comparison would require a network fetch — out of scope
         // here, see `update --check` and `update --dry-run`.
+    }
+
+    if !earlier_files.is_empty() {
+        let earlier_roots: Vec<_> = earlier_global_roots()
+            .map(|root| {
+                let actual = disk_spelling(target, &root)
+                    .ok()
+                    .flatten()
+                    .unwrap_or_else(|| root.clone());
+                (root, actual)
+            })
+            .collect();
+        let covered: BTreeSet<_> = report
+            .earlier_layout
+            .iter()
+            .flat_map(|item| &item.files)
+            .chain(&report.leftover_files)
+            .chain(&recorded)
+            .filter(|path| earlier_roots.iter().any(|(root, _)| path.starts_with(root)))
+            .map(|path| {
+                disk_spelling(target, path)
+                    .ok()
+                    .flatten()
+                    .unwrap_or_else(|| path.clone())
+            })
+            .collect();
+        report.unrecorded_earlier_layout = earlier_files
+            .into_iter()
+            .filter(|path| {
+                // The walk starts at the configured roots and reads the
+                // on-disk spelling of each descendant.
+                !earlier_roots.iter().any(|(root, actual)| {
+                    path.strip_prefix(root)
+                        .is_ok_and(|suffix| covered.contains(&actual.join(suffix)))
+                })
+            })
+            .collect();
     }
 
     // -- Global opencode rule entries (ADR-0008, issue #581) --
@@ -1158,21 +1463,157 @@ fn remove_mcp_command(scope: Scope, name: &str, bundle: &str) -> String {
     }
 }
 
-/// The entrypoint paths of `(kind, name)` that a released version wrote and
-/// that the current version writes elsewhere in `scope`. Empty for the project
-/// scope.
-fn earlier_layout_paths(scope: Scope, kind: ItemKind, name: &str) -> Vec<PathBuf> {
-    ALL_CLIENTS
-        .into_iter()
-        .map(|client| {
-            (
-                released_output_path(kind, client, name),
-                output_path(scope, kind, client, name),
-            )
-        })
-        .filter(|(released, current)| released != current)
-        .map(|(released, _)| released)
-        .collect()
+/// Scan the known earlier Copilot directories without following symlinks.
+fn scan_earlier_global_files(target: &Path, unreadable: &mut Vec<PathBuf>) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    for dir in earlier_global_roots() {
+        let parent = dir.parent().expect("earlier layout has a client root");
+        match fs::symlink_metadata(target.join(parent)) {
+            Ok(meta) if meta.is_dir() => {
+                walk_regular_files_with_errors(target, &dir, &mut files, &mut |path, _| {
+                    unreadable.push(path.to_path_buf());
+                    Ok(())
+                })
+                .expect("the scan records all walk errors");
+            }
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                unreadable.push(parent.to_path_buf());
+            }
+            _ => {}
+        }
+    }
+    unreadable.sort();
+    unreadable.dedup();
+    files.sort();
+    files.dedup();
+    files
+}
+
+fn doctor_item_files(
+    at: &ScopeRoot,
+    entry: &LockedItem,
+    earlier_files: &[PathBuf],
+    report: &mut DoctorReport,
+) {
+    let target = &at.root;
+    let kind = entry.kind;
+    let name = &entry.name;
+    let mut missing = Vec::new();
+    let mut modified = Vec::new();
+    let mut unreadable = Vec::new();
+    let mut earlier = Vec::new();
+    let mut missing_earlier = Vec::new();
+    let mut pending_files = Vec::new();
+
+    if entry.files.is_empty() && entry.pending.is_empty() {
+        // With no file records, check layout entrypoints for the installed clients.
+        for client in ALL_CLIENTS {
+            if !entry.clients.is_empty() && !entry.clients.iter().any(|c| c == client.name()) {
+                continue;
+            }
+            let released = released_output_path(kind, client, name);
+            let current = output_path(at.scope, kind, client, name);
+            if released != current && target.join(&released).exists() {
+                earlier.push(released);
+            } else if !target.join(&current).exists() {
+                missing.push(current);
+            }
+            if at.scope == Scope::Global && client == Client::Copilot {
+                earlier.extend(
+                    earlier_files
+                        .iter()
+                        .filter(|path| migrated_global_path(kind, name, path).is_some())
+                        .cloned(),
+                );
+            }
+        }
+        missing.sort();
+        earlier.sort();
+        earlier.dedup();
+    } else {
+        // A path can appear in both records, or have several pending hashes.
+        // Compare it once against every recorded hash.
+        let completed: BTreeSet<_> = entry.files.iter().map(|file| file.path.as_str()).collect();
+        let mut paths: BTreeMap<_, Vec<_>> = BTreeMap::new();
+        for file in entry.files.iter().chain(&entry.pending) {
+            paths
+                .entry(file.path.as_str())
+                .or_default()
+                .push(file.sha256.as_str());
+        }
+        for (path, hashes) in paths {
+            let Some(rel) = deletable(path) else {
+                continue;
+            };
+            let earlier_path = !completed.is_empty()
+                && at.scope == Scope::Global
+                && migrated_global_path(kind, name, &rel).is_some();
+            if earlier_path {
+                earlier.push(rel.clone());
+            }
+            let (state, error) = match classify(target, path, &hashes) {
+                Ok(FileState::Absent) => (PendingFileState::Missing, None),
+                Ok(FileState::Modified | FileState::Unowned) => (PendingFileState::Modified, None),
+                Ok(FileState::Owned) => (PendingFileState::Present, None),
+                Err(err) => (PendingFileState::Unreadable, Some(format!("{err:#}"))),
+            };
+            if !completed.contains(path) {
+                pending_files.push(PendingFile {
+                    path: rel.clone(),
+                    state,
+                    error: error.clone(),
+                });
+            }
+            // An interrupted new item has no completed output to check for drift.
+            match state {
+                PendingFileState::Missing if earlier_path => missing_earlier.push(rel),
+                PendingFileState::Missing if !completed.is_empty() => missing.push(rel),
+                PendingFileState::Modified if !completed.is_empty() => modified.push(rel),
+                PendingFileState::Unreadable if !completed.is_empty() => {
+                    unreadable.push((rel, error.expect("unreadable paths carry an error")));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    if !entry.pending.is_empty() {
+        report.interrupted.push(InterruptedItem {
+            kind,
+            name: name.clone(),
+            pending_files,
+        });
+    }
+    if !earlier.is_empty() {
+        report.earlier_layout.push(EarlierLayoutFile {
+            kind,
+            name: name.clone(),
+            files: earlier,
+            missing_files: missing_earlier,
+        });
+    }
+    if !missing.is_empty() {
+        report.missing_outputs.push(MissingOutput {
+            kind,
+            name: name.clone(),
+            missing_files: missing,
+        });
+    }
+    if !modified.is_empty() {
+        report.modified_files.push(ModifiedFile {
+            kind,
+            name: name.clone(),
+            files: modified,
+        });
+    }
+    if let Some((_, error)) = unreadable.first() {
+        report.unreadable_files.push(UnreadableFile {
+            kind,
+            name: name.clone(),
+            error: error.clone(),
+            files: unreadable.into_iter().map(|(rel, _)| rel).collect(),
+        });
+    }
 }
 
 /// [`doctor`] for each given scope root, in the given order, and the items
@@ -1239,17 +1680,27 @@ pub(super) fn reselect_from_entries(
     }
 }
 
+/// Older releases did not mark URI records. In a project, recognize those
+/// records by the exact entry in the project config.
+fn legacy_project_uri_is_listed(
+    target: &Path,
+    file_scope: crate::plugin::PluginScope,
+    plugin: &crate::lockfile::LockedPlugin,
+) -> bool {
+    file_scope == crate::plugin::PluginScope::Project
+        && crate::ancillary::opencode_plugin_listed(target, file_scope, &plugin.identifier)
+}
+
 /// True when the client reports that `plugin`, recorded as installed, is
 /// not installed. Used by `doctor` and by the plugin repair of `update`.
 ///
-/// An opencode plugin whose identifier is in the `plugin` or `plugins` array
-/// of the opencode config file of `file_scope`, the scope of the lockfile, is
-/// installed, and no opencode command is run for it. An opencode plugin recorded with
-/// `config_write` and absent from that array is missing, also without any
-/// opencode command. Otherwise the client CLI is queried. A client CLI that is
-/// absent, that has an unsupported version, or whose query fails gives `false`: the
-/// state cannot be checked, and a false report of a missing plugin is
-/// avoided. An unknown client gives `false`.
+/// An opencode URI plugin is checked in the config of the lockfile scope
+/// (see [`legacy_project_uri_is_listed`]). For an opencode module, the global
+/// config is checked first in both scopes. An exact match in the `plugin` or
+/// `plugins` array means installed. When a module is absent from both arrays,
+/// the client CLI is queried. An absent CLI, unsupported CLI version,
+/// failed query, or unknown client gives `false` because the state cannot
+/// be checked.
 pub(super) fn plugin_is_missing(
     target: &Path,
     file_scope: crate::plugin::PluginScope,
@@ -1270,12 +1721,22 @@ pub(super) fn plugin_is_missing(
         }
         "vscode" => check_vscode_extension_installed(&plugin.identifier),
         "opencode" => {
-            let listed =
-                crate::ancillary::opencode_plugin_listed(target, file_scope, &plugin.identifier);
-            // A plugin installed by a write to `opencode.json` is checked in
-            // that file only, with any opencode version or none.
-            if listed || plugin.config_write {
-                return !listed;
+            if plugin.config_write {
+                return !crate::ancillary::opencode_plugin_listed(
+                    target,
+                    file_scope,
+                    &plugin.identifier,
+                );
+            }
+            if legacy_project_uri_is_listed(target, file_scope, plugin) {
+                return false;
+            }
+            let home = match file_scope {
+                PluginScope::Project => crate::source::home_dir(),
+                PluginScope::User => Some(target.to_path_buf()),
+            };
+            if crate::ancillary::opencode_module_listed(home.as_deref(), &plugin.identifier) {
+                return false;
             }
             check_opencode_plugin_installed(&plugin.identifier)
         }
@@ -1288,13 +1749,15 @@ pub(super) fn plugin_is_missing(
 /// skipped, or as installed when [`plugin_is_missing`] reports it missing,
 /// and record the results in the lockfile. `update` calls it for a source
 /// that it does not apply because its preview changes nothing; the plugin
-/// step of an applied source attempts every plugin itself. Only the missing or skipped client of a plugin is installed.
+/// step of an applied source attempts every plugin itself. Only the missing or skipped client of a plugin is installed,
+/// and only when `selection_for(<bundle name>)` selects that client (#743).
 /// Returns the results; empty when no plugin is missing or skipped, and then
 /// nothing is written.
 fn repair_missing_plugins(
     target: &Path,
     plugin_scope: crate::plugin::PluginScope,
     bundles: &[crate::model::Bundle],
+    selection_for: &dyn Fn(&str) -> crate::select::ClientSelection,
 ) -> Result<Vec<super::PluginResult>> {
     use crate::lockfile::PluginInstallStatus;
 
@@ -1352,7 +1815,8 @@ fn repair_missing_plugins(
     if reduced.is_empty() {
         return Ok(Vec::new());
     }
-    let results = super::install::install_plugins_from_bundles(&reduced, plugin_scope, target);
+    let results =
+        super::install::install_plugins_from_bundles(&reduced, plugin_scope, target, selection_for);
     super::prepared::record_plugin_results(&mut lock, &results, plugin_scope);
     lock.save(target)?;
     Ok(results)
@@ -1400,6 +1864,8 @@ fn repair_missing_plugins(
 /// reported as [`UpdateStatus::SourceSkipped`] with its [`SkipCause`]. A
 /// prepared source whose plan writes an item that the lockfile records from
 /// a skipped source is skipped too, until no further source is dropped.
+/// A non-empty list of skip verdicts is passed to
+/// [`UpdateObserver::skipped_sources`].
 /// [`UpdateObserver::interrupted`] is read before each source, after a fetch
 /// failure and before that comparison; once it is true, no further source
 /// is fetched, no further skip is recorded, and the run fails with the
@@ -1415,14 +1881,15 @@ fn repair_missing_plugins(
 ///    from it is an error (`guard_against_empty_source`), before any write
 ///    of the source. A directory source that holds an item or a bundle file
 ///    is not such a source.
-/// 3. A `schema: 1` lockfile is adopted (`adopt_schema1`) and the adopted
-///    paths are in [`SourcePreview::adopted`] of this source. With
-///    `dry_run`, the adoption is done on a copy of the lockfile in memory,
+/// 3. A `schema: 1` lockfile is adopted. The adopted paths are in
+///    [`SourcePreview::adopted`] of this source. With `dry_run`, the adoption is done on a copy of the lockfile in memory,
 ///    which is never saved, and no backup file is written.
 /// 4. The [`SourcePreview`] is computed from the disk and the lockfile:
 ///    the planned items through `PreparedInstall::preview`, and each
 ///    lockfile entry of the source that the source no longer contains
-///    through `plan_removal`, as a [`PreviewAction::Remove`] item; and
+///    through `plan_removal`, as a [`PreviewAction::Remove`] item;
+///    [`SourcePreview::bundle_changes`], the bundle record writes and
+///    unrecorded plugins and MCP servers of the resolved bundles; and
 ///    [`SourcePreview::vanished_bundles`], the recorded bundles that the
 ///    source no longer holds and whose records the apply drops
 ///    (`droppable_vanished`).
@@ -1471,7 +1938,7 @@ fn repair_missing_plugins(
 /// reinstall covers the selected entries, the entries that a selected item
 /// requires (from this source or from another one). A directory source with
 /// recorded bundles resolves the bundles and requests items outside them that
-/// are marked `direct` or have no recorded requirers. It also requests orphaned
+/// are named, are marked `direct` or have no recorded requirers. It also requests orphaned
 /// dependencies outside those bundles. When the planned removals and refreshed
 /// requirements of the run leave a dependency orphaned, it is kept while its
 /// source still contains it, including in a hidden directory. The next update
@@ -1744,6 +2211,32 @@ pub fn update(
                 .iter()
                 .filter(|bundle| bundle.source == source_label)
                 .collect();
+            // Plugins follow an explicit selection; a bare `update` keeps the
+            // clients recorded on each bundle (#743). A bundle without a
+            // record gets the union over the source's bundle records. A record
+            // of this source wins over a same-name record of another source.
+            let (plugin_selection, bundle_plugin_selections) = if selection.is_all() {
+                let mut by_bundle = std::collections::BTreeMap::new();
+                for bundle in lock
+                    .bundles
+                    .iter()
+                    .filter(|b| b.source != source_label)
+                    .chain(recorded_bundles.iter().copied())
+                {
+                    by_bundle.insert(
+                        bundle.name.clone(),
+                        crate::select::ClientSelection::from_recorded([bundle.clients.as_slice()]),
+                    );
+                }
+                (
+                    crate::select::ClientSelection::from_recorded(
+                        recorded_bundles.iter().map(|b| b.clients.as_slice()),
+                    ),
+                    by_bundle,
+                )
+            } else {
+                (selection.clone(), std::collections::BTreeMap::new())
+            };
             let kinds = source_kind_restriction(
                 &lock,
                 &source_label,
@@ -1848,6 +2341,8 @@ pub fn update(
                     })
                     .collect(),
                 selection: effective_selection,
+                plugin_selection,
+                bundle_plugin_selections,
                 keep_unwithheld_edits: true,
                 keep_recorded_excludes: true,
                 keep_recorded_requirers: true,
@@ -1865,38 +2360,45 @@ pub fn update(
             //
             // Bundle-file sources resolve as a whole. Directory sources with
             // recorded bundles resolve those bundles and request other items
-            // that are direct, have no recorded requirers, or meet doctor's
+            // that are named, direct, have no recorded requirers, or meet doctor's
             // orphan condition (#613). A member of a recorded bundle follows
             // its bundle.
-            let item_filter: Vec<_> = if source_label.ends_with(crate::parse::bundle::BUNDLE_SUFFIX)
-            {
+            // The recorded excludes apply to what the source pulls in, not to
+            // an installed item. Use every installed name, also a bundle
+            // member that the item filter leaves out (issue #570).
+            let installed: Vec<_> = source_entries
+                .iter()
+                .map(|entry| {
+                    let name = entry.source_name.as_ref().unwrap_or(&entry.name);
+                    (entry.kind, name.clone())
+                })
+                .collect();
+            options.excludes = super::effective_excludes(
+                &lock.excludes,
+                &[],
+                installed.iter().map(|(_, name)| name.as_str()),
+            );
+            let item_filter = if source_label.ends_with(crate::parse::bundle::BUNDLE_SUFFIX) {
                 Vec::new()
+            } else if recorded_bundles.is_empty() {
+                installed
             } else {
                 source_entries
                     .iter()
-                    .filter_map(|entry| {
-                        let name = entry.source_name.as_ref().unwrap_or(&entry.name);
-                        let requests_item = recorded_bundles.is_empty()
-                            || ((entry.direct
-                                || entry.required_by.is_empty()
-                                || lock.is_orphaned_dependency(entry))
-                                && !recorded_bundles
-                                    .iter()
-                                    .any(|bundle| bundle.may_list(entry.kind, name)));
-                        requests_item.then(|| (entry.kind, name.clone()))
+                    .zip(installed)
+                    .filter_map(|(entry, (kind, name))| {
+                        let requests_item = (entry.direct
+                            || entry.required_by.is_empty()
+                            // A name of the command line is a request.
+                            || !names.is_empty()
+                            || lock.is_orphaned_dependency(entry))
+                            && !recorded_bundles
+                                .iter()
+                                .any(|bundle| bundle.may_list(kind, &name));
+                        requests_item.then_some((kind, name))
                     })
                     .collect()
             };
-
-            // The recorded excludes apply to what the source pulls in, not to
-            // an installed item: every installed item of the source is kept,
-            // also a bundle member, which the item filter leaves out
-            // (issue #570).
-            let installed_names: Vec<String> = source_entries
-                .iter()
-                .map(|e| e.source_name.clone().unwrap_or_else(|| e.name.clone()))
-                .collect();
-            options.excludes = super::effective_excludes(&lock.excludes, &[], &installed_names);
 
             // A source that cannot be fetched (a [`FetchFailed`] in the
             // error chain, also for a dependency source) is skipped: it is
@@ -2015,6 +2517,9 @@ pub fn update(
                 ),
             });
         }
+        if !report.skipped_sources.is_empty() {
+            observer.skipped_sources(&report.skipped_sources);
+        }
         // Each dependency entry joins the group of the first source whose
         // plan provides it. When no plan provides it and every root source
         // was prepared, it joins the group of its first root source, which
@@ -2095,19 +2600,11 @@ pub fn update(
             }
         }
         // A requirer can disappear or drop a requirement later in the run.
-        // Use the removals and refreshed requirements of all prepared sources
-        // to protect newly orphaned dependencies before the first removal.
-        let planned_removals: std::collections::BTreeSet<String> = prepared_sources
-            .iter()
-            .zip(&plans)
-            .flat_map(|((_, entries, _), plan)| {
-                entries
-                    .iter()
-                    .filter(|entry| !plan.contains(&(entry.kind, entry.name.clone())))
-                    .map(|entry| format!("{}:{}", entry.kind, entry.name))
-            })
-            .collect();
-        let projected_orphans: std::collections::BTreeSet<_> = {
+        // Refresh the requirements from all prepared sources, and list each
+        // dependency that still has a recorded requirer. Such a requirer is
+        // removed by the run, or was not evaluated (for example its source is
+        // skipped or restricted to other kinds).
+        let still_required: std::collections::BTreeSet<_> = {
             let mut projected = lock.clone();
             for (_, _, prepared) in &prepared_sources {
                 prepared.refresh_required_by(&mut projected);
@@ -2115,14 +2612,14 @@ pub fn update(
             projected
                 .items
                 .iter()
-                .filter(|entry| {
-                    projected.is_orphaned_dependency_except(entry, |requirer| {
-                        planned_removals.contains(requirer)
-                    })
-                })
+                .filter(|entry| !entry.required_by.is_empty())
                 .map(|entry| (entry.kind, entry.name.clone()))
                 .collect()
         };
+        // The decision uses the records before the run, so that the result
+        // does not depend on the source order.
+        let retained_dependencies =
+            retained_dependencies(&lock, &prepared_sources, &still_required)?;
         // The bundles that a prepared resolution reaches: a dependency bundle
         // outside this set is dropped once its root sources are applied.
         let reached_bundles: std::collections::BTreeSet<String> = prepared_sources
@@ -2151,26 +2648,11 @@ pub fn update(
             .iter()
             .flat_map(|(_, _, prepared)| prepared.source_items().iter().cloned())
             .collect();
-        let recorded: std::collections::BTreeSet<&str> = lock
-            .bundles
-            .iter()
-            .map(|b| b.source.as_str())
-            .chain(lock.items.iter().map(|i| i.source.as_str()))
-            .filter(|label| !prepared_sources.iter().any(|(l, _, _)| l == label))
-            .collect();
-        for label in recorded {
-            collect_recorded_local_items(label, &mut source_items).with_context(|| {
-                // `remove --source` matches the sources of items only.
-                if lock.items.iter().any(|i| i.source == label) {
-                    format!(
-                        "read the recorded source `{label}` for the overlap check; restore it, \
-                         or remove its items with `upskill remove --source {label}`"
-                    )
-                } else {
-                    format!("read the recorded source `{label}` for the overlap check; restore it")
-                }
-            })?;
-        }
+        collect_recorded_overlap_sources(
+            &lock,
+            |label| prepared_sources.iter().any(|(l, _, _)| l == label),
+            &mut source_items,
+        )?;
         super::output::check_run_outside_outputs(&at_check, &source_items)?;
         // The recorded files that the run deletes for an item that its
         // source no longer contains are checked against the same item
@@ -2178,7 +2660,18 @@ pub fn update(
         // The records are read after an adoption in memory, which writes
         // nothing: a `schema: 1` lockfile has no `files` record before it.
         let mut adopted_lock = lock.clone();
-        adopt_schema1_in_memory(target, &mut adopted_lock)?;
+        let adopted_paths = adopt_schema1_in_memory(target, &mut adopted_lock, |label| {
+            prepared_sources
+                .iter()
+                .find_map(|(source_label, _, prepared)| {
+                    if label == source_label {
+                        Some(prepared.entry_root().to_path_buf())
+                    } else {
+                        prepared.adoption_source_root(label)
+                    }
+                })
+        })?
+        .map(|adoption| adoption.paths);
         let mut deleted = Vec::new();
         for (_, source_entries, prepared) in &prepared_sources {
             let planned = prepared.planned_hashes();
@@ -2240,42 +2733,23 @@ pub fn update(
             };
 
             let mut current = crate::lockfile::Lockfile::load(target)?;
-            let adopted = if dry_run {
-                adopt_schema1_in_memory(target, &mut current)?;
-                None
+            let adopted = if current.needs_adoption() {
+                current = adopted_lock.clone();
+                if dry_run {
+                    None
+                } else {
+                    save_schema1_adoption(target, &current)?;
+                    adopted_paths.clone()
+                }
             } else {
-                adopt_schema1(target, &mut current)?
+                None
             };
-            if let Some(paths) = &adopted {
+            if let Some(paths) = adopted.as_ref().filter(|paths| !paths.is_empty()) {
                 let all = report.adopted.get_or_insert_with(Vec::new);
                 all.extend(paths.iter().cloned());
                 all.sort();
                 all.dedup();
             }
-
-            // Keep a dependency omitted during preparation if it is still
-            // present outside the recorded bundles and either the current
-            // lockfile or the projection identifies it as orphaned.
-            let retained_dependencies: std::collections::BTreeSet<_> = current
-                .items
-                .iter()
-                .filter(|entry| entry.source == source_label)
-                .filter(|entry| {
-                    let key = (entry.kind, entry.name.clone());
-                    prepared.changes().present.contains_key(&key) && !new_hashes.contains_key(&key)
-                })
-                .filter(|entry| {
-                    let name = entry.source_name.as_ref().unwrap_or(&entry.name);
-                    !current.bundles.iter().any(|bundle| {
-                        bundle.source == source_label && bundle.may_list(entry.kind, name)
-                    })
-                })
-                .filter(|entry| {
-                    current.is_orphaned_dependency(entry)
-                        || projected_orphans.contains(&(entry.kind, entry.name.clone()))
-                })
-                .map(|entry| (entry.kind, entry.name.clone()))
-                .collect();
 
             // A blocked replacement keeps the old record and files, so the
             // next update can retry the rename after the conflict is resolved.
@@ -2374,15 +2848,21 @@ pub fn update(
                     report.details.selection_skipped.push(name.clone());
                 }
             }
+            let skipped_items = items
+                .iter()
+                .filter(|item| item.action == PreviewAction::Skip)
+                .map(|item| (item.kind, item.name.clone()))
+                .collect();
             let preview = SourcePreview {
                 details: details.clone(),
                 source: source_label.clone(),
                 items,
                 kept_notes: install_preview.kept_notes,
                 handshake: install_preview.handshake,
+                bundle_changes: prepared.preview_bundle_changes(&current),
                 adopted,
                 vanished_bundles: droppable_vanished(
-                    &current,
+                    &prepared.project_records(&current, &skipped_items),
                     &source_label,
                     prepared.vanished_bundles(),
                     &source_entries
@@ -2484,6 +2964,7 @@ pub fn update(
                         target,
                         plugin_scope,
                         &repair_bundles,
+                        &|bundle| prepared.plugin_selection_for(bundle),
                     )?);
                 }
                 if !dry_run && decision == SourceDecision::Stop {
@@ -2499,7 +2980,12 @@ pub fn update(
             let changed_before = report.changed.len();
             let mut requirers = prepared.resolved_requirers();
             let vanished: Vec<String> = prepared.vanished_bundles().to_vec();
-            let install_report = prepared.commit(target, plugin_scope)?;
+            let install_report = prepared.commit(target, plugin_scope, &[])?;
+            let moved = if at.scope == Scope::Global {
+                moved_global_items(&install_report, &current)
+            } else {
+                BTreeMap::new()
+            };
             // Only the actual commit can confirm a replacement: neither a
             // conflict-free preview nor a planned item proves it was recorded.
             let blocked_renames: std::collections::BTreeSet<_> = renames
@@ -2602,7 +3088,8 @@ pub fn update(
             // failed removal returns before this point. Only `update <name>`
             // can leave a member that nothing explains, so only it keeps a
             // vanished record.
-            let dropped = drop_vanished_bundles(at, &source_label, &vanished)?;
+            let (dropped, kept_modules) = drop_vanished_bundles(at, &source_label, &vanished)?;
+            report.kept_opencode_modules.extend(kept_modules);
             report.vanished_bundles.extend(
                 dropped
                     .iter()
@@ -2612,14 +3099,16 @@ pub fn update(
             for name in dropped {
                 requirers.entry(name).or_default();
             }
-            update_dependency_records(
-                at,
-                target,
-                &dependency_roots,
-                &reached_bundles,
-                &applied_sources,
-                &requirers,
-            )?;
+            report
+                .kept_opencode_modules
+                .extend(update_dependency_records(
+                    at,
+                    target,
+                    &dependency_roots,
+                    &reached_bundles,
+                    &applied_sources,
+                    &requirers,
+                )?);
             for entry in &source_entries {
                 let kind = entry.kind;
                 if is_orphan(entry) || blocked_renames.contains(&(kind, entry.name.clone())) {
@@ -2645,7 +3134,11 @@ pub fn update(
                 } else if new_hash == recorded.hash && !recorded.pending.is_empty() {
                     UpdateStatus::CompletedInterrupted
                 } else if new_hash == recorded.hash {
-                    UpdateStatus::UpToDate
+                    moved
+                        .get(&(kind, entry.name.clone()))
+                        .map_or(UpdateStatus::UpToDate, |&kept_old_copy| {
+                            UpdateStatus::MovedToCurrentLayout { kept_old_copy }
+                        })
                 } else {
                     UpdateStatus::Updated {
                         old_hash: recorded.hash.clone(),
@@ -2679,7 +3172,12 @@ pub fn update(
                     Some(entry) if entry.hash == *new_hash && !entry.pending.is_empty() => {
                         UpdateStatus::CompletedInterrupted
                     }
-                    Some(entry) if entry.hash == *new_hash => continue,
+                    Some(entry) if entry.hash == *new_hash => {
+                        let Some(&kept_old_copy) = moved.get(&(*kind, name.clone())) else {
+                            continue;
+                        };
+                        UpdateStatus::MovedToCurrentLayout { kept_old_copy }
+                    }
                     _ => UpdateStatus::Updated {
                         old_hash: recorded.and_then(|e| e.hash.clone()),
                         new_hash: new_hash.clone(),
@@ -2716,6 +3214,7 @@ pub fn update(
                 if item.status.is_change() {
                     match item.status {
                         UpdateStatus::Updated { .. } => result.updated += 1,
+                        UpdateStatus::MovedToCurrentLayout { .. } => result.moved += 1,
                         UpdateStatus::CompletedInterrupted => result.completed += 1,
                         UpdateStatus::Removed => result.removed += 1,
                         UpdateStatus::UpToDate
@@ -2841,8 +3340,40 @@ fn local_bundle_root(path: &Path) -> Option<Result<PathBuf>> {
     is_bundle_label.then(|| super::install::bundle_file_root(path))
 }
 
+/// Add the protected directories of recorded local sources that the run
+/// did not prepare.
+pub(super) fn collect_recorded_overlap_sources(
+    lock: &Lockfile,
+    is_prepared: impl Fn(&str) -> bool,
+    out: &mut Vec<super::output::SourceItem>,
+) -> Result<()> {
+    let recorded: BTreeSet<&str> = lock
+        .bundles
+        .iter()
+        .map(|b| b.source.as_str())
+        .chain(lock.items.iter().map(|i| i.source.as_str()))
+        .collect();
+    for label in recorded {
+        if is_prepared(label) {
+            continue;
+        }
+        collect_recorded_local_items(label, out).with_context(|| {
+            // `remove --source` matches the sources of items only.
+            if lock.items.iter().any(|i| i.source == label) {
+                format!(
+                    "read the recorded source `{label}` for the overlap check; restore it, \
+                     or remove its items with `upskill remove --source {label}`"
+                )
+            } else {
+                format!("read the recorded source `{label}` for the overlap check; restore it")
+            }
+        })?;
+    }
+    Ok(())
+}
+
 /// Push to `out` the item directories of the source recorded as `label`,
-/// for the overlap checks of [`update`] and of [`remove`]
+/// for the overlap checks of `add`, [`update`] and [`remove`]
 /// (`check_removal_outside_sources`), when `label` is a local path. Every
 /// item is pushed without an installed name, so that its directory is
 /// protected. A directory that does not exist holds no item and pushes
@@ -2877,6 +3408,145 @@ fn collect_recorded_local_items(
         &super::plan::PlanNames::default(),
         out,
     )
+}
+
+/// A move deletes an earlier file with a current counterpart, or writes that
+/// counterpart while keeping the edited old copy. The value indicates whether
+/// an edited old copy with a current counterpart was kept.
+fn moved_global_items(
+    report: &super::InstallReport,
+    before: &Lockfile,
+) -> BTreeMap<(ItemKind, String), bool> {
+    let changed: BTreeSet<_> = report.changed.iter().map(PathBuf::as_path).collect();
+    let kept: BTreeSet<_> = report.kept_modified.iter().map(PathBuf::as_path).collect();
+    report
+        .planned
+        .iter()
+        .filter_map(|item| {
+            let key = (item.kind, item.name.clone());
+            if !report.recorded_items.contains(&key) {
+                return None;
+            }
+            let entry = before
+                .items
+                .iter()
+                .find(|entry| entry.kind == item.kind && entry.name == item.name)?;
+            let mut moved = false;
+            let mut kept_old_copy = false;
+            for file in entry.files.iter().chain(&entry.pending) {
+                let old = Path::new(&file.path);
+                let Some(new) = migrated_global_path(item.kind, &item.name, old) else {
+                    continue;
+                };
+                if item.files.iter().any(|file| file.rel == new) {
+                    let kept_old = kept.contains(old);
+                    moved |= changed.contains(old) || (kept_old && changed.contains(new.as_path()));
+                    kept_old_copy |= kept_old;
+                }
+            }
+            moved.then_some((key, kept_old_copy))
+        })
+        .collect()
+}
+
+/// The `(kind, installed name)` of each entry that no prepared source plans and
+/// that `update` keeps. An entry is kept in two cases:
+///
+/// - Its source still holds it, no bundle of its source that `lock` records
+///   lists it, and `still_required` holds it.
+/// - An installed item that the run did not evaluate and does not remove
+///   requires it, also when a recorded bundle listed it (issue #750), unless
+///   the run read the source of the entry and the source no longer holds it.
+///   The old name of an item that the rename rule replaces counts as removed,
+///   also when the replacement is blocked: the run read the replacement.
+///
+/// A kept entry can be such a requirer itself, so the entries are checked
+/// until none is added.
+fn retained_dependencies(
+    lock: &crate::lockfile::Lockfile,
+    sources: &[(
+        String,
+        Vec<crate::lockfile::LockedItem>,
+        super::prepared::PreparedInstall,
+    )],
+    still_required: &std::collections::BTreeSet<(ItemKind, String)>,
+) -> Result<std::collections::BTreeSet<(ItemKind, String)>> {
+    let evaluated: std::collections::BTreeSet<String> = sources
+        .iter()
+        .flat_map(|(_, _, prepared)| prepared.evaluated_requirers())
+        .collect();
+    let mut retained = std::collections::BTreeSet::new();
+    let mut unplanned = Vec::new();
+    for (label, entries, prepared) in sources {
+        let planned = prepared.planned_hashes();
+        for entry in entries {
+            let key = (entry.kind, entry.name.clone());
+            if planned.contains_key(&key) {
+                continue;
+            }
+            let name = entry.source_name.as_ref().unwrap_or(&entry.name);
+            let listed = lock
+                .bundles
+                .iter()
+                .any(|b| b.source == *label && b.may_list(entry.kind, name));
+            if entry.source == *label
+                && prepared.changes().present.contains_key(&key)
+                && !listed
+                && still_required.contains(&key)
+            {
+                retained.insert(key);
+            } else if !entry.required_by.is_empty() {
+                let root = sources
+                    .iter()
+                    .find_map(|(_, _, p)| p.adoption_source_root(&entry.source));
+                let held = match root {
+                    Some(root) => super::discovery::holds_item(&root, entry.kind, name)?,
+                    None => true,
+                };
+                if held {
+                    unplanned.push(entry);
+                }
+            }
+        }
+    }
+    let mut removed: std::collections::BTreeSet<(ItemKind, String)> = sources
+        .iter()
+        .flat_map(|(_, entries, prepared)| {
+            let planned = prepared.planned_hashes();
+            entries
+                .iter()
+                .map(|e| (e.kind, e.name.clone()))
+                .filter(move |key| !planned.contains_key(key))
+        })
+        .filter(|key| !retained.contains(key))
+        .collect();
+    let keeps = |label: &String, removed: &std::collections::BTreeSet<(ItemKind, String)>| {
+        let Some((kind, name)) = label.split_once(':') else {
+            return false;
+        };
+        let Ok(kind) = kind.parse::<ItemKind>() else {
+            return false;
+        };
+        let key = (kind, name.to_string());
+        !evaluated.contains(label)
+            && !removed.contains(&key)
+            && lock.items.iter().any(|i| i.kind == kind && i.name == name)
+    };
+    loop {
+        let kept: Vec<(ItemKind, String)> = unplanned
+            .iter()
+            .filter(|entry| entry.required_by.iter().any(|r| keeps(r, &removed)))
+            .map(|entry| (entry.kind, entry.name.clone()))
+            .collect();
+        if kept.is_empty() {
+            return Ok(retained);
+        }
+        unplanned.retain(|entry| !kept.contains(&(entry.kind, entry.name.clone())));
+        for key in kept {
+            removed.remove(&key);
+            retained.insert(key);
+        }
+    }
 }
 
 /// The bundles of `names` (vanished from `source`) whose records can be
@@ -2933,17 +3603,22 @@ fn droppable_vanished(
 /// that `droppable_vanished` accepts, and the plugin records of those
 /// bundles, as `remove` does. The other bundles of `names` keep their
 /// records. A plugin record stays when a recorded bundle of the same name in
-/// another source remains. Returns the dropped names. The caller has removed
+/// another source remains. Returns the dropped names and the modules kept
+/// in the global opencode config. The caller has removed
 /// the members that nothing keeps (the orphans); direct members stay
 /// installed (issue #649).
-fn drop_vanished_bundles(at: &ScopeRoot, source: &str, names: &[String]) -> Result<Vec<String>> {
+fn drop_vanished_bundles(
+    at: &ScopeRoot,
+    source: &str,
+    names: &[String],
+) -> Result<(Vec<String>, BTreeSet<String>)> {
     if names.is_empty() {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), BTreeSet::new()));
     }
     let mut lock = crate::lockfile::Lockfile::load(&at.root)?;
     let dropped = droppable_vanished(&lock, source, names, &std::collections::BTreeSet::new());
     if dropped.is_empty() {
-        return Ok(dropped);
+        return Ok((dropped, BTreeSet::new()));
     }
     lock.bundles
         .retain(|b| !(b.source == source && dropped.contains(&b.name)));
@@ -2954,9 +3629,9 @@ fn drop_vanished_bundles(at: &ScopeRoot, source: &str, names: &[String]) -> Resu
         .filter(|name| !lock.bundles.iter().any(|b| &b.name == *name))
         .cloned()
         .collect();
-    drop_bundle_plugins(at, &mut lock, &gone);
+    let kept_modules = drop_bundle_plugins(at, &mut lock, &gone);
     lock.save(&at.root)?;
-    Ok(dropped)
+    Ok((dropped, kept_modules))
 }
 
 /// Brings the records of the dependency bundles of `dependency_roots` up to
@@ -2974,9 +3649,9 @@ fn update_dependency_records(
     reached: &std::collections::BTreeSet<String>,
     applied: &std::collections::BTreeSet<String>,
     requirers: &std::collections::BTreeMap<String, Vec<String>>,
-) -> Result<()> {
+) -> Result<BTreeSet<String>> {
     if dependency_roots.is_empty() {
-        return Ok(());
+        return Ok(BTreeSet::new());
     }
     let mut lock = crate::lockfile::Lockfile::load(target)?;
     let before = lock.bundles.clone();
@@ -3011,11 +3686,11 @@ fn update_dependency_records(
         .filter(|b| !lock.bundles.iter().any(|kept| kept.name == b.name))
         .map(|b| b.name.clone())
         .collect();
-    drop_bundle_plugins(at, &mut lock, &dropped);
+    let kept_modules = drop_bundle_plugins(at, &mut lock, &dropped);
     if lock.bundles != before {
         lock.save(target)?;
     }
-    Ok(())
+    Ok(kept_modules)
 }
 
 /// Guard against the data-loss footgun in issue #196: when re-resolving a
@@ -3125,6 +3800,7 @@ mod tests {
             git_ref: None,
             items: vec![],
             kinds: vec![],
+            clients: vec![],
             required_by: vec![],
         });
         if let Some(item_source) = item_source {
@@ -3144,6 +3820,7 @@ mod tests {
             "name": "p",
             "client": "opencode",
             "identifier": "file:///plugin.js",
+            "config_write": true,
             "bundle": bundle,
             "status": status,
         }))
@@ -3237,11 +3914,12 @@ mod tests {
             git_ref: None,
             items: vec![],
             kinds: vec![],
+            clients: vec![],
             required_by: vec![],
         });
         lock.plugins.push(opencode_plugin("oc", "installed"));
         lock.save(&at.root).unwrap();
-        let dropped = drop_vanished_bundles(&at, "local:/one", &["oc".to_string()]).unwrap();
+        let (dropped, _) = drop_vanished_bundles(&at, "local:/one", &["oc".to_string()]).unwrap();
         assert_eq!(dropped, ["oc"]);
         let lock = crate::lockfile::Lockfile::load(&at.root).unwrap();
         assert_eq!(lock.bundles.len(), 1);
@@ -3347,7 +4025,7 @@ mod tests {
             &AddOptions::default(),
         )
         .unwrap()
-        .commit(target, PluginScope::Project)
+        .commit(target, PluginScope::Project, &[])
         .unwrap();
     }
 
@@ -4022,6 +4700,7 @@ mod tests {
             kept_notes: notes,
             handshake: Vec::new(),
             adopted: None,
+            bundle_changes: Vec::new(),
             vanished_bundles: Vec::new(),
         }
     }

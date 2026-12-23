@@ -217,13 +217,41 @@ fn parse_major_version(line: &str) -> Option<u64> {
 }
 
 /// Install a GitHub Copilot CLI plugin via `copilot plugin marketplace add`
-/// followed by `copilot plugin install`. The marketplace-add step is
-/// idempotent. Unlike Claude, Copilot CLI does not support a `--scope` flag.
+/// followed by `copilot plugin install`. A marketplace that is already
+/// registered from the same source is not an error. Unlike Claude, Copilot CLI does not
+/// support a `--scope` flag.
 pub fn install_copilot_plugin(source: &str, marketplace: &str, plugin: &str) -> PluginOutcome {
-    // Step 1: Add marketplace source (idempotent).
+    // Step 1: Add marketplace source. Copilot CLI 1.0.119 exits 1 when the
+    // marketplace is already registered. The install step runs only when
+    // `marketplace list` shows that name registered from `source`; a name
+    // registered from another source would install another plugin.
     let result = run_command("copilot", &["plugin", "marketplace", "add", source]);
     match result {
         PluginOutcome::CliNotFound => return PluginOutcome::CliNotFound,
+        PluginOutcome::Failed {
+            ref stderr,
+            exit_code,
+        } if stderr.contains("already registered") => {
+            let registered = match run_command_output("copilot", &["plugin", "marketplace", "list"])
+            {
+                CommandOutput::Success { stdout } => {
+                    registered_marketplace_source(&stdout, marketplace)
+                }
+                _ => None,
+            };
+            match registered {
+                Some(found) if same_marketplace_source(&found, source) => {}
+                Some(found) => {
+                    return PluginOutcome::Failed {
+                        exit_code,
+                        stderr: format!(
+                            "marketplace \"{marketplace}\" is already registered from {found}, not from {source}"
+                        ),
+                    };
+                }
+                None => return result,
+            }
+        }
         PluginOutcome::Failed { .. } => return result,
         PluginOutcome::Success => {}
         PluginOutcome::ManualInstructions | PluginOutcome::UnsupportedVersion { .. } => {
@@ -235,6 +263,36 @@ pub fn install_copilot_plugin(source: &str, marketplace: &str, plugin: &str) -> 
     // marketplace NAME, not the source.
     let install_ref = format!("{plugin}@{marketplace}");
     run_command("copilot", &["plugin", "install", &install_ref])
+}
+
+/// The source of the marketplace `name` in the output of
+/// `copilot plugin marketplace list`, from a line such as
+/// `  • name (GitHub: owner/repo)`. `None` when no line names it.
+fn registered_marketplace_source(list: &str, name: &str) -> Option<String> {
+    list.lines().find_map(|line| {
+        let rest = line.trim().trim_start_matches(['•', '◆']).trim_start();
+        let detail = rest
+            .strip_prefix(name)?
+            .trim()
+            .strip_prefix('(')?
+            .strip_suffix(')')?;
+        let location = detail
+            .split_once(": ")
+            .map_or(detail, |(_, location)| location);
+        Some(location.trim().to_string())
+    })
+}
+
+/// Compare two marketplace sources: `owner/repo` equals
+/// `https://github.com/owner/repo[.git]`, case ignored.
+fn same_marketplace_source(a: &str, b: &str) -> bool {
+    fn key(source: &str) -> String {
+        let source = source.trim().trim_end_matches('/');
+        let source = source.strip_suffix(".git").unwrap_or(source);
+        let source = source.strip_prefix("https://github.com/").unwrap_or(source);
+        source.to_lowercase()
+    }
+    key(a) == key(b)
 }
 
 // ---------------------------------------------------------------------------
@@ -342,6 +400,100 @@ pub fn check_claude_plugin_installed(plugin_name: &str, scope: PluginScope) -> P
         &["plugin", "list", "--scope", scope.as_claude_flag()],
     );
     check_output_for_substring(out, plugin_name)
+}
+
+/// Run `program args` with `fetch::run_until` and map the result to a
+/// [`CommandOutput`]. A timeout is a `Failed` output with no exit code.
+fn run_command_output_until(
+    program: &str,
+    args: &[&str],
+    deadline: std::time::Instant,
+) -> CommandOutput {
+    use crate::fetch::{RunError, run_until_with};
+    #[cfg(windows)]
+    let cmd = {
+        let mut cmd = Command::new("cmd");
+        cmd.arg("/c").arg(program).args(args);
+        cmd
+    };
+    #[cfg(not(windows))]
+    let cmd = {
+        let mut cmd = Command::new(program);
+        cmd.args(args);
+        cmd
+    };
+    // On Windows the deadline kills the whole process tree: the program that
+    // `cmd /c` started would otherwise keep the output pipes open.
+    match run_until_with(cmd, deadline, true) {
+        Ok(stdout) => CommandOutput::Success { stdout },
+        Err(RunError::TimedOut) => CommandOutput::Failed {
+            exit_code: None,
+            stderr: format!("{program} did not answer before the deadline"),
+        },
+        // The spawn error of a missing program is an `os error 2` (ENOENT).
+        Err(RunError::Failed(msg)) if msg.contains("os error 2") => CommandOutput::CliNotFound,
+        Err(RunError::Failed(msg)) => CommandOutput::Failed {
+            exit_code: None,
+            stderr: msg,
+        },
+    }
+}
+
+/// Like [`check_claude_plugin_installed`], and the check ends at `deadline`:
+/// a CLI that has not answered by then gives `QueryFailed`.
+pub fn check_claude_plugin_installed_until(
+    plugin_name: &str,
+    scope: PluginScope,
+    deadline: std::time::Instant,
+) -> PluginCheckResult {
+    let out = run_command_output_until(
+        "claude",
+        &["plugin", "list", "--scope", scope.as_claude_flag()],
+        deadline,
+    );
+    check_output_for_substring(out, plugin_name)
+}
+
+/// Check whether a Copilot CLI plugin `<plugin>@<marketplace>` is installed.
+///
+/// Runs `copilot plugin list` and ends at `deadline`. The output has an
+/// `Installed plugins:` section whose lines read `  • <plugin>@<marketplace>
+/// (v<version>)`; built-in plugins are in another section and have no
+/// marketplace.
+pub fn check_copilot_plugin_installed_until(
+    name: &str,
+    deadline: std::time::Instant,
+) -> PluginCheckResult {
+    match run_command_output_until("copilot", &["plugin", "list"], deadline) {
+        CommandOutput::CliNotFound => PluginCheckResult::CliNotFound,
+        CommandOutput::Failed { exit_code, stderr } => {
+            PluginCheckResult::QueryFailed { exit_code, stderr }
+        }
+        CommandOutput::Success { stdout } => {
+            if copilot_list_has_plugin(&stdout, name) {
+                PluginCheckResult::Installed
+            } else {
+                PluginCheckResult::NotInstalled
+            }
+        }
+    }
+}
+
+/// True when the `Installed plugins:` section of `copilot plugin list` output
+/// has a line whose first token after `•` is exactly `name`.
+fn copilot_list_has_plugin(list: &str, name: &str) -> bool {
+    let mut in_installed = false;
+    for line in list.lines() {
+        let trimmed = line.trim();
+        if let Some(item) = trimmed.strip_prefix('•') {
+            if in_installed && item.split_whitespace().next() == Some(name) {
+                return true;
+            }
+        } else if !trimmed.is_empty() {
+            in_installed = trimmed == "Installed plugins:";
+        }
+    }
+    false
 }
 
 /// Check whether a VS Code extension is installed.
@@ -514,6 +666,55 @@ pub(crate) fn run_command(program: &str, args: &[&str]) -> PluginOutcome {
 mod tests {
     use super::*;
 
+    const COPILOT_LIST_INSTALLED: &str = "Built-in plugins:\n  • computer-use (v0.1.102) [disabled]\n  • browser-use (v0.2.1) [disabled]\n\nInstalled plugins:\n  • upskill@metapowers (v0.9.9)\n";
+    const COPILOT_LIST_NONE: &str = "No plugins installed.\n\nUse 'copilot plugin install <source>' to install a plugin.\nBuilt-in plugins:\n  • computer-use (v0.1.102) [disabled]\n  • browser-use (v0.2.1) [disabled]\n";
+
+    #[test]
+    fn copilot_list_matches_only_installed_section() {
+        assert!(copilot_list_has_plugin(
+            COPILOT_LIST_INSTALLED,
+            "upskill@metapowers"
+        ));
+        assert!(!copilot_list_has_plugin(
+            COPILOT_LIST_INSTALLED,
+            "upskill@other"
+        ));
+        assert!(!copilot_list_has_plugin(COPILOT_LIST_INSTALLED, "upskill"));
+        assert!(!copilot_list_has_plugin(
+            COPILOT_LIST_NONE,
+            "upskill@metapowers"
+        ));
+        // A built-in entry is never an installed plugin.
+        assert!(!copilot_list_has_plugin(COPILOT_LIST_NONE, "computer-use"));
+    }
+
+    #[test]
+    fn copilot_list_ignores_a_line_after_the_installed_section() {
+        let list =
+            "Installed plugins:\n  • a@m (v1)\n\nOther plugins:\n  • upskill@metapowers (v1)\n";
+        assert!(copilot_list_has_plugin(list, "a@m"));
+        assert!(!copilot_list_has_plugin(list, "upskill@metapowers"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_command_that_outlives_the_deadline_is_a_failed_output() {
+        let start = std::time::Instant::now();
+        let deadline = start + std::time::Duration::from_millis(300);
+        let out = run_command_output_until("sh", &["-c", "sleep 30"], deadline);
+        assert!(start.elapsed() < std::time::Duration::from_secs(10));
+        match out {
+            CommandOutput::Failed { exit_code, stderr } => {
+                assert_eq!(exit_code, None);
+                assert!(
+                    stderr.contains("did not answer before the deadline"),
+                    "{stderr}"
+                );
+            }
+            _ => panic!("expected a failed output"),
+        }
+    }
+
     #[test]
     fn parse_major_version_reads_the_forms_of_opencode() {
         assert_eq!(parse_major_version("opencode v2.1.4"), Some(2));
@@ -570,6 +771,34 @@ mod tests {
     fn install_opencode_returns_cli_not_found_when_binary_missing() {
         let result = run_command("nonexistent-opencode-xyz-42", &["plugin", "test-module"]);
         assert_eq!(result, PluginOutcome::CliNotFound);
+    }
+
+    #[test]
+    fn registered_marketplace_source_reads_the_list_line() {
+        let list = "Included with GitHub Copilot:\n  ◆ awesome-copilot (GitHub: github/awesome-copilot)\n\nRegistered marketplaces:\n  • superpowers-marketplace (GitHub: obra/superpowers-marketplace)\n  • metapowers (GitHub: driftsys/metapowers)\n";
+        assert_eq!(
+            registered_marketplace_source(list, "metapowers").as_deref(),
+            Some("driftsys/metapowers")
+        );
+        assert_eq!(
+            registered_marketplace_source(list, "superpowers-marketplace").as_deref(),
+            Some("obra/superpowers-marketplace")
+        );
+        assert_eq!(registered_marketplace_source(list, "meta"), None);
+        assert_eq!(registered_marketplace_source(list, "absent"), None);
+    }
+
+    #[test]
+    fn same_marketplace_source_accepts_github_url_forms() {
+        assert!(same_marketplace_source(
+            "Obra/Superpowers",
+            "https://github.com/obra/superpowers.git"
+        ));
+        assert!(same_marketplace_source(
+            "obra/superpowers",
+            "obra/superpowers/"
+        ));
+        assert!(!same_marketplace_source("obra/superpowers", "someone/else"));
     }
 
     #[test]

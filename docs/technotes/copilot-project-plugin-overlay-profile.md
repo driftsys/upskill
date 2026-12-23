@@ -174,8 +174,8 @@ This section describes code that issue
 [#540](https://github.com/driftsys/upskill/issues/540) removed; the command
 below no longer runs.
 
-Task [#448](https://github.com/driftsys/upskill/issues/448) adds a pure planning
-mode to the existing qualification script:
+Task [#448](https://github.com/driftsys/upskill/issues/448) added an offline
+planning mode to the removed qualification script.
 
 ```bash
 python3 scripts/qualify-plugin-rules.py --plan-copilot-overlay PACKET.json
@@ -237,13 +237,12 @@ managed-policy checks, persistent attempt accounting and native-effect recovery
 remain separate unimplemented boundaries. Passing these guards never admits a
 paid native process or substitutes for the required native replay.
 
-The implementation, `scripts/qualify-plugin-rules.py`, and the offline
-acceptance tests, `scripts/tests/test_copilot_overlay_planning.py`, were the
-executable references for this layer. Issue
-[#540](https://github.com/driftsys/upskill/issues/540) removed both files. The
-archived [spec](../archive/specs/2026-10-31-copilot-overlay-offline-guards.md)
-and [plan](../archive/plans/2026-10-31-copilot-overlay-offline-guards.md) retain
-its working scope and execution ceremony. Issue #540 also removed the Q11/Q11b
+Issue [#540](https://github.com/driftsys/upskill/issues/540) removed this
+layer's script (`scripts/qualify-plugin-rules.py`) and offline tests
+(`scripts/tests/test_copilot_overlay_planning.py`). The archived
+[spec](../archive/specs/2026-10-31-copilot-overlay-offline-guards.md) and
+[plan](../archive/plans/2026-10-31-copilot-overlay-offline-guards.md) retain its
+working scope and execution ceremony. Issue #540 also removed the Q11/Q11b
 classifiers.
 
 The

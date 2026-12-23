@@ -1,8 +1,11 @@
 //! One install of one source, divided into two steps so that a caller can
 //! stop between them: [`prepare_install`] fetches, resolves, checks and
-//! plans, and writes nothing; [`PreparedInstall::commit`] adopts a
-//! `schema: 1` lockfile when needed, writes the plan, installs plugins and
-//! MCP servers, saves the lockfile and writes the hand-shake files.
+//! plans, and writes nothing. [`PreparedInstall::commit`] adopts a
+//! `schema: 1` lockfile when needed, journals planned output changes before
+//! applying them, and installs plugins and MCP servers. It stages the exclusion
+//! removals and any accompanying global opencode instruction changes before
+//! the final lockfile save, then cleans up temporary files and writes the
+//! remaining hand-shake files.
 //! [`PreparedInstall::preview`] tells, without any change, what `commit`
 //! would do.
 
@@ -20,10 +23,11 @@ use super::install::{
 };
 use super::plan::{self, PlannedItem};
 use super::{
-    AddOptions, AdoptedBeforeFailure, InstallReport, ItemKind, PreviewAction, PreviewItem,
-    bundle_item_names, fetch_ssot, owned,
+    AddOptions, AdoptedBeforeFailure, InstallReport, ItemKind, PreviewAction, PreviewBundleChange,
+    PreviewItem, TemporaryClone, bundle_item_names, fetch_ssot, owned,
 };
-use crate::lockfile::{LockedItem, Lockfile, SourceStamp};
+use crate::lockfile::{LockedBundle, LockedItem, Lockfile, SourceStamp};
+use crate::mcp::McpTarget;
 use crate::model::{PackOnlyKind, pack_only_items};
 use crate::plugin::PluginScope;
 use crate::source::InstallSource;
@@ -61,7 +65,13 @@ pub(super) struct PreparedInstall {
     /// The fetched root of the entry source: a directory or a bundle file.
     local_source: PathBuf,
     /// Deletes the clone of the entry source when dropped.
-    _tmp_guard: Option<tempfile::TempDir>,
+    _tmp_guard: Option<TemporaryClone>,
+}
+
+struct InstallCommit<'a> {
+    own_excludes: &'a [String],
+    interrupted: &'a dyn Fn() -> bool,
+    save_lock: &'a mut dyn FnMut(&Lockfile) -> Result<()>,
 }
 
 /// The `requires` provenance of one run; see
@@ -248,10 +258,9 @@ fn prepare(
     // entries of the source that a dependency bundle lists
     // (`direct_requests`), stay installed while the source still holds them;
     // a name that matches nothing in the source is dropped from the request,
-    // so that the item is removed as no longer in the source. `nothing_left` marks a request
-    // that was not empty and has nothing left: the run installs nothing and
-    // must not fall back to the whole source (an empty request means the
-    // whole source).
+    // so that the item is removed as no longer in the source. `nothing_left` marks an update
+    // that requests no item: it installs nothing outside its bundles and must
+    // not fall back to the whole source, as an empty request of `add` does.
     let present_items: Vec<String>;
     let mut nothing_left = false;
     // The `(kind, name)` pairs requested by recovery of direct items.
@@ -279,8 +288,7 @@ fn prepare(
             })
             .cloned()
             .collect();
-        nothing_left =
-            present_items.is_empty() && (!wanted.is_empty() || !vanished_bundles.is_empty());
+        nothing_left = present_items.is_empty();
         &present_items
     } else {
         items
@@ -738,6 +746,13 @@ fn prepare(
         );
     }
     report.excluded = excluded.into_iter().collect();
+    // Keep the resolved bundles for both the preview and the install steps.
+    if !resolved_bundles.is_empty() {
+        report.bundles = resolved_bundles
+            .iter()
+            .map(|rb| rb.bundle.clone())
+            .collect();
+    }
     Ok(PreparedInstall {
         changes,
         label,
@@ -766,16 +781,12 @@ impl PreparedInstall {
         if !self.options.kinds.is_empty() {
             return Vec::new();
         }
-        if self.resolved_bundles.is_empty() {
-            pack_only_items(&self.report.bundles)
-        } else {
-            let bundles: Vec<_> = self
-                .resolved_bundles
-                .iter()
-                .map(|resolved| resolved.bundle.clone())
-                .collect();
-            pack_only_items(&bundles)
-        }
+        pack_only_items(&self.report.bundles)
+    }
+
+    /// The plugin selection of the bundle named `bundle` (#743).
+    pub fn plugin_selection_for(&self, bundle: &str) -> crate::select::ClientSelection {
+        self.options.plugin_selection_for(bundle).clone()
     }
 
     /// Items whose audience shares no client with the consumer selection.
@@ -865,6 +876,14 @@ impl PreparedInstall {
         &self.source_items
     }
 
+    /// Reuse a source fetched by this run when planning schema-1 ownership.
+    pub fn adoption_source_root(&self, label: &str) -> Option<PathBuf> {
+        if label == self.label {
+            return Some(self.local_source.clone());
+        }
+        self.closure.as_ref()?.source_roots.get(label).cloned()
+    }
+
     /// `(kind, installed name) -> source hash` of every planned item.
     pub fn planned_hashes(&self) -> BTreeMap<(ItemKind, String), Option<String>> {
         self.report
@@ -924,6 +943,11 @@ impl PreparedInstall {
         refresh_required_by(lock, &self.requires_provenance())
     }
 
+    /// The label `"kind:name"` of every item whose `requires` this run read.
+    pub fn evaluated_requirers(&self) -> BTreeSet<String> {
+        self.requires_provenance().evaluated.into_iter().collect()
+    }
+
     /// Names of the rules that this install plans, for any client.
     fn rule_names(&self) -> BTreeSet<String> {
         self.report
@@ -968,8 +992,9 @@ impl PreparedInstall {
     /// direct-item closure, including bundle members even without direct items.
     /// The bundle closure contributes no item-level `required_by` edges.
     /// `required_by` maps each dependency reached by the item closure to its
-    /// requirers; an excluded dependency is not reached and has no entry. A kind-restricted install refreshes only
-    /// planned entries, including entries from other sources.
+    /// requirers; an excluded dependency is not reached and has no entry.
+    /// A kind-restricted install refreshes only planned entries, including
+    /// entries from other sources.
     fn requires_provenance(&self) -> RequiresProvenance {
         // Translate `requires` provenance through any applied `--as` aliases so
         // the recorded `required_by` is consistent with the post-alias names that
@@ -1105,6 +1130,174 @@ impl PreparedInstall {
         new_items
     }
 
+    /// The bundle records that the install writes, including the provenance
+    /// from other resolutions that this one did not evaluate.
+    fn bundle_records(&self, lock: &Lockfile) -> Vec<LockedBundle> {
+        if self.resolved_bundles.is_empty() {
+            return self
+                .report
+                .bundles
+                .iter()
+                .map(|bundle| LockedBundle {
+                    kinds: self.options.kinds.clone(),
+                    clients: self
+                        .options
+                        .plugin_selection_for(&bundle.name)
+                        .recorded_names(),
+                    name: bundle.name.clone(),
+                    source: self.label.clone(),
+                    git_ref: self.git_ref.clone(),
+                    items: bundle_item_names(bundle),
+                    required_by: Vec::new(),
+                })
+                .collect();
+        }
+
+        self.resolved_bundles
+            .iter()
+            .map(|rb| {
+                let existing = lock.bundles.iter().find(|b| b.name == rb.bundle.name);
+                let required_by = match existing {
+                    Some(existing)
+                        if rb.required_by.is_empty() && self.options.keep_recorded_requirers =>
+                    {
+                        existing.required_by.clone()
+                    }
+                    _ if rb.required_by.is_empty() => Vec::new(),
+                    Some(existing) if existing.required_by.is_empty() => Vec::new(),
+                    Some(existing) => {
+                        let mut merged: BTreeSet<String> = existing
+                            .required_by
+                            .iter()
+                            .filter(|r| {
+                                !self
+                                    .resolved_bundles
+                                    .iter()
+                                    .any(|o| format!("bundle:{}", o.bundle.name) == **r)
+                            })
+                            .cloned()
+                            .collect();
+                        merged.extend(rb.required_by.iter().cloned());
+                        merged.into_iter().collect()
+                    }
+                    None => rb.required_by.clone(),
+                };
+                LockedBundle {
+                    required_by,
+                    clients: self
+                        .options
+                        .plugin_selection_for(&rb.bundle.name)
+                        .recorded_names(),
+                    kinds: match existing {
+                        Some(existing)
+                            if self.options.keep_recorded_requirers
+                                && existing.source == rb.source_label =>
+                        {
+                            existing.kinds.clone()
+                        }
+                        _ => self.options.kinds.clone(),
+                    },
+                    name: rb.bundle.name.clone(),
+                    source: rb.source_label.clone(),
+                    git_ref: rb.git_ref.clone(),
+                    items: bundle_item_names(&rb.bundle),
+                }
+            })
+            .collect()
+    }
+
+    pub fn preview_bundle_changes(&self, lock: &Lockfile) -> Vec<PreviewBundleChange> {
+        let mut changes: Vec<_> = self
+            .bundle_records(lock)
+            .into_iter()
+            .filter(|record| !lock.bundles.contains(record))
+            .map(|record| PreviewBundleChange::RecordBundle { name: record.name })
+            .collect();
+        if !self.options.kinds.is_empty() {
+            return changes;
+        }
+
+        for bundle in &self.report.bundles {
+            for target in McpTarget::ALL {
+                let client = target.name();
+                for (name, entry) in &bundle.plugins {
+                    let declared = match target {
+                        McpTarget::Claude => entry.claude.is_some(),
+                        McpTarget::Copilot => entry.copilot.is_some(),
+                        McpTarget::VsCode => entry.vscode.is_some(),
+                        McpTarget::OpenCode => entry.opencode.is_some(),
+                    };
+                    if declared
+                        && self
+                            .options
+                            .plugin_selection_for(&bundle.name)
+                            .targets_mcp(target)
+                        && !lock
+                            .plugins
+                            .iter()
+                            .any(|record| record.client == client && record.name == *name)
+                    {
+                        changes.push(PreviewBundleChange::InstallPlugin {
+                            name: name.clone(),
+                            client,
+                        });
+                    }
+                }
+                if !self.options.selection.targets_mcp(target) {
+                    continue;
+                }
+                for name in bundle.mcps.keys() {
+                    if !lock
+                        .mcps
+                        .iter()
+                        .any(|record| record.client == client && record.name == *name)
+                    {
+                        changes.push(PreviewBundleChange::AddMcpServer {
+                            name: name.clone(),
+                            client,
+                        });
+                    }
+                }
+            }
+        }
+        // Two bundles can declare the same plugin or MCP server for a
+        // client; the apply writes one record for it, so it is listed once.
+        let mut seen = Vec::new();
+        changes.retain(|change| {
+            let new = !seen.contains(change);
+            if new {
+                seen.push(change.clone());
+            }
+            new
+        });
+        changes
+    }
+
+    /// The bundle and requirement records of `lock` after a commit of this
+    /// plan, with the planned items that `lock` does not record and that are
+    /// not in `skipped`. A recorded item keeps its record, whose `required_by`
+    /// the refresh below brings up to date.
+    pub fn project_records(
+        &self,
+        lock: &Lockfile,
+        skipped: &BTreeSet<(ItemKind, String)>,
+    ) -> Lockfile {
+        let mut projected = lock.clone();
+        for item in self.new_items(lock) {
+            let recorded = |i: &LockedItem| i.kind == item.kind && i.name == item.name;
+            if !skipped.contains(&(item.kind, item.name.clone()))
+                && !projected.items.iter().any(recorded)
+            {
+                projected.upsert(item);
+            }
+        }
+        self.refresh_required_by(&mut projected);
+        for record in self.bundle_records(lock) {
+            projected.upsert_bundle(record);
+        }
+        projected
+    }
+
     /// What `commit` would do now, against `lock`. Writes nothing.
     ///
     /// `lock` is the lockfile that `commit` would use: for a `schema: 1`
@@ -1174,22 +1367,77 @@ impl PreparedInstall {
         })
     }
 
-    /// Writes the prepared install: adopts a `schema: 1` lockfile if
-    /// needed, writes the plan, runs the plugin and MCP steps, saves the
-    /// lockfile and writes the hand-shake files.
+    /// Check and apply the plan, saving a pending journal before any file
+    /// writes that require it. Move aside the files of installed items
+    /// excluded by this command before saving the completed lockfile. On a
+    /// pre-save failure, restore those files and retain any pending journal.
     ///
-    /// Loads the lockfile, adopts a `schema: 1` lockfile (the adoption is
-    /// saved before any file is written), decides the plan again from the
-    /// disk with [`apply::decide_plan`] and executes it with
-    /// [`apply::execute_plan`]. Every error after the adoption carries the
-    /// adopted paths as [`AdoptedBeforeFailure`], so that `main.rs` can
-    /// still print the adoption notice.
-    pub fn commit(self, target: &Path, plugin_scope: PluginScope) -> Result<InstallReport> {
+    /// `own_excludes` are the command-line excludes. Inherited excludes
+    /// skip items during resolution. Errors after saving a schema-1
+    /// adoption carry its paths as [`AdoptedBeforeFailure`].
+    pub fn commit(
+        self,
+        target: &Path,
+        plugin_scope: PluginScope,
+        own_excludes: &[String],
+    ) -> Result<InstallReport> {
+        self.commit_cancellable(target, plugin_scope, own_excludes, &|| false)
+    }
+
+    pub fn commit_cancellable(
+        mut self,
+        target: &Path,
+        plugin_scope: PluginScope,
+        own_excludes: &[String],
+        interrupted: &dyn Fn() -> bool,
+    ) -> Result<InstallReport> {
         let mut lock = Lockfile::load(target)?;
-        let adopted = owned::adopt_schema1(target, &mut lock)?;
-        let result = self.commit_adopted(target, plugin_scope, lock, adopted.clone());
+        apply::check_lockfile_records(target, &lock)?;
+        super::lifecycle::recover_excluded_files(target, &lock)?;
+        let mut adoption_saved = own_excludes.is_empty();
+        let adopted = if adoption_saved {
+            owned::adopt_schema1(target, &mut lock, |label| self.adoption_source_root(label))?
+        } else {
+            owned::adopt_schema1_in_memory(target, &mut lock, |label| {
+                self.adoption_source_root(label)
+            })?
+            .map(|adoption| adoption.paths)
+        };
+        let result = (|| {
+            let new_items = self.new_items(&lock);
+            let decision = apply::decide_plan(
+                target,
+                &lock,
+                &self.report.planned,
+                self.options.overwrite,
+                Some(&new_items),
+                self.options.keep_unwithheld_edits,
+            )?;
+            let mut save_lock = |lock: &Lockfile| {
+                if adopted.is_some() && !adoption_saved {
+                    owned::save_schema1_adoption(target, lock)?;
+                    adoption_saved = true;
+                    Ok(())
+                } else {
+                    lock.save(target)
+                }
+            };
+            self.report.adopted = adopted.clone();
+            self.commit_adopted(
+                target,
+                plugin_scope,
+                lock,
+                new_items,
+                decision,
+                InstallCommit {
+                    own_excludes,
+                    interrupted,
+                    save_lock: &mut save_lock,
+                },
+            )
+        })();
         match (result, adopted) {
-            (Err(err), Some(paths)) if !paths.is_empty() => {
+            (Err(err), Some(paths)) if adoption_saved && !paths.is_empty() => {
                 Err(err.context(AdoptedBeforeFailure { paths }))
             }
             (result, _) => result,
@@ -1202,46 +1450,50 @@ impl PreparedInstall {
         target: &Path,
         plugin_scope: PluginScope,
         mut lock: Lockfile,
-        adopted: Option<Vec<String>>,
+        new_items: Vec<LockedItem>,
+        decision: PlanDecision,
+        commit: InstallCommit<'_>,
     ) -> Result<InstallReport> {
-        let new_items = self.new_items(&lock);
         let provenance = self.requires_provenance();
         let opencode_rules = self.opencode_rule_names();
         let rule_names = self.rule_names();
+        let bundle_records = self.bundle_records(&lock);
         // The lockfile before this install changes it.
         let lock_before = lock.clone();
         let PreparedInstall {
             changes: _,
             label,
-            git_ref,
+            git_ref: _,
             commit: _,
             options,
             requested,
             mut report,
             closure: _closure,
-            resolved_bundles,
+            resolved_bundles: _,
             vanished_bundles: _,
             holds_content: _,
             source_items: _,
             local_source: _,
             _tmp_guard,
         } = self;
-        report.adopted = adopted;
-
-        let decision = apply::decide_plan(
-            target,
-            &lock,
-            &report.planned,
-            options.overwrite,
-            Some(&new_items),
-            options.keep_unwithheld_edits,
-        )?;
+        let source = super::source_key(&label);
+        let is_excluded = |item: &LockedItem| {
+            let name = item.source_name.as_ref().unwrap_or(&item.name);
+            commit.own_excludes.contains(name)
+                && !requested.contains(name)
+                && (options.kinds.is_empty() || options.kinds.contains(&item.kind))
+                && super::source_key(&item.source) == source
+        };
+        if !commit.own_excludes.is_empty() {
+            super::lifecycle::check_excluded_files(target, &lock, is_excluded)?;
+        }
         let outcome = apply::execute_plan(
             target,
             &mut lock,
             &report.planned,
             decision,
             Some(&new_items),
+            &mut *commit.save_lock,
         )?;
         let mut recorded = outcome.recorded;
         report.kept_modified = outcome.kept;
@@ -1251,6 +1503,7 @@ impl PreparedInstall {
         report.conflicts = outcome.skipped;
         report.forced = outcome.forced;
         report.changed = outcome.changed;
+        report.written_files = outcome.written_files;
         // A skipped item keeps its lockfile entry, or gets none. An item kept
         // for its modified files keeps its lockfile entry, except for its
         // commit. In both, only `required_by` can change, by the refresh below.
@@ -1261,28 +1514,11 @@ impl PreparedInstall {
             .map(|c| (c.kind, c.name.clone()))
             .collect();
 
-        // A bundle-shaped install resolves its items per source above (no bundles
-        // in the per-source reports); attach the resolved bundles so plugin/MCP
-        // install and the lockfile see them with their own sources.
-        if !resolved_bundles.is_empty() {
-            report.bundles = resolved_bundles
-                .iter()
-                .map(|rb| rb.bundle.clone())
-                .collect();
-        }
-
-        if options.kinds.is_empty() {
-            // -- Plugin installation (ADR-0008) --
-            report.plugin_results =
-                install_plugins_from_bundles(&report.bundles, plugin_scope, target);
-
-            // -- MCP server configuration (ADR-0010), restricted to the selection --
-            report.mcp_results = install_mcps_from_bundles(
-                &report.bundles,
-                plugin_scope,
-                target,
-                &options.selection,
-            );
+        // With exclusions, plugins and MCP servers wait until the removal is
+        // saved, so a failed removal leaves no unrecorded client change.
+        let excluding = !commit.own_excludes.is_empty();
+        if options.kinds.is_empty() && !excluding {
+            install_bundle_extras(&mut report, &options, plugin_scope, target);
         }
 
         // `required_by` of every entry, also of a skipped or kept item, gets
@@ -1342,97 +1578,93 @@ impl PreparedInstall {
                 .collect()
         };
         lock.record_excludes(&options.excludes, &named);
-        if resolved_bundles.is_empty() {
-            // Same-source bundle install (no cross-source provenance): every bundle
-            // came from the entry source.
-            for bundle in &report.bundles {
-                lock.upsert_bundle(crate::lockfile::LockedBundle {
-                    kinds: options.kinds.clone(),
-                    name: bundle.name.clone(),
-                    source: label.clone(),
-                    git_ref: git_ref.clone(),
-                    items: bundle_item_names(bundle),
-                    required_by: Vec::new(),
-                });
-            }
-        } else {
-            // Bundle closure: record each bundle under its OWN source and ref.
-            for rb in &resolved_bundles {
-                // A recorded root stays a root. Otherwise the requirers that
-                // this run resolved are replaced by the ones it found, and the
-                // requirers of other runs are kept.
-                let existing = lock.bundles.iter().find(|b| b.name == rb.bundle.name);
-                let required_by = match existing {
-                    Some(existing)
-                        if rb.required_by.is_empty() && options.keep_recorded_requirers =>
-                    {
-                        existing.required_by.clone()
-                    }
-                    _ if rb.required_by.is_empty() => Vec::new(),
-                    Some(existing) if existing.required_by.is_empty() => Vec::new(),
-                    Some(existing) => {
-                        let mut merged: BTreeSet<String> = existing
-                            .required_by
-                            .iter()
-                            .filter(|r| {
-                                !resolved_bundles
-                                    .iter()
-                                    .any(|o| format!("bundle:{}", o.bundle.name) == **r)
-                            })
-                            .cloned()
-                            .collect();
-                        merged.extend(rb.required_by.iter().cloned());
-                        merged.into_iter().collect()
-                    }
-                    None => rb.required_by.clone(),
-                };
-                lock.upsert_bundle(crate::lockfile::LockedBundle {
-                    required_by,
-                    kinds: match existing {
-                        Some(existing)
-                            if options.keep_recorded_requirers
-                                && existing.source == rb.source_label =>
-                        {
-                            existing.kinds.clone()
-                        }
-                        _ => options.kinds.clone(),
-                    },
-                    name: rb.bundle.name.clone(),
-                    source: rb.source_label.clone(),
-                    git_ref: rb.git_ref.clone(),
-                    items: bundle_item_names(&rb.bundle),
-                });
-            }
+        for record in bundle_records {
+            lock.upsert_bundle(record);
         }
-        // Record installed and warn-skipped plugins in the lockfile so that
-        // `doctor` can surface skipped ones and verify installed ones.
-        record_plugin_results(&mut lock, &report.plugin_results, plugin_scope);
-        // Record configured and warn-skipped MCP servers in the lockfile.
-        for mr in &report.mcp_results {
-            use crate::lockfile::McpInstallStatus;
-            use crate::plugin::PluginOutcome;
+        record_bundle_extras(&mut lock, &report, plugin_scope);
+        // A conflicting opencode rule was skipped and gets no entry.
+        let written: BTreeSet<_> = opencode_rules
+            .into_iter()
+            .filter(|name| {
+                !report
+                    .conflicts
+                    .iter()
+                    .any(|c| c.kind == ItemKind::Rule && &c.name == name)
+            })
+            .collect();
+        let mut staged = super::lifecycle::ExcludedFiles::default();
+        let finalized = (|| {
+            if excluding {
+                anyhow::ensure!(
+                    !(commit.interrupted)(),
+                    "interrupted before applying exclusions"
+                );
+                // The records of a schema-1 lockfile exist only in memory.
+                // Save them first: recovery after a kill needs them.
+                if Lockfile::load(target)?.needs_adoption() {
+                    (commit.save_lock)(&lock_before)?;
+                }
+                // Use the ownership records after applying the plan so a file
+                // transferred to another item is no longer an exclusion target.
+                super::lifecycle::stage_excluded_files(
+                    target,
+                    &lock,
+                    is_excluded,
+                    &mut report,
+                    &mut staged,
+                )?;
+                // The resolver reports source names. The kept/removed messages
+                // use installed names, which can differ for aliases.
+                let reported: BTreeSet<_> = lock
+                    .items
+                    .iter()
+                    .filter(|item| is_excluded(item))
+                    .map(|item| (item.kind, item.source_name.as_deref().unwrap_or(&item.name)))
+                    .collect();
+                report
+                    .excluded
+                    .retain(|(kind, name)| !reported.contains(&(*kind, name.as_str())));
 
-            let status = match &mr.outcome {
-                PluginOutcome::Success => McpInstallStatus::Installed,
-                PluginOutcome::CliNotFound => McpInstallStatus::Skipped,
-                // ManualInstructions and UnsupportedVersion are unused for
-                // MCP; Failed is transient.
-                PluginOutcome::ManualInstructions
-                | PluginOutcome::UnsupportedVersion { .. }
-                | PluginOutcome::Failed { .. } => continue,
+                // Keep required_by links to the removed items so doctor can
+                // identify their orphaned dependencies.
+                lock.items.retain(|item| {
+                    !report
+                        .removed_excluded
+                        .contains(&(item.kind, item.name.clone()))
+                });
+            }
+            let mut save_final = || {
+                if excluding {
+                    anyhow::ensure!(
+                        !(commit.interrupted)(),
+                        "interrupted before saving exclusions"
+                    );
+                }
+                (commit.save_lock)(&lock)
             };
-            lock.upsert_mcp(crate::lockfile::LockedMcp {
-                name: mr.name.clone(),
-                client: mr.client.clone(),
-                scope: match plugin_scope {
-                    PluginScope::Project => Some("project".into()),
-                    PluginScope::User => Some("user".into()),
-                },
-                bundle: mr.bundle.clone(),
-                status,
-            });
+            if !excluding {
+                return save_final();
+            }
+            // A hand-shake write that fails after the save would report a
+            // failed command although the removal is recorded. In the project
+            // scope, the files written before a failure stay.
+            match plugin_scope {
+                PluginScope::Project => {
+                    ensure_project_handshake(target, installs_rules(&rule_names, &lock))?;
+                    save_final()
+                }
+                PluginScope::User => {
+                    let dropped = dropped_opencode_rules(&lock_before, &lock, Some(target));
+                    crate::ancillary::commit_with_opencode_global_rules(
+                        target, &written, &dropped, save_final,
+                    )
+                }
+            }
+        })();
+        if let Err(error) = finalized {
+            return Err(staged.restore(target, error));
         }
-        lock.save(target)?;
+        report.exclusion_cleanup_warnings = staged.finish(target);
         // An empty-file plan can succeed without creating a lockfile entry.
         // Only persisted entries with files confirm a rename replacement.
         report.recorded_items = lock
@@ -1442,28 +1674,22 @@ impl PreparedInstall {
             .map(|item| (item.kind, item.name.clone()))
             .collect();
 
+        if excluding {
+            if options.kinds.is_empty() {
+                install_bundle_extras(&mut report, &options, plugin_scope, target);
+                if !report.plugin_results.is_empty() || !report.mcp_results.is_empty() {
+                    record_bundle_extras(&mut lock, &report, plugin_scope);
+                    (commit.save_lock)(&lock)?;
+                }
+            }
+            return Ok(report);
+        }
+
         // A rule that the run skipped and that had no entry is not installed
         // and registers no rule location (#494).
         let has_rules = installs_rules(&rule_names, &lock);
         match plugin_scope {
-            PluginScope::Project => {
-                // Per ADR-0003 / format-spec §7.5: ensure the Claude Code
-                // bridge file exists at the consumer-project root. Created
-                // once with `@AGENTS.md` content, never overwritten —
-                // protects user customisations.
-                crate::ancillary::ensure_claude_bridge(target)?;
-                // Per ADR-0003 / format-spec §7.5: when the install includes
-                // a rule, register the opencode.json `instructions[]` glob so
-                // opencode picks up generated rules under `.agents/rules/`.
-                // Idempotent; preserves other keys.
-                crate::ancillary::ensure_opencode_rules_registered(target, has_rules)?;
-                // Per ADR-0003: when the install includes a rule, register
-                // `.github/instructions`, the Copilot rule path of the project
-                // scope, in `.vscode/settings.json`'s
-                // `chat.instructionsFilesLocations`, where VS Code Copilot
-                // picks up the generated `<name>.instructions.md` files.
-                crate::ancillary::ensure_vscode_instructions_registered(target, has_rules)?;
-            }
+            PluginScope::Project => ensure_project_handshake(target, has_rules)?,
             PluginScope::User => {
                 // The global scope writes no `CLAUDE.md` and no
                 // `.vscode/settings.json` (#518): Claude Code reads
@@ -1474,26 +1700,82 @@ impl PreparedInstall {
                 // `**` in the global config, and resolves a relative path
                 // against the project directory. The global opencode config
                 // gets one absolute path per installed rule instead (ADR-0008,
-                // issue #581). A rule that was skipped (any
-                // `Disposition::Skip`: a conflict with an unowned file, or a
-                // modified file of an owned item) is not written, so it gets
-                // no entry.
-                let written: BTreeSet<String> = opencode_rules
-                    .iter()
-                    .filter(|name| {
-                        !report
-                            .conflicts
-                            .iter()
-                            .any(|c| c.kind == ItemKind::Rule && &c.name == *name)
-                    })
-                    .cloned()
-                    .collect();
+                // issue #581).
                 let dropped = dropped_opencode_rules(&lock_before, &lock, Some(target));
                 crate::ancillary::sync_opencode_global_rules(target, &written, &dropped)?;
             }
         }
 
         Ok(report)
+    }
+}
+
+/// Write the hand-shake files of the project scope.
+fn ensure_project_handshake(target: &Path, has_rules: bool) -> Result<()> {
+    // Per ADR-0003 / format-spec §7.5: ensure the Claude Code
+    // bridge file exists at the consumer-project root. Created
+    // once with `@AGENTS.md` content, never overwritten —
+    // protects user customisations.
+    crate::ancillary::ensure_claude_bridge(target)?;
+    // Per ADR-0003 / format-spec §7.5: when the install includes
+    // a rule, register the opencode.json `instructions[]` glob so
+    // opencode picks up generated rules under `.agents/rules/`.
+    // Idempotent; preserves other keys.
+    crate::ancillary::ensure_opencode_rules_registered(target, has_rules)?;
+    // Per ADR-0003: when the install includes a rule, register
+    // `.github/instructions`, the Copilot rule path of the project
+    // scope, in `.vscode/settings.json`'s
+    // `chat.instructionsFilesLocations`, where VS Code Copilot
+    // picks up the generated `<name>.instructions.md` files.
+    crate::ancillary::ensure_vscode_instructions_registered(target, has_rules)?;
+    Ok(())
+}
+
+/// Install the plugins (ADR-0008) and the MCP servers (ADR-0010) of the
+/// resolved bundles, each restricted to its selection (#743).
+fn install_bundle_extras(
+    report: &mut InstallReport,
+    options: &AddOptions,
+    plugin_scope: PluginScope,
+    target: &Path,
+) {
+    report.plugin_results =
+        install_plugins_from_bundles(&report.bundles, plugin_scope, target, &|bundle| {
+            options.plugin_selection_for(bundle).clone()
+        });
+    report.mcp_results =
+        install_mcps_from_bundles(&report.bundles, plugin_scope, target, &options.selection);
+}
+
+/// Record the results of [`install_bundle_extras`] in `lock`.
+fn record_bundle_extras(lock: &mut Lockfile, report: &InstallReport, plugin_scope: PluginScope) {
+    // Record installed and warn-skipped plugins in the lockfile so that
+    // `doctor` can surface skipped ones and verify installed ones.
+    record_plugin_results(lock, &report.plugin_results, plugin_scope);
+    // Record configured and warn-skipped MCP servers in the lockfile.
+    for mr in &report.mcp_results {
+        use crate::lockfile::McpInstallStatus;
+        use crate::plugin::PluginOutcome;
+
+        let status = match &mr.outcome {
+            PluginOutcome::Success => McpInstallStatus::Installed,
+            PluginOutcome::CliNotFound => McpInstallStatus::Skipped,
+            // ManualInstructions and UnsupportedVersion are unused for
+            // MCP; Failed is transient.
+            PluginOutcome::ManualInstructions
+            | PluginOutcome::UnsupportedVersion { .. }
+            | PluginOutcome::Failed { .. } => continue,
+        };
+        lock.upsert_mcp(crate::lockfile::LockedMcp {
+            name: mr.name.clone(),
+            client: mr.client.clone(),
+            scope: match plugin_scope {
+                PluginScope::Project => Some("project".into()),
+                PluginScope::User => Some("user".into()),
+            },
+            bundle: mr.bundle.clone(),
+            status,
+        });
     }
 }
 
@@ -1642,7 +1924,9 @@ fn preview_items(
         let write: Vec<PathBuf> = item
             .files
             .iter()
-            .filter(|file| apply::changes_file(target, file, &changes.unchanged))
+            .filter(|file| {
+                apply::changes_file(target, file, &changes.unchanged, &changes.keep_mode)
+            })
             .map(|file| file.rel.clone())
             .collect();
         let delete: Vec<PathBuf> = changes
@@ -1704,7 +1988,7 @@ mod tests {
     use super::*;
     use crate::generate::Client;
     use crate::lockfile::OwnedFile;
-    use crate::pipeline::owned::sha256_hex;
+    use crate::pipeline::hash::sha256_hex;
     use crate::pipeline::plan::PlannedFile;
     use std::fs;
 
@@ -1755,7 +2039,7 @@ mod tests {
         let source = InstallSource::LocalPath(src.clone());
         prepare_install(&source, &target, &[], &AddOptions::default())
             .unwrap()
-            .commit(&target, PluginScope::Project)
+            .commit(&target, PluginScope::Project, &[])
             .unwrap();
         skill(&src, "a", "second");
         fs::remove_file(src.join("a/notes.md")).unwrap();
@@ -1785,7 +2069,7 @@ mod tests {
             previewed.contains(&PathBuf::from(".claude/skills/a/notes.md")),
             "the stale file is in the preview: {previewed:?}"
         );
-        let report = prepared.commit(&target, PluginScope::Project).unwrap();
+        let report = prepared.commit(&target, PluginScope::Project, &[]).unwrap();
         let changed: BTreeSet<PathBuf> = report.changed.into_iter().collect();
         assert_eq!(previewed, changed);
     }
@@ -1808,7 +2092,7 @@ mod tests {
         let source = InstallSource::LocalPath(src.clone());
         prepare_install(&source, &target, &[], &AddOptions::default())
             .unwrap()
-            .commit(&target, PluginScope::Project)
+            .commit(&target, PluginScope::Project, &[])
             .unwrap();
         fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
 
@@ -1832,7 +2116,7 @@ mod tests {
             previewed.iter().all(|p| p.ends_with("skills/a/run.sh")),
             "{previewed:?}"
         );
-        let report = prepared.commit(&target, PluginScope::Project).unwrap();
+        let report = prepared.commit(&target, PluginScope::Project, &[]).unwrap();
         let changed: BTreeSet<PathBuf> = report.changed.into_iter().collect();
         assert_eq!(previewed, changed);
         let mode = fs::metadata(target.join(".claude/skills/a/run.sh"))
@@ -1860,7 +2144,7 @@ mod tests {
         let source = InstallSource::LocalPath(src.clone());
         prepare_install(&source, &target, &[], &AddOptions::default())
             .unwrap()
-            .commit(&target, PluginScope::Project)
+            .commit(&target, PluginScope::Project, &[])
             .unwrap();
         let dest = target.join(".claude/skills/a/notes.md");
         fs::set_permissions(&dest, fs::Permissions::from_mode(0o600)).unwrap();
@@ -1882,7 +2166,7 @@ mod tests {
             "{:?}",
             preview.items
         );
-        let report = prepared.commit(&target, PluginScope::Project).unwrap();
+        let report = prepared.commit(&target, PluginScope::Project, &[]).unwrap();
         assert!(report.changed.is_empty(), "{:?}", report.changed);
         let mode = fs::metadata(&dest).unwrap().permissions().mode();
         assert_eq!(mode & 0o7777, 0o600);
@@ -1906,7 +2190,7 @@ mod tests {
         let source = InstallSource::LocalPath(src.clone());
         prepare_install(&source, &target, &[], &AddOptions::default())
             .unwrap()
-            .commit(&target, PluginScope::Project)
+            .commit(&target, PluginScope::Project, &[])
             .unwrap();
         let dest = target.join(".claude/skills/a/run.sh");
         fs::set_permissions(&dest, fs::Permissions::from_mode(0o600)).unwrap();
@@ -1941,7 +2225,7 @@ mod tests {
                 PathBuf::from(".agents/skills/a/run.sh"),
             ]
         );
-        prepared.commit(&target, PluginScope::Project).unwrap();
+        prepared.commit(&target, PluginScope::Project, &[]).unwrap();
         let mode = fs::metadata(&dest).unwrap().permissions().mode();
         assert_eq!(mode & 0o7777, 0o700);
 
@@ -2201,6 +2485,7 @@ mod tests {
                 kept_notes: kept,
                 handshake: Vec::new(),
                 adopted: None,
+                bundle_changes: Vec::new(),
                 vanished_bundles: Vec::new(),
             };
             assert!(!preview.has_changes());
