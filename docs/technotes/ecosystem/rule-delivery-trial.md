@@ -10,7 +10,7 @@ delivers a rule to the main agent.
   with `--model claude-sonnet-5.5`; Codex CLI 0.179.0 with its default model,
   `gpt-6.3-astra`. All ran in prompt mode (`claude -p`, `copilot -p`,
   `codex exec`).
-- **Calls:** 152 model calls: 82 on Claude Code, 36 on Copilot CLI, 34 on Codex.
+- **Calls:** 160 model calls: 90 on Claude Code, 36 on Copilot CLI, 34 on Codex.
 - **Method:** two research subagents built the plugins and ran the prompts. Each
   hook wrote a line to a log at every run. The results for subagents, for the
   long session, for the size and for the path scope on Claude Code, and the
@@ -123,6 +123,31 @@ A session-start hook copied the rule file into the `.claude/rules/` folder of
 the project. The rule applied at the first prompt of the same session, for the
 main agent and for the subagent, in 3 of 3 runs. No hook removes the file when
 the plugin is removed.
+
+## A rule that two plugins hold, on Claude Code
+
+Added tests of 2026-12-23, with two plugins that hold the same rule.
+
+- **Claude Code does not remove the duplicate.** With the same hook command in
+  both plugins, the command ran two times and the model reported the text two
+  times. This held for a command with an absolute path and for a command that
+  uses `${CLAUDE_PLUGIN_ROOT}`. One run each.
+- **A hook script can remove it.** The script is POSIX `sh`. It reads the
+  session identifier, the event and the source from the hook input, and creates
+  a marker file for that event and rule in the temporary folder. A second plugin
+  that finds a marker younger than 10 seconds prints nothing. The script also
+  prints nothing when the project holds the rule as `.claude/rules/<name>.md`.
+
+| Step of one session                   | Plugin that printed | Plugin that printed nothing | Rule followed |
+| ------------------------------------- | ------------------- | --------------------------- | ------------- |
+| Start                                 | one                 | one                         | yes           |
+| After `/compact`                      | one                 | one                         | yes           |
+| After `/clear`                        | one                 | one                         | yes           |
+| New session, rule file in the project | none                | two                         | yes           |
+
+One session was run, with six model calls. Not tried: the script on Copilot CLI
+and Codex, a subagent-start event, and two events of the same kind in less than
+10 seconds.
 
 ## Trust of hooks
 
