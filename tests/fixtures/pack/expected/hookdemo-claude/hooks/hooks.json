@@ -28,7 +28,26 @@
         "hooks": [
           {
             "type": "command",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/rule.sh\" claude session-start style 9ec94105e40ce4ee"
+          }
+        ]
+      },
+      {
+        "matcher": "startup|clear|compact",
+        "hooks": [
+          {
+            "type": "command",
             "command": "cat \"${CLAUDE_PLUGIN_ROOT}/hooks/context/session-start.json\""
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/rule.sh\" claude subagent-start style 9ec94105e40ce4ee"
           }
         ]
       }

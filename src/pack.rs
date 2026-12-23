@@ -1,6 +1,7 @@
 //! Build and write Claude Code and GitHub Copilot CLI plugin directories from a source bundle.
 
 mod hooks;
+mod rules;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -33,6 +34,8 @@ pub struct PackFile {
 pub struct PluginDir {
     pub dir_name: String,
     pub files: Vec<PackFile>,
+    /// Rules with a path scope, which the plugin does not hold.
+    pub scoped_rules: Vec<String>,
 }
 
 impl PluginDir {
@@ -468,10 +471,18 @@ pub fn build(
             generator,
         )?);
     }
-    files.extend(hooks::hook_files(&hooks, !output.rules.is_empty(), client)?);
+    let rules = rules::read_pack_rules(&output.rules, client)?;
+    files.extend(rules::rule_files(&rules.rendered, client)?);
+    files.extend(hooks::hook_files(
+        &hooks,
+        &rules.rendered,
+        !output.rules.is_empty(),
+        client,
+    )?);
     Ok(PluginDir {
         dir_name: format!("{bundle}-{suffix}"),
         files,
+        scoped_rules: rules.scoped,
     })
 }
 
@@ -631,6 +642,7 @@ mod tests {
                 bytes: b"a".to_vec(),
                 mode: None,
             }],
+            scoped_rules: vec![],
         };
         let error = write_plugin_dirs(tmp.path(), &[dir(), dir()], true).unwrap_err();
         assert_eq!(
@@ -762,6 +774,7 @@ mod tests {
                     mode: None,
                 })
                 .collect(),
+            scoped_rules: vec![],
         }
     }
 

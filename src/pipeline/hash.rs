@@ -11,8 +11,8 @@ use std::path::Path;
 
 use super::discovery::walk_files;
 
-/// Lowercase hex SHA-256 of the original bytes, for legacy file records.
-pub(super) fn sha256_hex(bytes: &[u8]) -> String {
+/// Lowercase hex SHA-256 of the original bytes.
+pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
         .iter()
         .map(|b| format!("{b:02x}"))

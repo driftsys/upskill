@@ -36,6 +36,7 @@ pub struct BundleCommand {
 }
 
 /// A resource file of a command, hook or rule item directory.
+#[derive(Clone)]
 pub struct CommandResource {
     pub rel: PathBuf,
     pub bytes: Vec<u8>,

@@ -312,12 +312,12 @@ fn pack_writes_the_claude_plugin_directory() {
 }
 
 #[test]
-fn pack_output_holds_no_rule_and_no_item_outside_the_closure() {
+fn pack_output_holds_no_rule_file_and_no_item_outside_the_closure() {
     let f = Fixture::new();
     f.command("demo").assert().success();
     for path in tree(&f.target()).keys() {
         let path = path.to_str().unwrap();
-        for forbidden in ["rules/", "style", "naming", "stray"] {
+        for forbidden in ["RULE.md", "style.md", "naming.md", "stray"] {
             assert!(!path.contains(forbidden));
         }
     }
@@ -325,13 +325,13 @@ fn pack_output_holds_no_rule_and_no_item_outside_the_closure() {
 }
 
 #[test]
-fn pack_hook_file_equals_the_notice_plugin() {
+fn pack_hook_file_starts_with_the_entry_of_the_notice_plugin() {
     let f = Fixture::new();
     f.command("demo").assert().success();
-    assert_eq!(
-        fs::read(f.target().join("hooks/hooks.json")).unwrap(),
-        fs::read("plugins/upskill-claude/hooks/hooks.json").unwrap()
-    );
+    let notice = read_json(Path::new("plugins/upskill-claude/hooks/hooks.json"));
+    let entries = &f.hook_json("demo", "claude")["hooks"]["SessionStart"];
+    assert_eq!(entries.as_array().unwrap().len(), 2);
+    assert_eq!(entries[0], notice["hooks"]["SessionStart"][0]);
 }
 
 #[test]
@@ -489,7 +489,7 @@ fn pack_without_a_client_flag_writes_both_directories() {
         .assert()
         .success()
         .stdout(format!(
-            "Wrote {} (11 files)\nWrote {} (11 files)\n",
+            "Wrote {} (16 files)\nWrote {} (16 files)\n",
             f.target().display(),
             f.out.join("demo-copilot").display()
         ));
@@ -506,16 +506,16 @@ fn pack_without_a_client_flag_writes_both_directories() {
 }
 
 #[test]
-fn pack_copilot_hook_file_equals_the_notice_plugin() {
+fn pack_copilot_hook_file_starts_with_the_entry_of_the_notice_plugin() {
     let f = Fixture::new();
     f.command_for_clients("demo")
         .arg("--copilot")
         .assert()
         .success();
-    assert_eq!(
-        fs::read(f.out.join("demo-copilot/hooks.json")).unwrap(),
-        fs::read("plugins/upskill-copilot/hooks.json").unwrap()
-    );
+    let notice = read_json(Path::new("plugins/upskill-copilot/hooks.json"));
+    let entries = &f.hook_json("demo", "copilot")["hooks"]["sessionStart"];
+    assert_eq!(entries.as_array().unwrap().len(), 3);
+    assert_eq!(entries[0], notice["hooks"]["sessionStart"][0]);
 }
 
 #[test]
@@ -1379,11 +1379,11 @@ fn pack_gives_session_start_the_default_matcher_in_claude_code_only() {
     let f = Fixture::new();
     f.command_for_clients("hookdemo").assert().success();
     assert_eq!(
-        f.hook_json("hookdemo", "claude")["hooks"]["SessionStart"][1]["matcher"],
+        f.hook_json("hookdemo", "claude")["hooks"]["SessionStart"][2]["matcher"],
         "startup|clear|compact"
     );
     assert!(
-        f.hook_json("hookdemo", "copilot")["hooks"]["sessionStart"][1]
+        f.hook_json("hookdemo", "copilot")["hooks"]["sessionStart"][2]
             .get("matcher")
             .is_none()
     );
@@ -1686,7 +1686,7 @@ fn pack_writes_a_command_hook_entry_that_sets_upskill_client() {
 }
 
 #[test]
-fn pack_orders_notice_then_context_then_command_hooks() {
+fn pack_orders_notice_then_rules_then_context_then_command_hooks() {
     let f = Fixture::new();
     f.hook(
         "starter",
@@ -1698,7 +1698,7 @@ fn pack_orders_notice_then_context_then_command_hooks() {
     f.command_for_clients("ordered").assert().success();
     let claude = f.hook_json("ordered", "claude");
     let entries = claude["hooks"]["SessionStart"].as_array().unwrap();
-    assert_eq!(entries.len(), 3);
+    assert_eq!(entries.len(), 4);
     assert_eq!(entries[0]["matcher"], "startup");
     assert!(
         entries[0]["hooks"][0]["command"]
@@ -1707,30 +1707,43 @@ fn pack_orders_notice_then_context_then_command_hooks() {
             .contains("upskill update --notice")
     );
     assert_eq!(entries[1]["matcher"], "startup|clear|compact");
-    assert_eq!(
-        entries[1]["hooks"][0]["command"],
-        "cat \"${CLAUDE_PLUGIN_ROOT}/hooks/context/session-start.json\""
+    assert!(
+        entries[1]["hooks"][0]["command"]
+            .as_str()
+            .unwrap()
+            .contains("hooks/rule.sh")
     );
-    assert!(entries[2].get("matcher").is_none());
+    assert_eq!(entries[2]["matcher"], "startup|clear|compact");
     assert_eq!(
         entries[2]["hooks"][0]["command"],
+        "cat \"${CLAUDE_PLUGIN_ROOT}/hooks/context/session-start.json\""
+    );
+    assert!(entries[3].get("matcher").is_none());
+    assert_eq!(
+        entries[3]["hooks"][0]["command"],
         "UPSKILL_CLIENT=claude \"${CLAUDE_PLUGIN_ROOT}/hooks/starter/start.sh\""
     );
     let copilot = f.hook_json("ordered", "copilot");
     let entries = copilot["hooks"]["sessionStart"].as_array().unwrap();
-    assert_eq!(entries.len(), 3);
+    assert_eq!(entries.len(), 4);
     assert!(
         entries[0]["bash"]
             .as_str()
             .unwrap()
             .contains("upskill update --notice")
     );
-    assert_eq!(
-        entries[1]["bash"],
-        "cat \"${COPILOT_PLUGIN_ROOT}/hooks/context/session-start.json\""
+    assert!(
+        entries[1]["bash"]
+            .as_str()
+            .unwrap()
+            .contains("hooks/rule.sh")
     );
     assert_eq!(
         entries[2]["bash"],
+        "cat \"${COPILOT_PLUGIN_ROOT}/hooks/context/session-start.json\""
+    );
+    assert_eq!(
+        entries[3]["bash"],
         "UPSKILL_CLIENT=copilot \"${COPILOT_PLUGIN_ROOT}/hooks/starter/start.sh\""
     );
 }
@@ -2890,4 +2903,267 @@ fn pack_all_fails_without_writing_when_every_output_is_skipped() {
         (fs::read(&claude).unwrap(), fs::read(&copilot).unwrap()),
         before
     );
+}
+
+impl Fixture {
+    /// Write a rule item whose frontmatter holds `fields`.
+    fn rule(&self, directory: &str, fields: &str, body: &str) {
+        let dir = self.registry.join("items").join(directory);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("RULE.md"),
+            format!("---\nschema: 1\ndescription: Test rule\n{fields}---\n\n{body}\n"),
+        )
+        .unwrap();
+    }
+
+    fn rule_text(&self, bundle: &str, client: &str, rule: &str) -> String {
+        let value = read_json(
+            &self
+                .out
+                .join(format!("{bundle}-{client}/rules/{rule}.session-start.json")),
+        );
+        let output = if client == "claude" {
+            &value["hookSpecificOutput"]
+        } else {
+            &value
+        };
+        output["additionalContext"].as_str().unwrap().to_string()
+    }
+}
+
+/// Check that `command` is `prefix` and then a hash of 16 lowercase
+/// hexadecimal characters.
+fn assert_rule_command(command: &serde_json::Value, prefix: &str) {
+    let command = command.as_str().unwrap();
+    let hash = command
+        .strip_prefix(prefix)
+        .unwrap_or_else(|| panic!("{command} does not start with {prefix}"));
+    assert_eq!(hash.len(), 16, "{command}");
+    assert!(
+        hash.bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
+        "{command}"
+    );
+}
+
+#[test]
+fn pack_writes_one_rule_command_for_each_event_and_rule() {
+    let f = Fixture::new();
+    f.command_for_clients("demo").assert().success();
+
+    let claude = f.hook_json("demo", "claude");
+    for (key, event, matcher) in [
+        (
+            "SessionStart",
+            "session-start",
+            Some("startup|clear|compact"),
+        ),
+        ("SubagentStart", "subagent-start", None),
+    ] {
+        let group = claude["hooks"][key].as_array().unwrap().last().unwrap();
+        assert_eq!(
+            group.get("matcher").and_then(|value| value.as_str()),
+            matcher
+        );
+        let hooks = group["hooks"].as_array().unwrap();
+        assert_eq!(hooks.len(), 2);
+        for (hook, name) in hooks.iter().zip(["naming", "style"]) {
+            assert_eq!(hook["type"], "command");
+            assert_rule_command(
+                &hook["command"],
+                &format!("sh \"${{CLAUDE_PLUGIN_ROOT}}/hooks/rule.sh\" claude {event} {name} "),
+            );
+        }
+    }
+    assert_eq!(
+        claude["hooks"]["SubagentStart"].as_array().unwrap().len(),
+        1
+    );
+
+    let copilot = f.hook_json("demo", "copilot");
+    // The notice entry is before the rule entries of a session start.
+    for (key, event, first) in [
+        ("sessionStart", "session-start", 1),
+        ("subagentStart", "subagent-start", 0),
+    ] {
+        let entries = &copilot["hooks"][key].as_array().unwrap()[first..];
+        assert_eq!(entries.len(), 2);
+        for (entry, name) in entries.iter().zip(["naming", "style"]) {
+            assert_eq!(entry["type"], "command");
+            assert!(entry.get("matcher").is_none());
+            assert!(entry.get("powershell").is_none());
+            assert_rule_command(
+                &entry["bash"],
+                &format!("sh \"${{COPILOT_PLUGIN_ROOT}}/hooks/rule.sh\" copilot {event} {name} "),
+            );
+        }
+    }
+}
+
+#[test]
+fn pack_writes_the_text_of_a_rule_in_the_form_of_each_client() {
+    let f = Fixture::new();
+    f.command_for_clients("demo").assert().success();
+    let body = "Follow the style instructions.";
+    for (event, name) in [
+        ("session-start", "SessionStart"),
+        ("subagent-start", "SubagentStart"),
+    ] {
+        let file = format!("rules/style.{event}.json");
+        assert_eq!(
+            read_json(&f.out.join("demo-claude").join(&file)),
+            serde_json::json!({
+                "hookSpecificOutput": { "hookEventName": name, "additionalContext": body }
+            })
+        );
+        assert_eq!(
+            read_json(&f.out.join("demo-copilot").join(&file)),
+            serde_json::json!({ "additionalContext": body })
+        );
+    }
+}
+
+#[test]
+fn pack_writes_the_rule_script_as_an_executable_file() {
+    let f = Fixture::new();
+    f.command_for_clients("demo").assert().success();
+    for client in ["claude", "copilot"] {
+        let script = f.out.join(format!("demo-{client}/hooks/rule.sh"));
+        assert_eq!(
+            fs::read(&script).unwrap(),
+            fs::read("src/pack/rule.sh").unwrap()
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&script).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o755);
+        }
+    }
+}
+
+#[test]
+fn pack_copies_the_resources_of_a_rule_and_names_their_directory() {
+    let f = Fixture::new();
+    write_script(&f.registry.join("items/style/check.sh"));
+    f.command_for_clients("demo").assert().success();
+    for client in ["claude", "copilot"] {
+        assert_eq!(
+            fs::read(f.out.join(format!("demo-{client}/rules/style/check.sh"))).unwrap(),
+            b"#!/bin/sh\nexit 0\n"
+        );
+        assert_eq!(
+            f.rule_text("demo", client, "style"),
+            "Follow the style instructions.\n\nThe resource files of this rule are in the directory @UPSKILL_RULE_DIR@."
+        );
+        assert_eq!(
+            f.rule_text("demo", client, "naming"),
+            "Follow the naming instructions."
+        );
+    }
+}
+
+#[test]
+fn pack_writes_nothing_for_a_rule_with_a_path_scope_and_names_it_on_stderr() {
+    let f = Fixture::new();
+    f.rule("a", "name: a\n", "Always.");
+    for name in ["b", "c"] {
+        f.rule(
+            name,
+            &format!("name: {name}\nscope: {{ paths: [\"src/**\"] }}\n"),
+            "Only for sources.",
+        );
+    }
+    write_bundle(
+        &f,
+        "onescoped",
+        "items:\n  skills: [alpha]\n  rules: [a, b]",
+    );
+    write_bundle(
+        &f,
+        "twoscoped",
+        "items:\n  skills: [alpha]\n  rules: [c, a, b]",
+    );
+    for (bundle, message) in [
+        (
+            "onescoped",
+            "1 rule with a path scope is not in the plugin (b); install it with `upskill add`",
+        ),
+        (
+            "twoscoped",
+            "2 rules with a path scope are not in the plugin (b, c); install them with `upskill add`",
+        ),
+    ] {
+        let output = f
+            .command_for_clients(bundle)
+            .arg("--quiet")
+            .assert()
+            .success();
+        let stderr = String::from_utf8_lossy(&output.get_output().stderr);
+        assert_eq!(
+            stderr.lines().collect::<Vec<_>>(),
+            ["Claude Code", "Copilot CLI"]
+                .map(|client| format!("warning: bundle `{bundle}` for {client}: {message}"))
+        );
+        for client in ["claude", "copilot"] {
+            let dir = f.out.join(format!("{bundle}-{client}"));
+            let mut rules: Vec<_> = tree(&dir.join("rules")).into_keys().collect();
+            rules.sort();
+            assert_eq!(
+                rules,
+                [
+                    Path::new("a.session-start.json"),
+                    Path::new("a.subagent-start.json")
+                ]
+            );
+            let hooks = f.hook_json(bundle, client).to_string();
+            assert!(hooks.contains("-start a "), "{hooks}");
+            assert!(!hooks.contains("-start b "), "{hooks}");
+            assert!(!hooks.contains("-start c "), "{hooks}");
+        }
+    }
+}
+
+#[test]
+fn pack_refuses_a_rule_above_the_size_limit() {
+    let f = Fixture::new();
+    f.rule("large", "name: large\n", &"x".repeat(10_001));
+    write_bundle(&f, "sized", "items:\n  rules: [large]");
+    assert_command_error(
+        &f,
+        "sized",
+        &[
+            "rule `large` gives a hook output of",
+            "the limit is 10000 bytes",
+        ],
+    );
+}
+
+#[test]
+fn pack_accepts_a_rule_of_9000_bytes() {
+    let f = Fixture::new();
+    let body = "x".repeat(9_000);
+    f.rule("large", "name: large\n", &body);
+    write_bundle(&f, "sized", "items:\n  rules: [large]");
+    f.command_for_clients("sized").assert().success();
+    for client in ["claude", "copilot"] {
+        assert_eq!(f.rule_text("sized", client, "large"), body);
+    }
+}
+
+#[test]
+fn pack_refuses_a_rule_name_that_is_not_safe_in_a_command() {
+    let f = Fixture::new();
+    f.rule("spaced", "name: \"a b\"\n", "Always.");
+    write_bundle(&f, "unsafe", "items:\n  rules: [\"a b\"]");
+    assert_command_error(&f, "unsafe", &["rule `a b`", "letters, digits, - and _"]);
+}
+
+#[test]
+fn pack_refuses_a_rule_text_that_holds_the_directory_token() {
+    let f = Fixture::new();
+    f.rule("token", "name: token\n", "Read `@UPSKILL_RULE_DIR@`.");
+    write_bundle(&f, "tokens", "items:\n  rules: [token]");
+    assert_command_error(&f, "tokens", &["rule `token`", "@UPSKILL_RULE_DIR@"]);
 }

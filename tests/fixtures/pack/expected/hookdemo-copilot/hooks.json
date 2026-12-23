@@ -17,8 +17,18 @@
       },
       {
         "type": "command",
+        "bash": "sh \"${COPILOT_PLUGIN_ROOT}/hooks/rule.sh\" copilot session-start style 9ec94105e40ce4ee"
+      },
+      {
+        "type": "command",
         "bash": "cat \"${COPILOT_PLUGIN_ROOT}/hooks/context/session-start.json\"",
         "powershell": "Get-Content -Raw -Encoding UTF8 -LiteralPath \"$env:COPILOT_PLUGIN_ROOT/hooks/context/session-start.json\""
+      }
+    ],
+    "subagentStart": [
+      {
+        "type": "command",
+        "bash": "sh \"${COPILOT_PLUGIN_ROOT}/hooks/rule.sh\" copilot subagent-start style 9ec94105e40ce4ee"
       }
     ],
     "userPromptSubmitted": [

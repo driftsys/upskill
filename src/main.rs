@@ -3377,13 +3377,32 @@ fn run_pack(args: &PackArgs) -> i32 {
                     pack::build(&root, &bundle.name, &args.source, client)?,
                 ));
             }
-            // A client output with nothing to pack is skipped. A named bundle
-            // with nothing to pack for every selected client is refused;
-            // `--all` skips it (#658).
             let client_name = |client: PackClient| match client {
                 PackClient::Claude => "Claude Code",
                 PackClient::Copilot => "Copilot CLI",
             };
+            for (client, directory) in &built {
+                let scoped = &directory.scoped_rules;
+                if scoped.is_empty() {
+                    continue;
+                }
+                let (subject, pronoun) = if scoped.len() == 1 {
+                    ("rule with a path scope is", "it")
+                } else {
+                    ("rules with a path scope are", "them")
+                };
+                eprintln!(
+                    "{} bundle `{}` for {}: {} {subject} not in the plugin ({}); install {pronoun} with `upskill add`",
+                    style::warn("warning:"),
+                    bundle.name,
+                    client_name(*client),
+                    scoped.len(),
+                    scoped.join(", ")
+                );
+            }
+            // A client output with nothing to pack is skipped. A named bundle
+            // with nothing to pack for every selected client is refused;
+            // `--all` skips it (#658).
             if !args.all && built.iter().all(|(_, directory)| !directory.has_content()) {
                 return Err(pack::NothingToPack {
                     bundle: bundle.name.clone(),
