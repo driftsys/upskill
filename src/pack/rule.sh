@@ -9,7 +9,7 @@ file=$root/rules/$name.$event.json
 [ -f "$file" ] || exit 0
 
 emit() {
-  text=$(cat "$file")
+  text=$(cat "$file" 2>/dev/null)
   case $text in
     *@UPSKILL_RULE_DIR@*)
       path=$(printf '%s' "$root/rules/$name" | LC_ALL=C tr -d '\001-\037' |
@@ -24,8 +24,8 @@ emit() {
 
 input=$(cat 2>/dev/null)
 field() {
-  printf '%s' "$input" | tr '\n' ' ' |
-    sed -n 's/.*"'"$1"'"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p'
+  printf '%s' "$input" | LC_ALL=C tr '\n' ' ' |
+    LC_ALL=C sed -n 's/.*"'"$1"'"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p'
 }
 session=$(field session_id)
 [ -n "$session" ] || session=$(field sessionId)
@@ -63,11 +63,16 @@ mkdir -m 700 "$markers" 2>/dev/null
 key=$(printf '%s' "$session-$event-$source-$agent-$name-$hash" |
   LC_ALL=C tr -c 'A-Za-z0-9._-' '_')
 marker=$markers/$key
-if (set -C && printf '%s\n' "$now" >"$marker") 2>/dev/null; then
+# `ln` creates the marker in one step with the time in it, or fails if it exists.
+tmp=$markers/.$$.tmp
+{ printf '%s\n' "$now" >"$tmp"; } 2>/dev/null || emit
+if ln "$tmp" "$marker" 2>/dev/null; then
+  rm -f "$tmp" 2>/dev/null
   emit
 fi
+rm -f "$tmp" 2>/dev/null
 before=$(cat "$marker" 2>/dev/null)
 case $before in '' | *[!0-9]*) before=0 ;; esac
 [ $((now - before)) -le 10 ] && exit 0
-printf '%s\n' "$now" >"$marker" 2>/dev/null
+{ printf '%s\n' "$now" >"$marker"; } 2>/dev/null
 emit

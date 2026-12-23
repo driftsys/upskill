@@ -6,7 +6,7 @@ use std::fs;
 use std::io::Write;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const SCRIPT: &str = include_str!("../src/pack/rule.sh");
@@ -57,8 +57,8 @@ impl Fixture {
         fs::write(file, text).unwrap();
     }
 
-    /// Run the script, assert exit code 0 and return stdout.
-    fn run_with_env(&self, args: [&str; 4], stdin: &str, env: &[(&str, &Path)]) -> String {
+    /// Start the script. It waits until its stdin is written and closed.
+    fn spawn(&self, args: [&str; 4], env: &[(&str, &Path)]) -> Child {
         let mut command = Command::new("sh");
         command
             .arg("hooks/rule.sh")
@@ -72,17 +72,13 @@ impl Fixture {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        let mut child = command.spawn().unwrap();
-        // The script can exit without reading stdin, which breaks the pipe.
-        let _ = child.stdin.take().unwrap().write_all(stdin.as_bytes());
-        let output = child.wait_with_output().unwrap();
-        assert_eq!(
-            output.status.code(),
-            Some(0),
-            "stderr: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        String::from_utf8(output.stdout).unwrap()
+        command.spawn().unwrap()
+    }
+
+    fn run_with_env(&self, args: [&str; 4], stdin: &str, env: &[(&str, &Path)]) -> String {
+        let mut child = self.spawn(args, env);
+        send(&mut child, stdin);
+        finish(child)
     }
 
     fn run(&self, args: [&str; 4], stdin: &str) -> String {
@@ -95,6 +91,21 @@ impl Fixture {
         let uid = String::from_utf8(output.stdout).unwrap();
         self.temp.join(format!("upskill-rules-{}", uid.trim()))
     }
+}
+
+/// Write the input of the script and close its stdin.
+fn send(child: &mut Child, stdin: &str) {
+    // The script can exit without reading stdin, which breaks the pipe.
+    let _ = child.stdin.take().unwrap().write_all(stdin.as_bytes());
+}
+
+/// Wait for the script, assert exit code 0 and an empty stderr, return stdout.
+fn finish(child: Child) -> String {
+    let output = child.wait_with_output().unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(0), "stderr: {stderr}");
+    assert_eq!(stderr, "");
+    String::from_utf8(output.stdout).unwrap()
 }
 
 fn now() -> u64 {
@@ -160,6 +171,50 @@ fn prints_again_when_the_marker_is_older_than_10_seconds() {
         written > old,
         "marker holds {written}, expected after {old}"
     );
+}
+
+#[test]
+fn two_runs_at_the_same_time_print_one_time() {
+    let f = Fixture::new();
+    let mut children: Vec<Child> = (0..8).map(|_| f.spawn(CLAUDE_START, &[])).collect();
+    for child in &mut children {
+        send(child, SESSION);
+    }
+    let outputs: Vec<String> = children.into_iter().map(finish).collect();
+    let printed = outputs.iter().filter(|output| !output.is_empty()).count();
+    assert_eq!(printed, 1, "outputs: {outputs:?}");
+    assert_eq!(fs::read_dir(f.markers()).unwrap().count(), 1);
+}
+
+#[test]
+fn prints_without_an_error_message_when_the_marker_cannot_be_written() {
+    let f = Fixture::new();
+    assert_eq!(f.run(CLAUDE_START, SESSION), TEXT);
+    let entry = fs::read_dir(f.markers()).unwrap().next().unwrap();
+    let marker = entry.unwrap().path();
+    fs::write(&marker, format!("{}\n", now() - 11)).unwrap();
+    fs::set_permissions(&marker, fs::Permissions::from_mode(0o400)).unwrap();
+    assert_eq!(f.run(CLAUDE_START, SESSION), TEXT);
+
+    fs::remove_file(&marker).unwrap();
+    fs::set_permissions(f.markers(), fs::Permissions::from_mode(0o500)).unwrap();
+    let output = f.run(CLAUDE_START, SESSION);
+    fs::set_permissions(f.markers(), fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(output, TEXT);
+}
+
+#[test]
+fn reads_an_input_with_a_byte_that_is_not_utf_8() {
+    let f = Fixture::new();
+    let env: [(&str, &Path); 1] = [("LC_ALL", Path::new("en_US.UTF-8"))];
+    let input = b"{\"session_id\":\"s1\",\"cwd\":\"\xff\"}";
+    let run = || {
+        let mut child = f.spawn(CLAUDE_START, &env);
+        let _ = child.stdin.take().unwrap().write_all(input);
+        finish(child)
+    };
+    assert_eq!(run(), TEXT);
+    assert_eq!(run(), "");
 }
 
 #[test]
