@@ -100,8 +100,8 @@ The hook printed a rule text of 15,067 bytes.
   characters, with the tested rule at the end of the second. The rule was
   followed in 3 of 3 runs with a plain prompt. One hook command for each rule
   therefore avoids the limit when no single rule exceeds it.
-- For comparison, the five rules of `driftsys/metapowers` hold 13,543 characters
-  together, and the largest holds 5,544.
+- For comparison, the five `RULE.md` files of `driftsys/metapowers` hold 13,543
+  bytes together, with their frontmatter, and the largest holds 5,544.
 
 ## Path scope, on Claude Code
 
