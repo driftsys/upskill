@@ -3332,11 +3332,11 @@ fn run_pack(args: &PackArgs) -> i32 {
     use upskill::catalog::{self, Catalog, CatalogUsageError, Header, PackedPlugin};
     use upskill::pack::{self, PackClient};
 
-    if let Err(error) = pack::validate_source(&args.source).and_then(|()| {
-        args.bundles
-            .iter()
-            .try_for_each(|name| pack::validate_bundle_name(name))
-    }) {
+    if let Err(error) = args
+        .bundles
+        .iter()
+        .try_for_each(|name| pack::validate_bundle_name(name))
+    {
         print_error(format!("{error:#}"));
         return EXIT_USAGE;
     }
@@ -3372,18 +3372,34 @@ fn run_pack(args: &PackArgs) -> i32 {
         for bundle in bundles {
             let mut built = Vec::new();
             for &client in &clients {
-                built.push((
-                    client,
-                    pack::build(&root, &bundle.name, &args.source, client)?,
-                ));
+                built.push((client, pack::build(&root, &bundle.name, client)?));
             }
-            // A client output with nothing to pack is skipped. A named bundle
-            // with nothing to pack for every selected client is refused;
-            // `--all` skips it (#658).
             let client_name = |client: PackClient| match client {
                 PackClient::Claude => "Claude Code",
                 PackClient::Copilot => "Copilot CLI",
             };
+            for (client, directory) in &built {
+                let scoped = &directory.scoped_rules;
+                if scoped.is_empty() {
+                    continue;
+                }
+                let (subject, pronoun) = if scoped.len() == 1 {
+                    ("rule with a path scope is", "it")
+                } else {
+                    ("rules with a path scope are", "them")
+                };
+                eprintln!(
+                    "{} bundle `{}` for {}: {} {subject} not in the plugin ({}); install {pronoun} with `upskill add`",
+                    style::warn("warning:"),
+                    bundle.name,
+                    client_name(*client),
+                    scoped.len(),
+                    scoped.join(", ")
+                );
+            }
+            // A client output with nothing to pack is skipped. A named bundle
+            // with nothing to pack for every selected client is refused;
+            // `--all` skips it (#658).
             if !args.all && built.iter().all(|(_, directory)| !directory.has_content()) {
                 return Err(pack::NothingToPack {
                     bundle: bundle.name.clone(),

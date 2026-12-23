@@ -187,15 +187,26 @@ The evidence is in
 [technote T4](https://github.com/driftsys/upskill/blob/main/docs/technotes/t4-copilot-plugin-component-trials.md).
 
 [ADR-0050](https://github.com/driftsys/upskill/blob/main/docs/adr/0050-plugin-rules-through-hooks.md),
-accepted on 2026-12-23, decides planned changes to this stage. None of them is
-implemented, and the text above describes the released behaviour.
+accepted on 2026-12-23, changes the plugin output of this stage. The text above
+describes the behaviour before
+[#765](https://github.com/driftsys/upskill/issues/765).
 
-- `pack` will render each rule without a path scope as a hook at the start of a
+Implemented in #765 for Claude Code and Copilot CLI:
+
+- `pack` renders each rule without a path scope as a hook at the start of a
   session and at the start of a subagent, so the plugin delivers the rule text
   itself.
-- `pack` will no longer write the `init` command. Rules with a path scope stay
-  with `upskill add`.
-- Plugin rules are experimental until a smoke test passes in each client.
+- `pack` no longer writes the `init` command or the update-notice hook, and has
+  no `--source` option. Rules with a path scope stay with `upskill add`.
+- `pack` writes the skill `<bundle>-plugins`, which lists the third-party
+  plugins that the bundle declares for the client.
+
+Not implemented:
+
+- The Codex output of `pack` and the changes to the Codex reader of
+  [ADR-0049](https://github.com/driftsys/upskill/blob/main/docs/adr/0049-codex-project-rules-reader.md).
+- The hosted-marketplace smoke test of the rule hooks. Plugin rules are
+  experimental until it passes in each client.
 
 ## Stage 3 — Refactor where the Codex adapter needs it
 

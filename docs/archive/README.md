@@ -1123,8 +1123,8 @@ the entry bundle in the current directory, and a `requires` entry with a
 `source` is fetched from that source.
 
 Durable successors: [AD-0044](../adr/0044-plugin-output-of-a-bundle.md), the
-[command guide](../book/commands.md#upskill-pack-bundle---source-source---out-dir),
-the [recipe](../book/recipes.md#publish-a-bundle-as-client-plugins),
+[command guide](../book/commands.md#upskill-pack-bundle---out-dir), the
+[recipe](../book/recipes.md#publish-a-bundle-as-client-plugins),
 [support levels](../book/support-levels.md#bundle-plugin-output) and
 [specification](../specification/specification.md) §2. The
 [hook item kind design](specs/2026-11-18-hook-item-kind-design.md) was a later
@@ -1161,8 +1161,8 @@ CI checks of that pull request.
 
 Durable successors: [AD-0046](../adr/0046-plugin-mvp-components.md), Decisions
 2, 9 and 11; [specification §2.8](../specification/specification.md); the
-[command guide](../book/commands.md#upskill-pack-bundle---source-source---out-dir);
-the [recipe](../book/recipes.md#publish-a-bundle-as-client-plugins).
+[command guide](../book/commands.md#upskill-pack-bundle---out-dir); the
+[recipe](../book/recipes.md#publish-a-bundle-as-client-plugins).
 
 ## LSP servers in `pack` output
 
@@ -1187,8 +1187,8 @@ Durable successors: [AD-0046](../adr/0046-plugin-mvp-components.md), Decisions
 10 and 11; [content format](../topics/0001-content-format.md#lsps-map);
 [format spec](../specification/format-spec.md);
 [specification §2.8](../specification/specification.md); the
-[command guide](../book/commands.md#upskill-pack-bundle---source-source---out-dir);
-the [recipe](../book/recipes.md#publish-a-bundle-as-client-plugins).
+[command guide](../book/commands.md#upskill-pack-bundle---out-dir); the
+[recipe](../book/recipes.md#publish-a-bundle-as-client-plugins).
 
 ## Command item kind in lint, fmt, new and `pack` output
 
@@ -1387,3 +1387,29 @@ Durable successors: [AD-0046](../adr/0046-plugin-mvp-components.md), Decisions
 13 and 14; [specification §2.8](../specification/specification.md); the
 [command guide](../book/commands.md); the
 [recipe](../book/recipes.md#publish-a-bundle-as-client-plugins).
+
+## Rules of a plugin through hooks
+
+Source path: `docs/wip/plans/2026-12-23-plugin-rule-hooks.md`. The raw
+[plan](plans/2026-12-23-plugin-rule-hooks.md) is retained unchanged. It is the
+plan of story [#765](https://github.com/driftsys/upskill/issues/765). The story
+has no spec in WIP: its specification is
+[AD-0050](../adr/0050-plugin-rules-through-hooks.md).
+
+The plan quotes an earlier form of the note about the resource files of a rule
+and an earlier form of the rule script. The implemented forms are in
+`src/pack/rules.rs` and `src/pack/rule.sh`, and AD-0050 lists the changes in
+[Changes at implementation](../adr/0050-plugin-rules-through-hooks.md#changes-at-implementation-765).
+
+Implementation: pull request
+[#768](https://github.com/driftsys/upskill/pull/768). Completion evidence:
+`just verify` and `just sanity` passed on its branch before it was opened.
+
+Durable successors: [AD-0050](../adr/0050-plugin-rules-through-hooks.md);
+[specification §2.8](../specification/specification.md); the
+[command guide](../book/commands.md#upskill-pack-bundle---out-dir); the
+[recipe](../book/recipes.md#publish-a-bundle-as-client-plugins).
+
+Not implemented, as AD-0050 states: the Codex output of `pack`, the reader of
+[AD-0049](../adr/0049-codex-project-rules-reader.md) and the smoke test of
+Decision 15.

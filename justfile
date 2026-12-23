@@ -18,6 +18,7 @@ lint:
     prim fmt --check --exclude 'tests/fixtures/**'
     prim lint .
     shellcheck install.sh bootstrap
+    shellcheck --shell=sh --exclude=SC1007,SC3067 src/pack/rule.sh
     python3 scripts/test-precommit-hook.py
     PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts/tests -p 'test_*.py'
 

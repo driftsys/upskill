@@ -50,8 +50,8 @@ mod report;
 
 pub use apply::{ConflictState, FileConflict};
 pub use bundle_plan::{
-    BundleCommand, BundleFile, BundleHook, BundleOutput, CommandResource, CommandSource,
-    HookSource, plan_bundle_output, read_command, read_hook,
+    BundleCommand, BundleFile, BundleHook, BundleOutput, BundleRule, CommandResource,
+    CommandSource, HookSource, plan_bundle_output, read_command, read_hook,
 };
 pub use check::{
     CheckedSource, GitRemote, LookupError, RemoteLookup, ScopedCheck, SourceStatus, check_scopes,
@@ -63,7 +63,7 @@ pub use git::{
     FetchedSource, TemporaryClone, fetch_ssot, install_from_git_url, install_from_source,
     remove_temporary_clones,
 };
-pub(crate) use hash::hash_item_dir;
+pub(crate) use hash::{hash_item_dir, sha256_hex};
 pub(crate) use install::bundle_file_root;
 pub use install::install_from_local_path;
 pub use lifecycle::{doctor, doctor_scopes, installed_names, list, list_scopes, remove, update};

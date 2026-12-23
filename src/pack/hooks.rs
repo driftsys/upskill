@@ -3,8 +3,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Context, Result, bail};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
+use super::rules::{PackRule, RULE_EVENTS};
 use super::{PackClient, PackFile};
 use crate::generate::{Client, directives};
 use crate::model::{Bundle, HookEvent, HookSettings, Matcher};
@@ -73,22 +74,19 @@ pub(super) fn read_pack_hooks(hooks: &[BundleHook]) -> Result<Vec<PackHook>> {
         .collect()
 }
 
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Serialize)]
 struct ClaudeHookFile {
     hooks: BTreeMap<String, Vec<ClaudeGroup>>,
 }
 
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Serialize)]
 struct ClaudeGroup {
     #[serde(skip_serializing_if = "Option::is_none")]
     matcher: Option<String>,
     hooks: Vec<ClaudeCommand>,
 }
 
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Serialize)]
 struct ClaudeCommand {
     r#type: String,
     command: String,
@@ -96,15 +94,13 @@ struct ClaudeCommand {
     timeout: Option<u32>,
 }
 
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Serialize)]
 struct CopilotHookFile {
     version: u32,
     hooks: BTreeMap<String, Vec<CopilotCommand>>,
 }
 
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Serialize)]
 struct CopilotCommand {
     r#type: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -135,6 +131,22 @@ struct CopilotContext<'a> {
     additional_context: &'a str,
 }
 
+/// The file that a hook prints to give `text` to the model at `event`.
+pub(super) fn context_bytes(event: HookEvent, text: &str, client: PackClient) -> Result<Vec<u8>> {
+    let bytes = match client {
+        PackClient::Claude => json_bytes(&ClaudeContext {
+            hook_specific_output: ClaudeContextOutput {
+                hook_event_name: event.claude_name(),
+                additional_context: text,
+            },
+        })?,
+        PackClient::Copilot => json_bytes(&CopilotContext {
+            additional_context: text,
+        })?,
+    };
+    Ok(ascii_escape(&bytes))
+}
+
 struct ContextGroup {
     event: HookEvent,
     matcher: Option<String>,
@@ -142,9 +154,10 @@ struct ContextGroup {
 }
 
 /// Write context files, command resources and a hook file when entries exist.
+/// `rule_files` writes the files that the rule entries use.
 pub(super) fn hook_files(
     hooks: &[PackHook],
-    notice: bool,
+    rules: &[PackRule],
     client: PackClient,
 ) -> Result<Vec<PackFile>> {
     let generator = match client {
@@ -185,23 +198,46 @@ pub(super) fn hook_files(
         }
     }
 
-    let mut claude: ClaudeHookFile = if notice && client == PackClient::Claude {
-        serde_json::from_str(include_str!(
-            "../../plugins/upskill-claude/hooks/hooks.json"
-        ))?
-    } else {
-        ClaudeHookFile {
-            hooks: BTreeMap::new(),
-        }
+    let mut claude = ClaudeHookFile {
+        hooks: BTreeMap::new(),
     };
-    let mut copilot: CopilotHookFile = if notice && client == PackClient::Copilot {
-        serde_json::from_str(include_str!("../../plugins/upskill-copilot/hooks.json"))?
-    } else {
-        CopilotHookFile {
-            version: 1,
-            hooks: BTreeMap::new(),
-        }
+    let mut copilot = CopilotHookFile {
+        version: 1,
+        hooks: BTreeMap::new(),
     };
+    if !rules.is_empty() {
+        for event in RULE_EVENTS {
+            match client {
+                PackClient::Claude => claude
+                    .hooks
+                    .entry(event.claude_name().to_string())
+                    .or_default()
+                    .push(ClaudeGroup {
+                        matcher: resolve_matcher(&HookSettings::default(), event, true, client)
+                            .flatten(),
+                        hooks: rules
+                            .iter()
+                            .map(|rule| ClaudeCommand {
+                                r#type: "command".into(),
+                                command: rule_command(rule, event, client),
+                                timeout: None,
+                            })
+                            .collect(),
+                    }),
+                PackClient::Copilot => copilot
+                    .hooks
+                    .entry(event.copilot_name().to_string())
+                    .or_default()
+                    .extend(rules.iter().map(|rule| CopilotCommand {
+                        r#type: "command".into(),
+                        matcher: None,
+                        bash: rule_command(rule, event, client),
+                        powershell: None,
+                        timeout_sec: None,
+                    })),
+            }
+        }
+    }
     let mut files = Vec::new();
     let mut counts = BTreeMap::new();
     for group in groups {
@@ -214,7 +250,7 @@ pub(super) fn hook_files(
         };
         let path = format!("hooks/context/{filename}");
         let text = group.texts.join("\n\n");
-        let bytes = match client {
+        match client {
             PackClient::Claude => {
                 claude
                     .hooks
@@ -228,12 +264,6 @@ pub(super) fn hook_files(
                             timeout: None,
                         }],
                     });
-                json_bytes(&ClaudeContext {
-                    hook_specific_output: ClaudeContextOutput {
-                        hook_event_name: group.event.claude_name(),
-                        additional_context: &text,
-                    },
-                })?
             }
             PackClient::Copilot => {
                 copilot
@@ -249,14 +279,11 @@ pub(super) fn hook_files(
                         )),
                         timeout_sec: None,
                     });
-                json_bytes(&CopilotContext {
-                    additional_context: &text,
-                })?
             }
-        };
+        }
         files.push(PackFile {
             rel: path.into(),
-            bytes: ascii_escape(&bytes),
+            bytes: context_bytes(group.event, &text, client)?,
             mode: None,
         });
     }
@@ -315,6 +342,19 @@ pub(super) fn hook_files(
         });
     }
     Ok(files)
+}
+
+fn rule_command(rule: &PackRule, event: HookEvent, client: PackClient) -> String {
+    let (root, client) = match client {
+        PackClient::Claude => ("CLAUDE_PLUGIN_ROOT", "claude"),
+        PackClient::Copilot => ("COPILOT_PLUGIN_ROOT", "copilot"),
+    };
+    format!(
+        "sh \"${{{root}}}/hooks/rule.sh\" {client} {} {} {}",
+        event.name(),
+        rule.name,
+        rule.hash
+    )
 }
 
 enum CommandEntry {
@@ -403,25 +443,6 @@ mod tests {
     use std::path::PathBuf;
 
     #[test]
-    fn notice_hook_files_round_trip_byte_for_byte() {
-        let claude = include_str!("../../plugins/upskill-claude/hooks/hooks.json");
-        let copilot = include_str!("../../plugins/upskill-copilot/hooks.json");
-        let claude_file: ClaudeHookFile = serde_json::from_str(claude).unwrap();
-        let copilot_file: CopilotHookFile = serde_json::from_str(copilot).unwrap();
-        for (actual, expected) in [
-            (json_bytes(&claude_file).unwrap(), claude),
-            (json_bytes(&copilot_file).unwrap(), copilot),
-        ] {
-            assert_eq!(actual, expected.as_bytes());
-        }
-        for (client, expected) in [(PackClient::Claude, claude), (PackClient::Copilot, copilot)] {
-            let files = hook_files(&[], true, client).unwrap();
-            assert_eq!(files.len(), 1);
-            assert_eq!(files[0].bytes, expected.as_bytes());
-        }
-    }
-
-    #[test]
     fn resolve_matcher_follows_the_design() {
         for client in [PackClient::Claude, PackClient::Copilot] {
             let settings = HookSettings::default();
@@ -474,9 +495,9 @@ mod tests {
     }
 
     #[test]
-    fn hook_files_is_empty_without_notice_and_without_entries() {
+    fn hook_files_is_empty_without_entries() {
         for client in [PackClient::Claude, PackClient::Copilot] {
-            assert!(hook_files(&[], false, client).unwrap().is_empty());
+            assert!(hook_files(&[], &[], client).unwrap().is_empty());
         }
     }
 
@@ -497,7 +518,7 @@ mod tests {
             body,
         }];
         for client in [PackClient::Claude, PackClient::Copilot] {
-            let files = hook_files(&hooks, false, client).unwrap();
+            let files = hook_files(&hooks, &[], client).unwrap();
             let bytes = &files
                 .iter()
                 .find(|file| file.rel == std::path::Path::new("hooks/context/session-start.json"))

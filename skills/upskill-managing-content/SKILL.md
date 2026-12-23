@@ -136,7 +136,9 @@ every session start until `upskill update` runs. A hand-written hook that prints
 the plain line does not work: Claude Code does not display it and Copilot CLI
 ignores it. The plugin needs an `upskill` binary on `PATH` that has
 `update --notice`; the Copilot plugin also needs `update --notice --repeat`.
-Without such a binary the hook prints nothing.
+When no `upskill` binary is on `PATH`, the hook prints the command that installs
+it, at most once a day. When the binary does not have the option, the hook
+prints nothing.
 
 When you receive the line:
 
@@ -425,16 +427,16 @@ agent makes correct workflow decisions in both cases.
 
 ## Bundle plugin output and project rules
 
-`upskill pack <bundle>... --source <source> --out <dir>` builds Claude Code and
-Copilot CLI plugin directories from the current registry. Several bundle names
-can be given in one run; `--all` builds every bundle of the registry. With no
-client flag it writes both; `--claude` and `--copilot` select clients. It reads
-no lockfile and does not install or publish the output. With `--catalog <root>`,
-it writes `.claude-plugin/marketplace.json` and
-`.github/plugin/marketplace.json` below that root for the selected clients. A
-non-empty client directory needs `--force`, which replaces it; the new content
-is written in full before any client directory changes. A smoke test with a
-hosted git marketplace passed in both clients on 2026-11-28.
+`upskill pack <bundle>... --out <dir>` builds Claude Code and Copilot CLI plugin
+directories from the current registry. Several bundle names can be given in one
+run; `--all` builds every bundle of the registry. With no client flag it writes
+both; `--claude` and `--copilot` select clients. It reads no lockfile and does
+not install or publish the output. With `--catalog <root>`, it writes
+`.claude-plugin/marketplace.json` and `.github/plugin/marketplace.json` below
+that root for the selected clients. A non-empty client directory needs
+`--force`, which replaces it; the new content is written in full before any
+client directory changes. A smoke test with a hosted git marketplace passed in
+both clients on 2026-11-28, before `pack` wrote rules as hooks.
 
 The plugin carries skills, agents, command items as user-only skills, MCP
 servers (`.mcp.json`) and LSP servers (`.lsp.json` for Claude Code, `lsp.json`
@@ -445,10 +447,22 @@ set `UPSKILL_CLIENT` and run them. The plugin does not install the server
 binary; `add` and `update` do not configure LSP servers. They report their count
 in the same stderr skip line as command and hook items, unless `--quiet` or a
 kind restriction applies. The user calls a command as `/<plugin>:<name>`. When
-rules of the closure target the client, init is written at
-`skills/init/SKILL.md`; call it as `/<plugin>:init` in an interactive session.
-It runs `add --kind rule --project` for that client. `add --kind` is repeatable
-for `rule`, `skill` and `agent`; it skips plugin and MCP steps. Bundle lockfile
+the closure declares third-party plugins for the client, the user-only skill
+`<bundle>-plugins` lists them; the plugin does not install them.
+
+The plugin delivers each rule without a path scope through hooks at the start of
+a session and of a subagent, with no step in the repository. This is
+experimental: no smoke test in a client has covered it. A rule file that
+`upskill add` wrote to the project or the home directory has priority: for a
+rule with the same name, the hook prints nothing (in Copilot CLI only at the
+start of a session). Remove that file with `upskill remove` to use the text of
+the plugin. `pack` leaves out a rule with a path scope and names it on stderr;
+install it with `upskill add`. `pack` refuses a rule whose hook output is above
+10,000 bytes: shorten the rule or divide it.
+
+To install only the rules of a bundle in a repository, use
+`add <source> <bundle> --kind rule --project`. `add --kind` is repeatable for
+`rule`, `skill` and `agent`; it skips plugin and MCP steps. Bundle lockfile
 entries record the selected `kinds`. `update` uses their union only when every
 root bundle of the source (a bundle that you named in `add`, not one that
 another bundle's `requires` pulled in) has recorded kinds; one unrestricted root
@@ -456,11 +470,11 @@ bundle leaves that source unrestricted, and an unrestricted dependency bundle
 does not. Every entry of that source whose kind is outside the restriction stays
 unchanged; reinstall it explicitly to update it.
 
-The embedded notice hook calls `update --notice`. Runs sharing a cache use
-`notice.lock`. A run that finds a lock dated less than 60 seconds before or
-after the current time exits silently. A lock dated at least 60 seconds before
-or after the current time is removed only if the observed token still matches.
-The run then retries creation once. A session in another repository may
-therefore get no notice until its next session start. Concurrent reclamation of
-an expired lock can still duplicate a notice. This lock does not protect
-install, update or removal.
+The session-start hook of the `upskill` plugin calls `update --notice`. Runs
+sharing a cache use `notice.lock`. A run that finds a lock dated less than 60
+seconds before or after the current time exits silently. A lock dated at least
+60 seconds before or after the current time is removed only if the observed
+token still matches. The run then retries creation once. A session in another
+repository may therefore get no notice until its next session start. Concurrent
+reclamation of an expired lock can still duplicate a notice. This lock does not
+protect install, update or removal.

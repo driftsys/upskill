@@ -43,8 +43,6 @@ fn pack_fixture(root: &Path) -> std::path::PathBuf {
         .args([
             "pack",
             "--all",
-            "--source",
-            "driftsys/smoke-test",
             "--out",
             registry.join("plugins").to_str().unwrap(),
             "--catalog",
@@ -83,9 +81,9 @@ fn pack_catalog_writes_both_plugins_and_both_marketplace_files() {
     let tmp = tempfile::tempdir().unwrap();
     let registry = pack_fixture(tmp.path());
 
-    for (client, source, init_flag) in [
-        ("claude", ".claude-plugin/marketplace.json", "--claude"),
-        ("copilot", ".github/plugin/marketplace.json", "--copilot"),
+    for (client, source) in [
+        ("claude", ".claude-plugin/marketplace.json"),
+        ("copilot", ".github/plugin/marketplace.json"),
     ] {
         let plugin = registry.join(format!("plugins/smoke-{client}"));
         assert!(plugin.is_dir(), "missing plugin directory for {client}");
@@ -93,13 +91,14 @@ fn pack_catalog_writes_both_plugins_and_both_marketplace_files() {
         assert!(marketplace.contains(&format!("./plugins/smoke-{client}")));
         assert!(marketplace.contains("\"smoke-market\""));
 
-        let init = fs::read_to_string(plugin.join("skills/init/SKILL.md")).unwrap();
-        let command =
-            format!("upskill add driftsys/smoke-test smoke --kind rule --project {init_flag}");
-        assert!(init.contains(&command), "init text of {client}: {init}");
-
-        for skill in ["smoke-skill", "smoke-command", "init"] {
+        for skill in ["smoke-skill", "smoke-command"] {
             assert!(plugin.join(format!("skills/{skill}/SKILL.md")).is_file());
+        }
+        assert!(plugin.join("hooks/rule.sh").is_file());
+        for event in ["session-start", "subagent-start"] {
+            let text =
+                fs::read_to_string(plugin.join(format!("rules/smoke-rule.{event}.json"))).unwrap();
+            assert!(text.contains("ruby-falcon-4821"), "{client}: {text}");
         }
         for script in ["smoke-hook/marker.sh", "smoke-counter/counter.sh"] {
             assert!(plugin.join("hooks").join(script).is_file());
@@ -133,9 +132,6 @@ fn pack_catalog_writes_both_plugins_and_both_marketplace_files() {
         let text = fs::read_to_string(copilot.join(file)).unwrap();
         assert!(text.contains(word), "copilot {file} lacks {word}");
     }
-    // The rule is not packed; `init` installs it from the registry.
-    let rule = fs::read_to_string(registry.join("items/smoke-rule/RULE.md")).unwrap();
-    assert!(rule.contains("ruby-falcon-4821"));
     for client in [&claude, &copilot] {
         let command = fs::read_to_string(client.join("skills/smoke-command/SKILL.md")).unwrap();
         assert!(command.contains("disable-model-invocation: true"));
@@ -235,6 +231,19 @@ fn pack_catalog_writes_both_plugins_and_both_marketplace_files() {
                 && c.contains("hooks/context/session-start.json")),
             "{client}: no context entry on the session start"
         );
+        let subagent = if client == "claude" {
+            "SubagentStart"
+        } else {
+            "subagentStart"
+        };
+        for (key, event) in [(session, "session-start"), (subagent, "subagent-start")] {
+            let rule = format!("hooks/rule.sh\" {client} {event} smoke-rule ");
+            let found = commands
+                .iter()
+                .filter(|(e, c)| e == key && c.contains(&rule))
+                .count();
+            assert_eq!(found, 1, "{client}: rule entry on {key}");
+        }
     }
     // The context entry of Claude Code keeps its matcher; the counter has none.
     let session_groups = claude_hooks["hooks"]["SessionStart"].as_array().unwrap();

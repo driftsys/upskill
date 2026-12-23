@@ -214,3 +214,7 @@ in the support table or in `doctor`.
 Context hooks and command hooks of hook items are written only by `pack`. They
 have no row in the support table or in `doctor`. The T5 smoke test observed a
 generated context hook and command hooks in both clients.
+
+`pack` also writes the rules without a path scope as hooks. This part of the
+plugin output is experimental: the smoke tests above ran before `pack` wrote
+these hooks. It has no row in the support table or in `doctor`.

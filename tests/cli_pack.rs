@@ -69,7 +69,7 @@ impl Fixture {
         cmd.current_dir(&self.registry)
             .arg("pack")
             .args(args)
-            .args(["--source", "driftsys/demo@v1", "--out"])
+            .arg("--out")
             .arg(&self.out);
         cmd
     }
@@ -79,7 +79,7 @@ impl Fixture {
         cmd.current_dir(&self.registry)
             .arg("pack")
             .args(args)
-            .args(["--source", "driftsys/demo@v1", "--out"])
+            .arg("--out")
             .arg(self.market.join("plugins"))
             .arg("--catalog")
             .arg(&self.market);
@@ -98,7 +98,7 @@ impl Fixture {
     fn command_for_clients(&self, bundle: &str) -> assert_cmd::Command {
         let mut cmd = common::upskill_cmd(&self.home);
         cmd.current_dir(&self.registry)
-            .args(["pack", bundle, "--source", "driftsys/demo@v1", "--out"])
+            .args(["pack", bundle, "--out"])
             .arg(&self.out);
         cmd
     }
@@ -190,13 +190,7 @@ fn pack_refuses_two_bundle_files_with_one_name_and_keeps_the_output() {
         cmd.current_dir(&f.registry)
             .arg("pack")
             .args(&args)
-            .args([
-                "--source",
-                "driftsys/demo@v1",
-                "--claude",
-                "--force",
-                "--out",
-            ])
+            .args(["--claude", "--force", "--out"])
             .arg(&f.out)
             .assert()
             .code(1)
@@ -290,14 +284,8 @@ fn pack_all_refuses_a_registry_bundle_with_an_unsafe_name() {
 fn pack_all_below_the_registry_twice_writes_equal_bytes() {
     let f = Fixture::new();
     let mut cmd = common::upskill_cmd(&f.home);
-    cmd.current_dir(&f.registry).args([
-        "pack",
-        "--all",
-        "--source",
-        "driftsys/demo@v1",
-        "--out",
-        "plugins",
-    ]);
+    cmd.current_dir(&f.registry)
+        .args(["pack", "--all", "--out", "plugins"]);
     cmd.assert().success();
     let before = tree(&f.registry.join("plugins"));
     cmd.arg("--force").assert().success();
@@ -312,12 +300,12 @@ fn pack_writes_the_claude_plugin_directory() {
 }
 
 #[test]
-fn pack_output_holds_no_rule_and_no_item_outside_the_closure() {
+fn pack_output_holds_no_rule_file_and_no_item_outside_the_closure() {
     let f = Fixture::new();
     f.command("demo").assert().success();
     for path in tree(&f.target()).keys() {
         let path = path.to_str().unwrap();
-        for forbidden in ["rules/", "style", "naming", "stray"] {
+        for forbidden in ["RULE.md", "style.md", "naming.md", "stray"] {
             assert!(!path.contains(forbidden));
         }
     }
@@ -325,21 +313,10 @@ fn pack_output_holds_no_rule_and_no_item_outside_the_closure() {
 }
 
 #[test]
-fn pack_hook_file_equals_the_notice_plugin() {
-    let f = Fixture::new();
-    f.command("demo").assert().success();
-    assert_eq!(
-        fs::read(f.target().join("hooks/hooks.json")).unwrap(),
-        fs::read("plugins/upskill-claude/hooks/hooks.json").unwrap()
-    );
-}
-
-#[test]
-fn pack_of_a_bundle_without_rules_writes_no_init_command_and_no_hook() {
+fn pack_of_a_bundle_without_rules_writes_no_hook() {
     let f = Fixture::new();
     f.command("norules").assert().success();
     let target = f.out.join("norules-claude");
-    assert!(!target.join("skills/init/SKILL.md").exists());
     assert!(!target.join("hooks").exists());
     let manifest: serde_json::Value =
         serde_json::from_slice(&fs::read(target.join(".claude-plugin/plugin.json")).unwrap())
@@ -406,29 +383,6 @@ fn pack_of_an_unknown_bundle_fails() {
 }
 
 #[test]
-fn pack_refuses_a_source_with_whitespace_or_a_shell_metacharacter() {
-    let f = Fixture::new();
-    for source in [
-        "a/b; rm -rf x",
-        "a/b c",
-        "$(x)",
-        "a/b`x`",
-        "-g/x",
-        "--global/x",
-    ] {
-        common::upskill_cmd(&f.home)
-            .current_dir(&f.registry)
-            .args(["pack", "demo"])
-            .arg(format!("--source={source}"))
-            .arg("--out")
-            .arg(&f.out)
-            .assert()
-            .code(2);
-        assert!(!f.out.exists());
-    }
-}
-
-#[test]
 fn pack_reads_no_lockfile_and_writes_only_below_out() {
     let f = Fixture::new();
     fs::write(f.registry.join(".upskill-lock.json"), "not json").unwrap();
@@ -440,19 +394,14 @@ fn pack_reads_no_lockfile_and_writes_only_below_out() {
 }
 
 #[test]
-fn pack_requires_source_and_out() {
+fn pack_requires_out() {
     let f = Fixture::new();
     common::upskill_cmd(&f.home)
         .current_dir(&f.registry)
-        .args(["pack", "demo", "--out"])
-        .arg(&f.out)
+        .args(["pack", "demo"])
         .assert()
-        .code(2);
-    common::upskill_cmd(&f.home)
-        .current_dir(&f.registry)
-        .args(["pack", "demo", "--source", "driftsys/demo@v1"])
-        .assert()
-        .code(2);
+        .code(2)
+        .stderr(predicates::str::contains("--out <OUT>"));
 }
 
 #[test]
@@ -489,7 +438,7 @@ fn pack_without_a_client_flag_writes_both_directories() {
         .assert()
         .success()
         .stdout(format!(
-            "Wrote {} (11 files)\nWrote {} (11 files)\n",
+            "Wrote {} (16 files)\nWrote {} (16 files)\n",
             f.target().display(),
             f.out.join("demo-copilot").display()
         ));
@@ -503,19 +452,6 @@ fn pack_without_a_client_flag_writes_both_directories() {
         .assert()
         .success()
         .stdout("");
-}
-
-#[test]
-fn pack_copilot_hook_file_equals_the_notice_plugin() {
-    let f = Fixture::new();
-    f.command_for_clients("demo")
-        .arg("--copilot")
-        .assert()
-        .success();
-    assert_eq!(
-        fs::read(f.out.join("demo-copilot/hooks.json")).unwrap(),
-        fs::read("plugins/upskill-copilot/hooks.json").unwrap()
-    );
 }
 
 #[test]
@@ -535,7 +471,7 @@ fn pack_checks_both_directories_before_it_writes_one() {
 }
 
 #[test]
-fn pack_gives_no_init_command_to_a_client_that_no_rule_targets() {
+fn pack_writes_no_rule_file_for_a_client_that_no_rule_targets() {
     let f = Fixture::new();
     fs::write(f.registry.join("claudeonly.bundle.yaml"), "schema: 1\nname: claudeonly\ndescription: Claude rules bundle\nitems:\n  skills: [alpha]\n  rules: [style]\n").unwrap();
     let rule = f.registry.join("items/style/RULE.md");
@@ -548,10 +484,12 @@ fn pack_gives_no_init_command_to_a_client_that_no_rule_targets() {
     f.command_for_clients("claudeonly").assert().success();
     let copilot = f.out.join("claudeonly-copilot");
     assert!(copilot.join("skills/alpha/SKILL.md").is_file());
-    assert!(!copilot.join("skills/init/SKILL.md").exists());
+    assert!(!copilot.join("rules").exists());
+    assert!(!copilot.join("hooks/rule.sh").exists());
+    assert!(!copilot.join("hooks").exists());
     assert!(!copilot.join("hooks.json").exists());
     let claude = f.out.join("claudeonly-claude");
-    assert!(claude.join("skills/init/SKILL.md").is_file());
+    assert!(claude.join("rules/style.session-start.json").is_file());
     assert!(claude.join("hooks/hooks.json").is_file());
 }
 
@@ -582,7 +520,7 @@ fn pack_refuses_a_bundle_name_with_a_shell_metacharacter_or_a_leading_hyphen() {
         let f = Fixture::new();
         common::upskill_cmd(&f.home)
             .current_dir(&f.registry)
-            .args(["pack", "--source", "driftsys/demo@v1", "--out"])
+            .args(["pack", "--out"])
             .arg(&f.out)
             .args(["--", bundle])
             .assert()
@@ -640,20 +578,6 @@ fn pack_refuses_a_symbolic_link_target_with_or_without_force() {
             .stderr(predicates::str::contains("not a directory"));
         assert_eq!(fs::read_link(f.target()).unwrap(), target);
         assert_eq!(tree(&target), before);
-    }
-}
-
-#[test]
-fn pack_init_lists_plugins_and_no_mcp_server_for_both_clients() {
-    let f = Fixture::new();
-    f.command_for_clients("demo").assert().success();
-    for client in ["claude", "copilot"] {
-        let text =
-            fs::read_to_string(f.out.join(format!("demo-{client}/skills/init/SKILL.md"))).unwrap();
-        assert!(text.contains("- plugin `base-tool`\n"));
-        assert!(!text.contains("MCP server"));
-        assert!(!text.contains("vscode-only"));
-        assert!(!text.contains("opencode-only"));
     }
 }
 
@@ -723,7 +647,7 @@ fn pack_of_a_bundle_with_mcp_servers_and_no_rules_writes_mcp_json_only() {
                 }
             })
         );
-        assert!(!target.join("skills/init/SKILL.md").exists());
+        assert_eq!(skill_names(&target), ["alpha"]);
         assert!(!target.join("hooks/hooks.json").exists());
         assert!(!target.join("hooks.json").exists());
     }
@@ -821,7 +745,7 @@ fn pack_of_a_bundle_without_lsp_servers_writes_no_lsp_file() {
 }
 
 #[test]
-fn pack_of_a_bundle_with_lsp_servers_and_no_rules_writes_no_init() {
+fn pack_of_a_bundle_with_lsp_servers_and_no_rules_writes_the_lsp_file_only() {
     let f = Fixture::new();
     let bundle = f.registry.join("norules.bundle.yaml");
     let text = fs::read_to_string(&bundle).unwrap();
@@ -836,7 +760,7 @@ fn pack_of_a_bundle_with_lsp_servers_and_no_rules_writes_no_init() {
     for (client, file) in [("claude", ".lsp.json"), ("copilot", "lsp.json")] {
         let target = f.out.join(format!("norules-{client}"));
         assert!(target.join(file).is_file());
-        assert!(!target.join("skills/init/SKILL.md").exists());
+        assert_eq!(skill_names(&target), ["alpha"]);
         assert!(!target.join("hooks").exists());
         assert!(!target.join("hooks.json").exists());
     }
@@ -988,20 +912,6 @@ fn pack_writes_no_commands_directory() {
 }
 
 #[test]
-fn pack_renders_init_as_a_user_only_skill() {
-    let f = Fixture::new();
-    f.command("demo").assert().success();
-    let (map, body) = command_frontmatter(&f.target().join("skills/init/SKILL.md"));
-    assert_eq!(map["name"].as_str(), Some("init"));
-    assert_eq!(
-        map["description"].as_str(),
-        Some("Install the rules of the demo bundle into this repository")
-    );
-    assert_eq!(map["disable-model-invocation"].as_bool(), Some(true));
-    assert!(body.contains("upskill add driftsys/demo@v1 demo --kind rule --project --claude"));
-}
-
-#[test]
 fn pack_refuses_a_command_and_a_skill_with_one_name_in_the_closure() {
     let f = Fixture::new();
     write_command(&f, "beta", "", "Write notes.");
@@ -1017,66 +927,6 @@ fn pack_refuses_a_command_and_a_skill_with_one_name_in_the_closure() {
             "command `beta` and skill `beta` have one name in the bundle closure; both would be written to skills/beta/SKILL.md",
         ],
     );
-}
-
-#[test]
-fn pack_refuses_a_command_named_init_in_a_closure_with_rules() {
-    let f = Fixture::new();
-    write_command(&f, "init", "", "Author init.");
-    write_bundle(
-        &f,
-        "initcmd",
-        "requires: [{name: base}]\nitems:\n  commands: [init]",
-    );
-    assert_command_error(
-        &f,
-        "initcmd",
-        &[
-            "command `init` cannot be packed with rules: `pack` writes the init command to skills/init/SKILL.md",
-        ],
-    );
-}
-
-#[test]
-fn pack_refuses_a_skill_named_init_in_a_closure_with_rules() {
-    let f = Fixture::new();
-    let dir = f.registry.join("items/init");
-    fs::create_dir_all(&dir).unwrap();
-    fs::write(
-        dir.join("SKILL.md"),
-        "---\nname: init\ndescription: Author init\n---\n\nAuthor init.\n",
-    )
-    .unwrap();
-    write_bundle(
-        &f,
-        "initskill",
-        "requires: [{name: base}]\nitems:\n  skills: [init]",
-    );
-    assert_command_error(
-        &f,
-        "initskill",
-        &[
-            "skill `init` cannot be packed with rules: `pack` writes the init command to skills/init/SKILL.md",
-        ],
-    );
-}
-
-#[test]
-fn pack_accepts_a_command_named_init_in_a_closure_without_rules() {
-    let f = Fixture::new();
-    write_command(&f, "init", "", "Author init.");
-    let path = f.registry.join("items/init/COMMAND.md");
-    fs::write(
-        &path,
-        fs::read_to_string(&path)
-            .unwrap()
-            .replace("Test command", "Author init"),
-    )
-    .unwrap();
-    write_bundle(&f, "ownit", "items:\n  commands: [init]");
-    f.command("ownit").assert().success();
-    let (map, _) = command_frontmatter(&f.out.join("ownit-claude/skills/init/SKILL.md"));
-    assert_eq!(map["description"].as_str(), Some("Author init"));
 }
 
 #[test]
@@ -1489,7 +1339,7 @@ fn pack_writes_a_map_matcher_only_for_the_named_client() {
 }
 
 #[test]
-fn pack_of_a_bundle_with_hooks_and_no_rules_writes_a_hook_file_without_the_notice() {
+fn pack_of_a_bundle_with_only_hooks_writes_a_hook_file_and_no_skill() {
     let f = Fixture::new();
     f.command_for_clients("hookbase").assert().success();
     for client in ["claude", "copilot"] {
@@ -1498,11 +1348,7 @@ fn pack_of_a_bundle_with_hooks_and_no_rules_writes_a_hook_file_without_the_notic
                 .to_string()
                 .contains("upskill")
         );
-        assert!(
-            !f.out
-                .join(format!("hookbase-{client}/skills/init"))
-                .exists()
-        );
+        assert!(!f.out.join(format!("hookbase-{client}/skills")).exists());
     }
     assert_eq!(
         f.hook_json("hookbase", "claude")["hooks"]["SessionStart"]
@@ -1686,7 +1532,7 @@ fn pack_writes_a_command_hook_entry_that_sets_upskill_client() {
 }
 
 #[test]
-fn pack_orders_notice_then_context_then_command_hooks() {
+fn pack_orders_rules_then_context_then_command_hooks() {
     let f = Fixture::new();
     f.hook(
         "starter",
@@ -1699,12 +1545,12 @@ fn pack_orders_notice_then_context_then_command_hooks() {
     let claude = f.hook_json("ordered", "claude");
     let entries = claude["hooks"]["SessionStart"].as_array().unwrap();
     assert_eq!(entries.len(), 3);
-    assert_eq!(entries[0]["matcher"], "startup");
+    assert_eq!(entries[0]["matcher"], "startup|clear|compact");
     assert!(
         entries[0]["hooks"][0]["command"]
             .as_str()
             .unwrap()
-            .contains("upskill update --notice")
+            .contains("hooks/rule.sh")
     );
     assert_eq!(entries[1]["matcher"], "startup|clear|compact");
     assert_eq!(
@@ -1723,7 +1569,7 @@ fn pack_orders_notice_then_context_then_command_hooks() {
         entries[0]["bash"]
             .as_str()
             .unwrap()
-            .contains("upskill update --notice")
+            .contains("hooks/rule.sh")
     );
     assert_eq!(
         entries[1]["bash"],
@@ -2182,37 +2028,6 @@ fn pack_reports_every_problem_of_a_hook_one_per_line() {
 }
 
 #[test]
-fn pack_keeps_the_notice_apart_from_a_context_entry_with_the_same_matcher() {
-    let f = Fixture::new();
-    f.hook(
-        "starter",
-        "events:\n  session-start: { matcher: startup }",
-        "Starts the session.",
-    );
-    f.hook_bundle("samematcher", "starter", "requires:\n  - name: hookdemo");
-    f.command_for_clients("samematcher").assert().success();
-    let claude = f.hook_json("samematcher", "claude");
-    let entries = claude["hooks"]["SessionStart"].as_array().unwrap();
-    let startup: Vec<_> = entries
-        .iter()
-        .filter(|entry| entry["matcher"] == "startup")
-        .collect();
-    assert_eq!(startup.len(), 2, "{entries:?}");
-    assert!(
-        startup[0]["hooks"][0]["command"]
-            .as_str()
-            .unwrap()
-            .contains("upskill update --notice")
-    );
-    assert!(
-        startup[1]["hooks"][0]["command"]
-            .as_str()
-            .unwrap()
-            .starts_with("cat ")
-    );
-}
-
-#[test]
 fn pack_catalog_of_a_new_file_needs_name_and_owner() {
     for flags in [
         &[][..],
@@ -2352,16 +2167,7 @@ fn pack_catalog_below_the_registry_twice_writes_equal_bytes() {
     let f = Fixture::new_catalog();
     let mut cmd = common::upskill_cmd(&f.home);
     cmd.current_dir(&f.registry)
-        .args([
-            "pack",
-            "--all",
-            "--source",
-            "driftsys/demo@v1",
-            "--out",
-            "plugins",
-            "--catalog",
-            ".",
-        ])
+        .args(["pack", "--all", "--out", "plugins", "--catalog", "."])
         .args(NEW_CATALOG)
         .assert()
         .success();
@@ -2382,8 +2188,6 @@ fn pack_catalog_below_the_registry_twice_writes_equal_bytes() {
         .args([
             "pack",
             "--all",
-            "--source",
-            "driftsys/demo@v1",
             "--out",
             "plugins",
             "--catalog",
@@ -2452,7 +2256,7 @@ fn pack_catalog_writes_plugins_and_marketplace_to_one_tree_for_a_link_and_parent
     let root = base.join("work/link/../market");
     common::upskill_cmd(&f.home)
         .current_dir(&f.registry)
-        .args(["pack", "demo", "--claude", "--source", "driftsys/demo@v1"])
+        .args(["pack", "demo", "--claude"])
         .arg("--out")
         .arg(root.join("plugins"))
         .arg("--catalog")
@@ -2482,7 +2286,7 @@ fn pack_catalog_with_out_equal_to_the_catalog_removes_shorthand_and_url_sources(
     );
     common::upskill_cmd(&f.home)
         .current_dir(&f.registry)
-        .args(["pack", "--all", "--claude", "--source", "driftsys/demo@v1"])
+        .args(["pack", "--all", "--claude"])
         .arg("--out")
         .arg(&f.market)
         .arg("--catalog")
@@ -2514,7 +2318,7 @@ fn pack_catalog_with_a_relative_out_prints_the_normalized_absolute_plugin_path()
     let f = Fixture::new_catalog();
     let output = common::upskill_cmd(&f.home)
         .current_dir(&f.registry)
-        .args(["pack", "demo", "--claude", "--source", "driftsys/demo@v1"])
+        .args(["pack", "demo", "--claude"])
         .args(["--out", "../market/x/../plugins", "--catalog", "../market"])
         .args(NEW_CATALOG)
         .assert()
@@ -2662,13 +2466,7 @@ fn pack_of_the_upskill_bundle_writes_skills_and_setup_hook() {
     let out = tmp.path().join("out");
     common::upskill_cmd(&home)
         .current_dir(&registry)
-        .args([
-            "pack",
-            "upskill",
-            "--source",
-            "driftsys/upskill@v1",
-            "--out",
-        ])
+        .args(["pack", "upskill", "--out"])
         .arg(&out)
         .assert()
         .success();
@@ -2679,8 +2477,18 @@ fn pack_of_the_upskill_bundle_writes_skills_and_setup_hook() {
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
     skills.sort();
-    assert_eq!(skills.len(), 7, "{skills:?}");
+    assert_eq!(skills.len(), 8, "{skills:?}");
     assert!(skills.contains(&"upskill-managing-content".to_string()));
+    // The bundle declares a third-party plugin.
+    assert!(skills.contains(&"upskill-plugins".to_string()));
+    // It declares none for Copilot CLI.
+    let copilot = out.join("upskill-copilot");
+    assert!(
+        copilot
+            .join("skills/upskill-managing-content/SKILL.md")
+            .is_file()
+    );
+    assert!(!copilot.join("skills/upskill-plugins").exists());
 
     let hooks: serde_json::Value =
         serde_json::from_slice(&fs::read(claude.join("hooks/hooks.json")).unwrap()).unwrap();
@@ -2890,4 +2698,576 @@ fn pack_all_fails_without_writing_when_every_output_is_skipped() {
         (fs::read(&claude).unwrap(), fs::read(&copilot).unwrap()),
         before
     );
+}
+
+impl Fixture {
+    /// Write a rule item whose frontmatter holds `fields`.
+    fn rule(&self, directory: &str, fields: &str, body: &str) {
+        let dir = self.registry.join("items").join(directory);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("RULE.md"),
+            format!("---\nschema: 1\ndescription: Test rule\n{fields}---\n\n{body}\n"),
+        )
+        .unwrap();
+    }
+
+    fn rule_text(&self, bundle: &str, client: &str, rule: &str) -> String {
+        let value = read_json(
+            &self
+                .out
+                .join(format!("{bundle}-{client}/rules/{rule}.session-start.json")),
+        );
+        let output = if client == "claude" {
+            &value["hookSpecificOutput"]
+        } else {
+            &value
+        };
+        output["additionalContext"].as_str().unwrap().to_string()
+    }
+}
+
+/// Check that `command` is `prefix` and then a hash of 16 lowercase
+/// hexadecimal characters.
+fn assert_rule_command(command: &serde_json::Value, prefix: &str) {
+    let command = command.as_str().unwrap();
+    let hash = command
+        .strip_prefix(prefix)
+        .unwrap_or_else(|| panic!("{command} does not start with {prefix}"));
+    assert_eq!(hash.len(), 16, "{command}");
+    assert!(
+        hash.bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
+        "{command}"
+    );
+}
+
+#[test]
+fn pack_writes_one_rule_command_for_each_event_and_rule() {
+    let f = Fixture::new();
+    f.command_for_clients("demo").assert().success();
+
+    let claude = f.hook_json("demo", "claude");
+    for (key, event, matcher) in [
+        (
+            "SessionStart",
+            "session-start",
+            Some("startup|clear|compact"),
+        ),
+        ("SubagentStart", "subagent-start", None),
+    ] {
+        let group = claude["hooks"][key].as_array().unwrap().last().unwrap();
+        assert_eq!(
+            group.get("matcher").and_then(|value| value.as_str()),
+            matcher
+        );
+        let hooks = group["hooks"].as_array().unwrap();
+        assert_eq!(hooks.len(), 2);
+        for (hook, name) in hooks.iter().zip(["naming", "style"]) {
+            assert_eq!(hook["type"], "command");
+            assert_rule_command(
+                &hook["command"],
+                &format!("sh \"${{CLAUDE_PLUGIN_ROOT}}/hooks/rule.sh\" claude {event} {name} "),
+            );
+        }
+    }
+    for key in ["SessionStart", "SubagentStart"] {
+        assert_eq!(claude["hooks"][key].as_array().unwrap().len(), 1);
+    }
+
+    let copilot = f.hook_json("demo", "copilot");
+    for (key, event) in [
+        ("sessionStart", "session-start"),
+        ("subagentStart", "subagent-start"),
+    ] {
+        let entries = copilot["hooks"][key].as_array().unwrap();
+        assert_eq!(entries.len(), 2);
+        for (entry, name) in entries.iter().zip(["naming", "style"]) {
+            assert_eq!(entry["type"], "command");
+            assert!(entry.get("matcher").is_none());
+            assert!(entry.get("powershell").is_none());
+            assert_rule_command(
+                &entry["bash"],
+                &format!("sh \"${{COPILOT_PLUGIN_ROOT}}/hooks/rule.sh\" copilot {event} {name} "),
+            );
+        }
+    }
+}
+
+#[test]
+fn pack_writes_the_text_of_a_rule_in_the_form_of_each_client() {
+    let f = Fixture::new();
+    f.command_for_clients("demo").assert().success();
+    let body = "Follow the style instructions.";
+    for (event, name) in [
+        ("session-start", "SessionStart"),
+        ("subagent-start", "SubagentStart"),
+    ] {
+        let file = format!("rules/style.{event}.json");
+        assert_eq!(
+            read_json(&f.out.join("demo-claude").join(&file)),
+            serde_json::json!({
+                "hookSpecificOutput": { "hookEventName": name, "additionalContext": body }
+            })
+        );
+        assert_eq!(
+            read_json(&f.out.join("demo-copilot").join(&file)),
+            serde_json::json!({ "additionalContext": body })
+        );
+    }
+}
+
+#[test]
+fn pack_writes_the_rule_script_as_an_executable_file() {
+    let f = Fixture::new();
+    f.command_for_clients("demo").assert().success();
+    for client in ["claude", "copilot"] {
+        let script = f.out.join(format!("demo-{client}/hooks/rule.sh"));
+        assert_eq!(
+            fs::read(&script).unwrap(),
+            fs::read("src/pack/rule.sh").unwrap()
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&script).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o755);
+        }
+    }
+}
+
+#[test]
+fn pack_copies_the_resources_of_a_rule_and_names_their_directory() {
+    let f = Fixture::new();
+    write_script(&f.registry.join("items/style/check.sh"));
+    f.command_for_clients("demo").assert().success();
+    for client in ["claude", "copilot"] {
+        assert_eq!(
+            fs::read(f.out.join(format!("demo-{client}/rules/style/check.sh"))).unwrap(),
+            b"#!/bin/sh\nexit 0\n"
+        );
+        assert_eq!(
+            f.rule_text("demo", client, "style"),
+            "Follow the style instructions.\n\nRelative links in this rule start at the directory @UPSKILL_RULE_DIR@. The resource files of this rule are in its subdirectory `style`."
+        );
+        assert_eq!(
+            f.rule_text("demo", client, "naming"),
+            "Follow the naming instructions."
+        );
+    }
+}
+
+#[test]
+fn pack_writes_a_link_to_a_rule_resource_that_starts_at_the_named_directory() {
+    let f = Fixture::new();
+    f.rule("linked", "name: linked\n", "Run [check](check.sh).");
+    write_script(&f.registry.join("items/linked/check.sh"));
+    write_bundle(&f, "links", "items:\n  rules: [linked]");
+    f.command_for_clients("links").assert().success();
+    for client in ["claude", "copilot"] {
+        let text = f.rule_text("links", client, "linked");
+        assert!(
+            text.starts_with(
+                "Run [check](linked/check.sh).\n\nRelative links in this rule start at the directory @UPSKILL_RULE_DIR@."
+            ),
+            "{text}"
+        );
+        // `rule.sh` replaces the token with the directory `rules` of the plugin.
+        let rules = f.out.join(format!("links-{client}/rules"));
+        assert!(rules.join("linked/check.sh").is_file());
+    }
+}
+
+/// Run a rule command of a packed plugin as a client does at the start of a
+/// session, and return its stdout.
+#[cfg(unix)]
+fn run_rule_command(f: &Fixture, command: &str, root_variable: &str, plugin: &Path) -> String {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    let temp = f.home.join("tmp");
+    fs::create_dir_all(&temp).unwrap();
+    let mut child = Command::new("sh")
+        .args(["-c", command])
+        .current_dir(&f.home)
+        .env(root_variable, plugin)
+        .env("HOME", &f.home)
+        .env("TMPDIR", &temp)
+        .env_remove("CLAUDE_PROJECT_DIR")
+        .env_remove("COPILOT_PROJECT_DIR")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // The script can exit before it reads its stdin; the output shows that.
+    let _ = child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(br#"{"session_id":"s1","source":"startup"}"#);
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(output.status.code(), Some(0), "{command}");
+    assert_eq!(String::from_utf8(output.stderr).unwrap(), "", "{command}");
+    String::from_utf8(output.stdout).unwrap()
+}
+
+#[cfg(unix)]
+#[test]
+fn the_written_rule_command_prints_the_rule_of_the_written_plugin_one_time() {
+    let f = Fixture::new();
+    f.command_for_clients("demo").assert().success();
+    for (client, root_variable, command, context) in [
+        (
+            "claude",
+            "CLAUDE_PLUGIN_ROOT",
+            "/hooks/SessionStart/0/hooks/0/command",
+            "/hookSpecificOutput/additionalContext",
+        ),
+        (
+            "copilot",
+            "COPILOT_PLUGIN_ROOT",
+            "/hooks/sessionStart/0/bash",
+            "/additionalContext",
+        ),
+    ] {
+        let hooks = f.hook_json("demo", client);
+        let command = hooks.pointer(command).unwrap().as_str().unwrap();
+        let plugin = f.out.join(format!("demo-{client}"));
+        // One marker directory for each client: the marker names no client.
+        let _ = fs::remove_dir_all(f.home.join("tmp"));
+
+        let first = run_rule_command(&f, command, root_variable, &plugin);
+        let output: serde_json::Value = serde_json::from_str(&first).unwrap();
+        assert_eq!(
+            output.pointer(context).unwrap(),
+            "Follow the naming instructions."
+        );
+        let second = run_rule_command(&f, command, root_variable, &plugin);
+        assert_eq!(second, "");
+    }
+}
+
+#[test]
+fn pack_writes_nothing_for_a_rule_with_a_path_scope_and_names_it_on_stderr() {
+    let f = Fixture::new();
+    f.rule("a", "name: a\n", "Always.");
+    for name in ["b", "c"] {
+        f.rule(
+            name,
+            &format!("name: {name}\nscope: {{ paths: [\"src/**\"] }}\n"),
+            "Only for sources.",
+        );
+    }
+    write_bundle(
+        &f,
+        "onescoped",
+        "items:\n  skills: [alpha]\n  rules: [a, b]",
+    );
+    write_bundle(
+        &f,
+        "twoscoped",
+        "items:\n  skills: [alpha]\n  rules: [c, a, b]",
+    );
+    for (bundle, message) in [
+        (
+            "onescoped",
+            "1 rule with a path scope is not in the plugin (b); install it with `upskill add`",
+        ),
+        (
+            "twoscoped",
+            "2 rules with a path scope are not in the plugin (b, c); install them with `upskill add`",
+        ),
+    ] {
+        let output = f
+            .command_for_clients(bundle)
+            .arg("--quiet")
+            .assert()
+            .success();
+        let stderr = String::from_utf8_lossy(&output.get_output().stderr);
+        assert_eq!(
+            stderr.lines().collect::<Vec<_>>(),
+            ["Claude Code", "Copilot CLI"]
+                .map(|client| format!("warning: bundle `{bundle}` for {client}: {message}"))
+        );
+        for client in ["claude", "copilot"] {
+            let dir = f.out.join(format!("{bundle}-{client}"));
+            let mut rules: Vec<_> = tree(&dir.join("rules")).into_keys().collect();
+            rules.sort();
+            assert_eq!(
+                rules,
+                [
+                    Path::new("a.session-start.json"),
+                    Path::new("a.subagent-start.json")
+                ]
+            );
+            let hooks = f.hook_json(bundle, client).to_string();
+            assert!(hooks.contains("-start a "), "{hooks}");
+            assert!(!hooks.contains("-start b "), "{hooks}");
+            assert!(!hooks.contains("-start c "), "{hooks}");
+        }
+    }
+}
+
+#[test]
+fn pack_refuses_a_rule_above_the_size_limit() {
+    let f = Fixture::new();
+    f.rule("large", "name: large\n", &"x".repeat(10_001));
+    write_bundle(&f, "sized", "items:\n  rules: [large]");
+    assert_command_error(
+        &f,
+        "sized",
+        &[
+            "rule `large` gives a hook output of",
+            "the limit is 10000 bytes",
+        ],
+    );
+}
+
+#[test]
+fn pack_accepts_a_rule_of_9000_bytes() {
+    let f = Fixture::new();
+    let body = "x".repeat(9_000);
+    f.rule("large", "name: large\n", &body);
+    write_bundle(&f, "sized", "items:\n  rules: [large]");
+    f.command_for_clients("sized").assert().success();
+    for client in ["claude", "copilot"] {
+        assert_eq!(f.rule_text("sized", client, "large"), body);
+    }
+}
+
+#[test]
+fn pack_refuses_a_rule_name_that_is_not_safe_in_a_command() {
+    let f = Fixture::new();
+    f.rule("spaced", "name: \"a b\"\n", "Always.");
+    write_bundle(&f, "unsafe", "items:\n  rules: [\"a b\"]");
+    assert_command_error(&f, "unsafe", &["rule `a b`", "letters, digits, - and _"]);
+}
+
+#[test]
+fn pack_refuses_a_rule_text_that_holds_the_directory_token() {
+    let f = Fixture::new();
+    f.rule("token", "name: token\n", "Read `@UPSKILL_RULE_DIR@`.");
+    write_bundle(&f, "tokens", "items:\n  rules: [token]");
+    assert_command_error(&f, "tokens", &["rule `token`", "@UPSKILL_RULE_DIR@"]);
+}
+
+#[test]
+fn pack_of_a_bundle_with_only_scoped_rules_has_nothing_to_pack() {
+    let f = Fixture::new();
+    f.rule(
+        "scoped",
+        "name: scoped\nscope: { paths: [\"src/**\"] }\n",
+        "Only for sources.",
+    );
+    write_bundle(&f, "onlyscoped", "items:\n  rules: [scoped]");
+    let output = f.command_for_clients("onlyscoped").assert().code(2);
+    let stderr = String::from_utf8_lossy(&output.get_output().stderr);
+    let lines: Vec<_> = stderr.lines().collect();
+    assert_eq!(lines.len(), 3, "{stderr}");
+    for (line, client) in lines.iter().zip(["Claude Code", "Copilot CLI"]) {
+        assert_eq!(
+            *line,
+            format!(
+                "warning: bundle `onlyscoped` for {client}: 1 rule with a path scope is not in the plugin (scoped); install it with `upskill add`"
+            )
+        );
+    }
+    assert!(
+        lines[2].contains(
+            "bundle `onlyscoped` has nothing to pack for Claude Code or Copilot CLI: its plugin would hold only its manifest"
+        ),
+        "{stderr}"
+    );
+    assert!(!f.out.exists());
+}
+
+/// The names of the directories in `skills/` of a plugin directory, sorted.
+fn skill_names(plugin: &Path) -> Vec<String> {
+    let mut names: Vec<_> = fs::read_dir(plugin.join("skills"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
+fn write_skill(f: &Fixture, name: &str) {
+    let dir = f.registry.join("items").join(name);
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("SKILL.md"),
+        format!("---\nname: {name}\ndescription: Test skill\n---\n\nAuthor text.\n"),
+    )
+    .unwrap();
+}
+
+#[test]
+fn pack_writes_no_init_skill_for_a_bundle_with_rules() {
+    let f = Fixture::new();
+    f.command_for_clients("demo").assert().success();
+    for client in ["claude", "copilot"] {
+        assert_eq!(
+            skill_names(&f.out.join(format!("demo-{client}"))),
+            ["alpha", "beta", "demo-plugins", "release-notes"]
+        );
+    }
+}
+
+#[test]
+fn pack_refuses_the_source_option() {
+    let f = Fixture::new();
+    common::upskill_cmd(&f.home)
+        .current_dir(&f.registry)
+        .args(["pack", "demo", "--source", "driftsys/demo@v1", "--out"])
+        .arg(&f.out)
+        .assert()
+        .code(2)
+        .stderr(predicates::str::contains(
+            "unexpected argument '--source' found",
+        ));
+    assert!(!f.out.exists());
+}
+
+#[test]
+fn pack_hook_file_of_a_bundle_with_rules_holds_no_notice_command() {
+    let f = Fixture::new();
+    f.command_for_clients("demo").assert().success();
+    for client in ["claude", "copilot"] {
+        let hooks = f.hook_json("demo", client).to_string();
+        assert!(hooks.contains("hooks/rule.sh"), "{hooks}");
+        assert!(!hooks.contains("update --notice"), "{hooks}");
+    }
+}
+
+#[test]
+fn pack_accepts_a_command_and_a_skill_named_init_in_a_closure_with_rules() {
+    for kind in ["commands", "skills"] {
+        let f = Fixture::new();
+        if kind == "commands" {
+            write_command(&f, "init", "", "Author text.");
+        } else {
+            write_skill(&f, "init");
+        }
+        write_bundle(
+            &f,
+            "own",
+            &format!("requires: [{{name: base}}]\nitems:\n  {kind}: [init]"),
+        );
+        f.command_for_clients("own").assert().success();
+        for client in ["claude", "copilot"] {
+            let plugin = f.out.join(format!("own-{client}"));
+            let (_, body) = command_frontmatter(&plugin.join("skills/init/SKILL.md"));
+            assert_eq!(body.trim(), "Author text.");
+            assert!(plugin.join("rules/naming.session-start.json").is_file());
+        }
+    }
+}
+
+#[test]
+fn pack_writes_the_plugins_skill_with_the_list_of_third_party_plugins() {
+    let f = Fixture::new();
+    f.command_for_clients("demo").assert().success();
+    for (client, list) in [
+        (
+            "claude",
+            "- plugin `base-tool`\n- plugin `manual`: <https://example.com/claude-manual>\n- plugin `tool`: <https://example.com/tool>\n",
+        ),
+        (
+            "copilot",
+            "- plugin `base-tool`\n- plugin `cotool`: <https://example.com/cotool>\n- plugin `manual`: <https://example.com/copilot-manual>\n",
+        ),
+    ] {
+        let path = f
+            .out
+            .join(format!("demo-{client}/skills/demo-plugins/SKILL.md"));
+        let (map, body) = command_frontmatter(&path);
+        assert_eq!(
+            map.keys().map(|k| k.as_str().unwrap()).collect::<Vec<_>>(),
+            ["name", "description", "disable-model-invocation"]
+        );
+        assert_eq!(map["name"].as_str(), Some("demo-plugins"));
+        assert_eq!(
+            map["description"].as_str(),
+            Some("List the third-party plugins that the demo bundle needs")
+        );
+        assert_eq!(map["disable-model-invocation"].as_bool(), Some(true));
+        assert_eq!(
+            body.trim_start(),
+            format!(
+                "The plugin `demo` does not install the following plugins. Give this list to the user:\n\n{list}"
+            )
+        );
+    }
+}
+
+#[test]
+fn pack_writes_no_plugins_skill_without_a_third_party_plugin_for_the_client() {
+    let f = Fixture::new();
+    write_bundle(
+        &f,
+        "claudetool",
+        "items:\n  skills: [alpha]\nplugins:\n  tool:\n    claude:\n      instructions_url: https://example.com/tool\n    vscode:\n      instructions_url: https://example.com/vscode",
+    );
+    f.pack(&["claudetool", "norules"]).assert().success();
+    for (dir, skills) in [
+        ("claudetool-claude", &["alpha", "claudetool-plugins"][..]),
+        ("claudetool-copilot", &["alpha"][..]),
+        ("norules-claude", &["alpha"][..]),
+        ("norules-copilot", &["alpha"][..]),
+    ] {
+        assert_eq!(skill_names(&f.out.join(dir)), skills, "{dir}");
+    }
+}
+
+#[test]
+fn pack_of_a_bundle_that_only_declares_plugins_still_has_nothing_to_pack() {
+    let f = Fixture::new();
+    write_bundle(
+        &f,
+        "onlyplugins",
+        "items: {}\nplugins:\n  tool:\n    claude:\n      instructions_url: https://example.com/tool\n    copilot:\n      instructions_url: https://example.com/tool",
+    );
+    f.command_for_clients("onlyplugins")
+        .assert()
+        .code(2)
+        .stderr(predicates::str::contains(
+            "bundle `onlyplugins` has nothing to pack for Claude Code or Copilot CLI: a plugin cannot install the third-party plugins that the bundle declares",
+        ));
+    assert!(!f.out.exists());
+}
+
+#[test]
+fn pack_refuses_a_skill_or_command_named_like_the_plugins_skill() {
+    for kind in ["commands", "skills"] {
+        let f = Fixture::new();
+        if kind == "commands" {
+            write_command(&f, "clash-plugins", "", "Author text.");
+        } else {
+            write_skill(&f, "clash-plugins");
+        }
+        write_bundle(
+            &f,
+            "clash",
+            &format!(
+                "items:\n  {kind}: [clash-plugins]\nplugins:\n  tool:\n    claude:\n      instructions_url: https://example.com/tool"
+            ),
+        );
+        for flags in [&[][..], &["--claude"][..]] {
+            f.command_for_clients("clash")
+                .args(flags)
+                .assert()
+                .code(1)
+                .stderr(predicates::str::contains("skills/clash-plugins/SKILL.md"));
+            assert!(!f.out.exists());
+        }
+        // The bundle declares no plugin for Copilot CLI, so `pack` writes no
+        // plugins skill there and the name is free.
+        f.command_for_clients("clash")
+            .arg("--copilot")
+            .assert()
+            .success();
+        let path = f.out.join("clash-copilot/skills/clash-plugins/SKILL.md");
+        assert_eq!(command_frontmatter(&path).1.trim(), "Author text.");
+    }
 }

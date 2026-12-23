@@ -14,12 +14,11 @@
     ],
     "SessionStart": [
       {
-        "matcher": "startup",
+        "matcher": "startup|clear|compact",
         "hooks": [
           {
             "type": "command",
-            "command": "command -v upskill >/dev/null 2>&1 || exit 0; n=$(upskill update --notice 2>/dev/null) || exit 0; [ -n \"$n\" ] || exit 0; t=$(printf '%s\\n' \"$n\" | tr '\\001-\\011\\013-\\037' ' ' | sed -e 's/\\\\/\\\\\\\\/g' -e 's/\"/\\\\\"/g' | awk 'NR>1{printf \"\\\\n\"} {printf \"%s\",$0}'); printf '{\"systemMessage\":\"%s\",\"hookSpecificOutput\":{\"hookEventName\":\"SessionStart\",\"additionalContext\":\"%s\"}}\\n' \"$t\" \"$t\"",
-            "timeout": 30
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/rule.sh\" claude session-start style 9ec94105e40ce4ee"
           }
         ]
       },
@@ -29,6 +28,16 @@
           {
             "type": "command",
             "command": "cat \"${CLAUDE_PLUGIN_ROOT}/hooks/context/session-start.json\""
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/hooks/rule.sh\" claude subagent-start style 9ec94105e40ce4ee"
           }
         ]
       }

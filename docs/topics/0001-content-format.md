@@ -1007,9 +1007,7 @@ per server and `extensionToLanguage` for the extensions map. It writes
 `lsp.json` at the Copilot CLI plugin root, with the servers below `lspServers`
 and `fileExtensions` for the same map. Both formats also contain `command`,
 `args` and `env`; empty `args` and `env` are omitted. JSON is pretty-printed
-with one trailing newline. An output without LSP servers has no LSP file. An
-output with LSP servers and no rules has an LSP file but no init command or
-notice hook.
+with one trailing newline. An output without LSP servers has no LSP file.
 
 Equal declarations of one server name in the bundle closure produce one entry.
 If their `command`, `args`, `env` or `extensions` differ, `pack` fails with exit
@@ -1228,7 +1226,7 @@ generated entries print the files without calling `upskill`. For command hooks,
 entry files and `ignore` matches, and writes entries that set `UPSKILL_CLIENT`
 and run the script. See
 [the pack specification](https://github.com/driftsys/upskill/blob/main/docs/specification/specification.md#28-pack)
-for output paths, JSON formats, commands, notice ordering and known limits.
+for output paths, JSON formats, commands, entry order and known limits.
 
 ---
 
