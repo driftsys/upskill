@@ -1439,9 +1439,15 @@ the `subagent-start` entry has no matcher. Copilot CLI gets one entry for each
 event and rule, without a matcher and without a `powershell` command.
 
 The resources of an always-on rule are copied to `rules/<name>/` with their file
-modes. The text of such a rule ends with the sentence "The resource files of
-this rule are in the directory `@UPSKILL_RULE_DIR@`.", without the backquotes.
-The script replaces the token with the absolute path of the directory.
+modes. The text of such a rule ends with an empty line and this line:
+
+```text
+Relative links in this rule start at the directory @UPSKILL_RULE_DIR@. The resource files of this rule are in its subdirectory `<name>`.
+```
+
+The script replaces the token with the absolute path of the directory `rules` of
+the plugin. A link to a resource is written as in the generated rule file, where
+it starts with `<name>/`, so the linked path starts at that directory.
 
 The following errors of an always-on rule name the rule and fail with exit code
 1 before any output is written:

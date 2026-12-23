@@ -485,6 +485,7 @@ fn pack_writes_no_rule_file_for_a_client_that_no_rule_targets() {
     let copilot = f.out.join("claudeonly-copilot");
     assert!(copilot.join("skills/alpha/SKILL.md").is_file());
     assert!(!copilot.join("rules").exists());
+    assert!(!copilot.join("hooks/rule.sh").exists());
     assert!(!copilot.join("hooks").exists());
     assert!(!copilot.join("hooks.json").exists());
     let claude = f.out.join("claudeonly-claude");
@@ -2480,6 +2481,14 @@ fn pack_of_the_upskill_bundle_writes_skills_and_setup_hook() {
     assert!(skills.contains(&"upskill-managing-content".to_string()));
     // The bundle declares a third-party plugin.
     assert!(skills.contains(&"upskill-plugins".to_string()));
+    // It declares none for Copilot CLI.
+    let copilot = out.join("upskill-copilot");
+    assert!(
+        copilot
+            .join("skills/upskill-managing-content/SKILL.md")
+            .is_file()
+    );
+    assert!(!copilot.join("skills/upskill-plugins").exists());
 
     let hooks: serde_json::Value =
         serde_json::from_slice(&fs::read(claude.join("hooks/hooks.json")).unwrap()).unwrap();
@@ -2839,12 +2848,103 @@ fn pack_copies_the_resources_of_a_rule_and_names_their_directory() {
         );
         assert_eq!(
             f.rule_text("demo", client, "style"),
-            "Follow the style instructions.\n\nThe resource files of this rule are in the directory @UPSKILL_RULE_DIR@."
+            "Follow the style instructions.\n\nRelative links in this rule start at the directory @UPSKILL_RULE_DIR@. The resource files of this rule are in its subdirectory `style`."
         );
         assert_eq!(
             f.rule_text("demo", client, "naming"),
             "Follow the naming instructions."
         );
+    }
+}
+
+#[test]
+fn pack_writes_a_link_to_a_rule_resource_that_starts_at_the_named_directory() {
+    let f = Fixture::new();
+    f.rule("linked", "name: linked\n", "Run [check](check.sh).");
+    write_script(&f.registry.join("items/linked/check.sh"));
+    write_bundle(&f, "links", "items:\n  rules: [linked]");
+    f.command_for_clients("links").assert().success();
+    for client in ["claude", "copilot"] {
+        let text = f.rule_text("links", client, "linked");
+        assert!(
+            text.starts_with(
+                "Run [check](linked/check.sh).\n\nRelative links in this rule start at the directory @UPSKILL_RULE_DIR@."
+            ),
+            "{text}"
+        );
+        // `rule.sh` replaces the token with the directory `rules` of the plugin.
+        let rules = f.out.join(format!("links-{client}/rules"));
+        assert!(rules.join("linked/check.sh").is_file());
+    }
+}
+
+/// Run a rule command of a packed plugin as a client does at the start of a
+/// session, and return its stdout.
+#[cfg(unix)]
+fn run_rule_command(f: &Fixture, command: &str, root_variable: &str, plugin: &Path) -> String {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    let temp = f.home.join("tmp");
+    fs::create_dir_all(&temp).unwrap();
+    let mut child = Command::new("sh")
+        .args(["-c", command])
+        .current_dir(&f.home)
+        .env(root_variable, plugin)
+        .env("HOME", &f.home)
+        .env("TMPDIR", &temp)
+        .env_remove("CLAUDE_PROJECT_DIR")
+        .env_remove("COPILOT_PROJECT_DIR")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // The script can exit before it reads its stdin; the output shows that.
+    let _ = child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(br#"{"session_id":"s1","source":"startup"}"#);
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(output.status.code(), Some(0), "{command}");
+    assert_eq!(String::from_utf8(output.stderr).unwrap(), "", "{command}");
+    String::from_utf8(output.stdout).unwrap()
+}
+
+#[cfg(unix)]
+#[test]
+fn the_written_rule_command_prints_the_rule_of_the_written_plugin_one_time() {
+    let f = Fixture::new();
+    f.command_for_clients("demo").assert().success();
+    for (client, root_variable, command, context) in [
+        (
+            "claude",
+            "CLAUDE_PLUGIN_ROOT",
+            "/hooks/SessionStart/0/hooks/0/command",
+            "/hookSpecificOutput/additionalContext",
+        ),
+        (
+            "copilot",
+            "COPILOT_PLUGIN_ROOT",
+            "/hooks/sessionStart/0/bash",
+            "/additionalContext",
+        ),
+    ] {
+        let hooks = f.hook_json("demo", client);
+        let command = hooks.pointer(command).unwrap().as_str().unwrap();
+        let plugin = f.out.join(format!("demo-{client}"));
+        // One marker directory for each client: the marker names no client.
+        let _ = fs::remove_dir_all(f.home.join("tmp"));
+
+        let first = run_rule_command(&f, command, root_variable, &plugin);
+        let output: serde_json::Value = serde_json::from_str(&first).unwrap();
+        assert_eq!(
+            output.pointer(context).unwrap(),
+            "Follow the naming instructions."
+        );
+        let second = run_rule_command(&f, command, root_variable, &plugin);
+        assert_eq!(second, "");
     }
 }
 

@@ -10,10 +10,10 @@ use crate::model::{Command, Hook};
 use crate::parse::frontmatter;
 
 use super::install::{install_from_local_path_selective, resolve_bundle_closure, source_mode};
+use super::output::{output_path, resource_base_path};
 use super::plan::{PlanNames, PlannedItem};
 use super::{ItemKind, TemporaryClone};
 use crate::generate::Client;
-use crate::legacy::layout::{output_path, resource_base_path};
 use crate::scope::Scope;
 use crate::select::{ClientSelection, SelectedClient};
 use crate::source::InstallSource;
@@ -256,8 +256,8 @@ pub fn plan_bundle_output(
 /// The rule file and resources of a planned rule item for `client`, or
 /// `None` when the item has no rule file for that client.
 fn bundle_rule(item: PlannedItem, client: Client) -> Result<Option<BundleRule>> {
-    let entry = output_path(ItemKind::Rule, client.into(), &item.name);
-    let base = resource_base_path(ItemKind::Rule, client.into(), &item.name);
+    let entry = output_path(Scope::Project, ItemKind::Rule, client, &item.name);
+    let base = resource_base_path(Scope::Project, ItemKind::Rule, client, &item.name);
     let mut rendered = None;
     let mut resources = Vec::new();
     for file in item.files.into_iter().filter(|file| file.client == client) {

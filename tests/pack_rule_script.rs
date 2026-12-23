@@ -441,7 +441,7 @@ fn replaces_the_token_with_the_escaped_absolute_path() {
     );
     let output = f.run(CLAUDE_START, "{}");
     let value: serde_json::Value = serde_json::from_str(&output).unwrap();
-    let expected = format!("T {}/rules/r.", f.root.to_str().unwrap());
+    let expected = format!("T {}/rules.", f.root.to_str().unwrap());
     assert_eq!(value["additionalContext"], expected.as_str());
 }
 

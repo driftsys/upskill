@@ -141,8 +141,12 @@ writes.
      or use the marker directory, and when it cannot write the temporary file.
 8. **Resources of a rule.** `pack` copies the resources of a rendered rule to
    `rules/<name>/` in the client output. The text file of such a rule ends with
-   a sentence that names this directory with the token `@UPSKILL_RULE_DIR@`. The
-   script replaces the token with the absolute path.
+   a note of two sentences: relative links in the rule start at the directory
+   `@UPSKILL_RULE_DIR@`, and the resource files are in its subdirectory
+   `<name>`. The script replaces the token with the absolute path of the
+   directory `rules` of the plugin. The text is the generated rule file of
+   `add`, in which a link to a resource starts with `<name>/`, so the linked
+   path is correct from that directory.
 9. **Rules with a path scope.** `pack` writes nothing for a rule with
    `scope.paths`. It counts these rules on stderr and names `upskill add`.
    AD-0046, Decision 13, still decides the case of a bundle with nothing to
@@ -219,9 +223,10 @@ accepted text or were added:
 - Decision 7: the marker is created with `ln` from a file that already holds the
   time, and not with a `set -C` redirection. A claim file decides which process
   takes over an old marker. A time in the future does not count as recent.
-- Decision 8: the sentence about the resources is part of the text file. The
-  script replaces only the token. A rule text that holds the token is an error
-  of `pack`.
+- Decision 8: the note about the resources is part of the text file. The script
+  replaces only the token. The token stands for the directory `rules` and not
+  for `rules/<name>`, because the links of the generated rule file already start
+  with `<name>/`. A rule text that holds the token is an error of `pack`.
 - Decision 12: an output that holds only its manifest gets no `<bundle>-plugins`
   skill. A skill or command with that name in the same output is an error of
   `pack`.
@@ -243,7 +248,8 @@ one resource file. Three calls of Claude Code 2.1.357 in prompt mode, with
 | A subagent followed the rule                                                          | 1 of 1 |
 
 This is one run for each case, on Claude Code only. It is not the smoke test of
-Decision 15.
+Decision 15. The trial ran with an earlier form of the note of Decision 8, one
+sentence that named the directory `<plugin>/rules/<name>` of the rule.
 
 ## Consequences
 
@@ -274,6 +280,12 @@ Decision 15.
   hook ran at every resumed turn. The text is given again at each resume.
 - On Codex the rules are absent until the user trusts the hooks of the plugin,
   and `codex exec` prints no message about it.
+- A second event of the same kind and source with the same session identifier,
+  and at the start of a subagent the same agent identifier, delivers no rule
+  within 10 seconds of the first one, also with one plugin. An example is two
+  `/clear` in 10 seconds, when both give the same session identifier. The
+  whole-branch review confirmed it for the script with two inputs that have the
+  source `clear`.
 - The script needs `sh`. It does not run on Windows without it, and the rule
   hooks have no PowerShell entry for Copilot CLI.
 - The script leaves marker files in the temporary directory. upskill does not
@@ -300,18 +312,21 @@ Decision 15.
 - The fields of the hook input that the script reads, in Copilot CLI and Codex:
   the session identifier, the source and the agent identifier.
 - Whether the limit of Claude Code counts the text or the whole output when the
-  output is JSON, and whether it holds at the start of a subagent. The trial
-  measured plain text.
+  output is JSON, and whether it holds at the start of a subagent. The size
+  trial measured plain text.
 - A size limit of hook text in Copilot CLI and Codex.
 - Whether a subagent of Copilot CLI receives the instruction files of the
   project. Decision 6 therefore does not apply there at the start of a subagent.
 - The project directory when the client starts in a subdirectory of the
   repository.
-- The sentence of Decision 8 on Copilot CLI and Codex, and the use of the
-  content of a resource from the plugin directory on any client. In the trial of
-  the packed output, the model gave the path of the file.
+- The note of Decision 8 in its implemented form on any client, and the use of
+  the content of a resource from the plugin directory on any client. In the
+  trial of the packed output, with the earlier sentence, the model gave the path
+  of the file.
 - A clear on Copilot CLI and Codex. Prompt mode offers none.
-- Two events of the same kind and source in one session in less than 10 seconds.
+- Whether a client gives two events of the same kind and source with one session
+  identifier in 10 seconds, for example whether two `/clear` in one session of
+  Claude Code keep the session identifier.
 - The rule after a compaction with no new delivery. In every trial the hook ran
   again.
 - What a user sees in an interactive session. Every trial used prompt mode.

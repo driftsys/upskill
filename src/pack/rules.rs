@@ -12,17 +12,16 @@ use crate::pipeline::{BundleRule, CommandResource, sha256_hex};
 /// The events that deliver the text of a rule.
 pub(super) const RULE_EVENTS: [HookEvent; 2] = [HookEvent::SessionStart, HookEvent::SubagentStart];
 
-/// `rule.sh` replaces this token with the resource directory of the rule.
+/// `rule.sh` replaces this token with the absolute path of the directory
+/// `rules` of the plugin. The rendered links of a rule start there.
 const RULE_DIR_TOKEN: &str = "@UPSKILL_RULE_DIR@";
-const RESOURCE_SENTENCE: &str =
-    "The resource files of this rule are in the directory @UPSKILL_RULE_DIR@.";
 const MAX_OUTPUT_BYTES: usize = 10_000;
 /// Bytes counted for the path that replaces the token.
 const RULE_DIR_BYTES: usize = 256;
 
 pub(super) struct PackRule {
     pub name: String,
-    /// Text with the resource sentence when the rule has resources.
+    /// Text with the note about the resources when the rule has resources.
     pub text: String,
     /// First 16 hexadecimal characters of the SHA-256 of `text`.
     pub hash: String,
@@ -55,14 +54,14 @@ pub(super) fn read_pack_rules(rules: &[BundleRule], client: PackClient) -> Resul
         check_rule_name(&rule.name)?;
         if body.contains(RULE_DIR_TOKEN) {
             bail!(
-                "rule `{}` holds the text {RULE_DIR_TOKEN}, which `pack` reserves for the directory of the resource files",
+                "rule `{}` holds the text {RULE_DIR_TOKEN}, which `pack` reserves for the directory `rules` of the plugin",
                 rule.name
             );
         }
         let text = if rule.resources.is_empty() {
             body.to_string()
         } else {
-            format!("{body}\n\n{RESOURCE_SENTENCE}")
+            format!("{body}\n\n{}", resource_note(&rule.name))
         };
         let mut hash = sha256_hex(text.as_bytes());
         hash.truncate(16);
@@ -76,6 +75,12 @@ pub(super) fn read_pack_rules(rules: &[BundleRule], client: PackClient) -> Resul
         rendered.push(rule);
     }
     Ok(PackRules { rendered, scoped })
+}
+
+fn resource_note(name: &str) -> String {
+    format!(
+        "Relative links in this rule start at the directory {RULE_DIR_TOKEN}. The resource files of this rule are in its subdirectory `{name}`."
+    )
 }
 
 fn has_path_scope(fields: &Value, client: PackClient) -> bool {
@@ -212,8 +217,8 @@ mod tests {
             let empty = context_bytes(HookEvent::SubagentStart, "", client)
                 .unwrap()
                 .len();
-            // With the sentence, the file has 9,745 bytes; 256 more is 10,001.
-            let suffix = format!("\n\n{RESOURCE_SENTENCE}");
+            // With the note, the file has 9,745 bytes; 256 more is 10,001.
+            let suffix = format!("\n\n{}", resource_note("r"));
             // Each line break is two bytes in JSON.
             let added = suffix.len() + 2;
             let body = "x".repeat(9_745 - empty - added);

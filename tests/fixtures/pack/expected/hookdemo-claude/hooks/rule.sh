@@ -12,8 +12,8 @@ emit() {
   text=$(cat "$file" 2>/dev/null)
   case $text in
     *@UPSKILL_RULE_DIR@*)
-      path=$(printf '%s' "$root/rules/$name" | LC_ALL=C tr -d '\001-\037' |
-        sed 's/[\\"]/\\&/g')
+      path=$(printf '%s' "$root/rules" | LC_ALL=C tr -d '\001-\037' |
+        LC_ALL=C sed 's/[\\"]/\\&/g')
       printf '%s%s%s\n' "${text%%@UPSKILL_RULE_DIR@*}" "$path" \
         "${text#*@UPSKILL_RULE_DIR@}"
       ;;
@@ -59,7 +59,9 @@ case $now in '' | *[!0-9]*) emit ;; esac
 uid=$(id -u 2>/dev/null) || emit
 markers=${TMPDIR:-/tmp}/upskill-rules-$uid
 mkdir -m 700 "$markers" 2>/dev/null
-{ [ -d "$markers" ] && [ ! -L "$markers" ] && [ -O "$markers" ]; } || emit
+# `-O` is not in POSIX; dash, bash, ksh, zsh and busybox accept it. In a shell
+# without it, the test fails and the rule is printed.
+{ [ -d "$markers" ] && [ ! -L "$markers" ] && [ -O "$markers" ] 2>/dev/null; } || emit
 key=$(printf '%s' "$session-$event-$source-$agent-$name-$hash" |
   LC_ALL=C tr -c 'A-Za-z0-9._-' '_')
 marker=$markers/$key
