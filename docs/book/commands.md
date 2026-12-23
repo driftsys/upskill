@@ -2202,7 +2202,13 @@ Command hook limits:
 Context hook limits:
 
 - The Claude Code documentation states a limit of 10,000 characters for the
-  context text of a hook; no trial has checked it; no limit is known for Copilot
+  context text of a hook. In a trial with plain text, one output of 15,067 bytes
+  reached the model as a preview of about 2 KB, and two outputs of 7,049 and
+  6,454 characters from two hook commands of one entry delivered a rule at the
+  end of the second one
+  ([trial](https://github.com/driftsys/upskill/blob/main/docs/technotes/ecosystem/rule-delivery-trial.md#size-on-claude-code)).
+  It is not verified whether the limit counts the text or the whole JSON output,
+  or whether it holds at the start of a subagent. No limit is known for Copilot
   CLI.
 - Copilot CLI documents `matcher` only for `notification`, `permissionRequest`,
   `postToolUse`, `preCompact`, `preToolUse` and `subagentStart`; no trial has

@@ -130,14 +130,15 @@ writes.
      that is not valid). Only one process can create it. That process replaces
      the marker with the new time and prints the text.
    - When the claim file exists and the age of its time is from 0 to 10 seconds,
-     the script prints nothing. An older claim is from a process that stopped or
-     from a run that was delayed: the script replaces the marker with the new
-     time and prints the text.
+     the script prints nothing. For any other age, or no valid time, the script
+     replaces the marker with the new time and prints the text. An old claim is
+     from a process that stopped or from a run that was delayed.
    - When `ln` cannot create the claim file and no claim file exists, for
      example on a file system without hard links, the script prints the text.
    - The script writes no marker and prints the text when the hook input holds
-     no session identifier, when a subagent event holds no agent identifier, and
-     when `date +%s` gives no number.
+     no session identifier, when a subagent event holds no agent identifier,
+     when `date +%s` gives no number, when `id -u` fails, when it cannot create
+     or use the marker directory, and when it cannot write the temporary file.
 8. **Resources of a rule.** `pack` copies the resources of a rendered rule to
    `rules/<name>/` in the client output. The text file of such a rule ends with
    a sentence that names this directory with the token `@UPSKILL_RULE_DIR@`. The
@@ -228,6 +229,22 @@ accepted text or were added:
   `-` and `_`, and must not start with a hyphen, because it is an unquoted word
   of the hook command. Another name is an error of `pack`.
 
+## Trial of the packed output (2026-12-23)
+
+A scratch bundle was packed with a build of the #765 branch. It held one skill,
+a rule that asks for a marker word at the end of every reply, and a rule with
+one resource file. Three calls of Claude Code 2.1.357 in prompt mode, with
+`--model sonnet` and `--plugin-dir`, gave these results:
+
+| Case                                                                                  | Result |
+| ------------------------------------------------------------------------------------- | ------ |
+| The main session followed the rule                                                    | 1 of 1 |
+| The model gave the absolute path of the resource file inside `<plugin>/rules/<name>/` | 1 of 1 |
+| A subagent followed the rule                                                          | 1 of 1 |
+
+This is one run for each case, on Claude Code only. It is not the smoke test of
+Decision 15.
+
 ## Consequences
 
 - A developer who installs a plugin gets its always-on rules in every
@@ -270,12 +287,16 @@ accepted text or were added:
 
 ## Not verified
 
-- The script on Copilot CLI and on Codex, and at the start of a subagent on any
-  client. The test of 2026-12-23 ran on Claude Code only, with one session and
-  the start of a session.
+- The script on Copilot CLI and on Codex. On Claude Code, the implemented script
+  ran at the start of a session and of a subagent in one run for each case (see
+  the trial of the packed output).
+- With the packed output: two plugins that hold one rule, a clear, a compaction,
+  and a rule that the project also holds. An earlier script was tried on Claude
+  Code for these cases, at the start of a session only.
 - The tried script had no agent identifier and no hash of the text in the name
   of the marker, and no check of the marker directory. The implemented script
-  has tests that ran with `sh` and `dash`, and no trial in a client.
+  has tests of these points that ran with `sh` and `dash`. The trial of the
+  packed output did not examine the marker.
 - The fields of the hook input that the script reads, in Copilot CLI and Codex:
   the session identifier, the source and the agent identifier.
 - Whether the limit of Claude Code counts the text or the whole output when the
@@ -286,16 +307,17 @@ accepted text or were added:
   project. Decision 6 therefore does not apply there at the start of a subagent.
 - The project directory when the client starts in a subdirectory of the
   repository.
-- The sentence of Decision 8 and the use of a resource from the plugin
-  directory.
+- The sentence of Decision 8 on Copilot CLI and Codex, and the use of the
+  content of a resource from the plugin directory on any client. In the trial of
+  the packed output, the model gave the path of the file.
 - A clear on Copilot CLI and Codex. Prompt mode offers none.
 - Two events of the same kind and source in one session in less than 10 seconds.
 - The rule after a compaction with no new delivery. In every trial the hook ran
   again.
 - What a user sees in an interactive session. Every trial used prompt mode.
 - The start of a subagent with the reader of AD-0049.
-- The samples are small: 3 runs for each cell and one session for each long
-  session.
+- The samples are small: 3 runs for each cell, one session for each long
+  session, and one run for each case of the trial of the packed output.
 
 ## Alternatives considered
 

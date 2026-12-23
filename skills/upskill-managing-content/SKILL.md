@@ -136,7 +136,9 @@ every session start until `upskill update` runs. A hand-written hook that prints
 the plain line does not work: Claude Code does not display it and Copilot CLI
 ignores it. The plugin needs an `upskill` binary on `PATH` that has
 `update --notice`; the Copilot plugin also needs `update --notice --repeat`.
-Without such a binary the hook prints nothing.
+When no `upskill` binary is on `PATH`, the hook prints the command that installs
+it, at most once a day. When the binary does not have the option, the hook
+prints nothing.
 
 When you receive the line:
 

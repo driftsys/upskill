@@ -4,8 +4,8 @@ Status: **accepted**. Date: 2026-11-24. Resolves
 [#623](https://github.com/driftsys/upskill/issues/623). Amends
 [AD-0044](0044-plugin-output-of-a-bundle.md). Amended by
 [AD-0050](0050-plugin-rules-through-hooks.md), which decides changes to
-Decisions 2, 4, 5 and 8. Where the decisions below refer to `init`, `--source`
-or the notice hook, they describe the behaviour before
+Decisions 2, 4, 5 and 8. Where the decisions below refer to `init`, `--source`,
+the notice hook or the delivery of rules, they describe the behaviour before
 [#765](https://github.com/driftsys/upskill/issues/765). The design is
 [the plugin MVP design](../wip/specs/2026-11-24-plugin-mvp-design.md); the
 evidence is [technote T4](../technotes/t4-copilot-plugin-component-trials.md).

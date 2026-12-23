@@ -89,9 +89,10 @@ upskill pack upskill --out ../metapowers/plugins \
 In the same metapowers pull request, set `UPSKILL_VERSION` in
 `.github/workflows/ci.yml` to `vX.Y.Z` and regenerate the plugins of the
 metapowers bundles with the released binary, so that they get the rule script
-(`hooks/rule.sh`) of the release. The CI workflow runs the same command. `pack`
-has no `--source` option after release 0.10.2: when the workflow still passes
-it, remove it in this pull request. Run this in the metapowers checkout:
+(`hooks/rule.sh`) of the release. The CI workflow must run the same command.
+`pack` has no `--source` option after release 0.10.2: when the workflow still
+passes it, remove `--source` from the command and from the error message of the
+workflow in this pull request. Run this in the metapowers checkout:
 
 ```bash
 upskill pack --all --force --out packed --catalog .
