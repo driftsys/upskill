@@ -1,5 +1,42 @@
 # Changelog
 
+## [0.11.0] (2026-12-24)
+
+### Documentation
+
+- **adr:** accept rules of a plugin through hooks (AD-0050) ([#764]) ([409b371])
+- **technotes:** add the ecosystem studies and the steering decisions ([#763])
+  ([5c33eb9])
+- **adr:** Codex project rules through a committed index and one reader hook
+  (AD-0049) ([#762]) ([f45fac6])
+
+### Bug Fixes
+
+- **pack:** print a rule when the client home variable is set ([#770])
+  ([5fc8a40])
+
+### Features
+
+- **pack:** deliver the always-on rules of a bundle through plugin hooks
+  ([#768]) ([dc4d8b6]), refs [#765], [#765]
+
+### BREAKING CHANGES
+
+- `upskill pack` has no `--source` option and no longer writes the `init` skill.
+
+[0.11.0]: https://github.com/driftsys/upskill/compare/v0.10.2...v0.11.0
+[409b371]: https://github.com/driftsys/upskill/commit/409b371
+[#764]: https://github.com/driftsys/upskill/issues/764
+[5c33eb9]: https://github.com/driftsys/upskill/commit/5c33eb9
+[#763]: https://github.com/driftsys/upskill/issues/763
+[f45fac6]: https://github.com/driftsys/upskill/commit/f45fac6
+[#762]: https://github.com/driftsys/upskill/issues/762
+[5fc8a40]: https://github.com/driftsys/upskill/commit/5fc8a40
+[#770]: https://github.com/driftsys/upskill/issues/770
+[dc4d8b6]: https://github.com/driftsys/upskill/commit/dc4d8b6
+[#768]: https://github.com/driftsys/upskill/issues/768
+[#765]: https://github.com/driftsys/upskill/issues/765
+
 ## [0.10.2] (2026-12-11)
 
 ### Bug Fixes
