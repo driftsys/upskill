@@ -1468,9 +1468,12 @@ these cases, in which it prints nothing:
   directory or in the home directory. For Copilot CLI, at `session-start` only,
   this is `.github/instructions/<name>.instructions.md` in the project directory
   or `.copilot/instructions/<name>.instructions.md` in the home directory. The
-  script checks only that the file exists, not its content. The project
-  directory is `CLAUDE_PROJECT_DIR` or `COPILOT_PROJECT_DIR`, else the `cwd` of
-  the hook input, else the current directory.
+  script does not look in the home directory when `CLAUDE_CONFIG_DIR` (Claude
+  Code) or `COPILOT_HOME` (Copilot CLI) is set, because the client then reads
+  another directory. The script checks only that the file exists, not its
+  content. The project directory is `CLAUDE_PROJECT_DIR` or
+  `COPILOT_PROJECT_DIR`, else the `cwd` of the hook input, else the current
+  directory.
 - The same text of the rule was printed in the last 10 seconds for the same
   event, with the same session identifier, event source and agent identifier.
   Two installed plugins that hold the same rule therefore give it one time. The

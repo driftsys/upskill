@@ -105,6 +105,10 @@ writes.
      directory or `.copilot/instructions/<name>.instructions.md` in the home
      directory, at the start of a session only.
 
+   With `CLAUDE_CONFIG_DIR` set on Claude Code, or `COPILOT_HOME` set on Copilot
+   CLI, the script does not look in the home directory, because the client then
+   reads another directory.
+
    The project directory is the directory that the client names in its
    environment (`CLAUDE_PROJECT_DIR`, `COPILOT_PROJECT_DIR`), else the `cwd` of
    the hook input, else the current directory. On Codex the script does not
@@ -264,6 +268,31 @@ One more call on the same day used the note of Decision 8 in its present form
 and a rule whose body links its resource file. The model gave the path
 `<plugin>/rules/<name>/<file>` and read the file at that path (1 of 1).
 
+## Trial on Copilot CLI (2026-12-24)
+
+The bundles of `driftsys/metapowers` were packed with a build of `main` after
+#765. Five calls of Copilot CLI 1.0.129 in prompt mode, with
+`--model claude-sonnet-5.5`, `--plugin-dir` and a separate `COPILOT_HOME`, asked
+the model to quote the note of Decision 8, which only the hook output holds:
+
+| Case                                                                  | Result                                                           |
+| --------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| The plugin `metapowers`, 5 rules, empty home directory                | 5 markers; the model quoted the note                             |
+| The plugins `metapowers` and `gardenpowers`, which hold one rule both | The model found the note one time                                |
+| One subagent                                                          | 5 markers with an agent identifier; the subagent quoted the note |
+| The project holds a file of one rule                                  | 4 markers; the model had the project file and not the note       |
+| The home directory holds files of two rules                           | 3 markers; the model had neither text of the two rules           |
+
+This is one run for each case. The last case led to the sentence about
+`CLAUDE_CONFIG_DIR` and `COPILOT_HOME` in Decision 6: Copilot CLI read the
+directory of `COPILOT_HOME`, the script found the files in the home directory,
+and the two rules reached the model from neither. The accepted text listed this
+as a consequence. The script now prints the rule in this case.
+
+The names of the markers show that the hook input of Copilot CLI holds a session
+identifier, the source `new` at the start of a session, and an agent identifier
+at the start of a subagent.
+
 ## Consequences
 
 - A developer who installs a plugin gets its always-on rules in every
@@ -280,9 +309,9 @@ and a rule whose body links its resource file. The model gave the path
 - On Claude Code and Copilot CLI, any file with the name of Decision 6 stops the
   plugin text: a copy in an older version, a copy with a path scope, and a file
   that a user wrote by hand.
-- upskill does not read `CLAUDE_CONFIG_DIR` or `COPILOT_HOME`. With one of them
-  set, the script can find a file in the home directory that the client does not
-  load.
+- upskill does not read the directory that `CLAUDE_CONFIG_DIR` or `COPILOT_HOME`
+  names. With one of them set, the script does not look in the home directory,
+  and a rule that the client loads from the named directory is given two times.
 - On Codex, a rule that the project index and a plugin both hold is given two
   times.
 - Two installed plugins that hold different versions of one rule each deliver
@@ -312,18 +341,23 @@ and a rule whose body links its resource file. The model gave the path
 
 ## Not verified
 
-- The script on Copilot CLI and on Codex. On Claude Code, the implemented script
+- The script on Codex. On Claude Code and on Copilot CLI, the implemented script
   ran at the start of a session and of a subagent in one run for each case (see
-  the trial of the packed output).
-- With the packed output: two plugins that hold one rule, a clear, a compaction,
-  and a rule that the project also holds. An earlier script was tried on Claude
-  Code for these cases, at the start of a session only.
+  the two trials).
+- With the packed output on Claude Code: two plugins that hold one rule, and a
+  rule that the project also holds. An earlier script was tried on Claude Code
+  for these cases, at the start of a session only. On Copilot CLI both cases had
+  one run with the packed output.
+- With the packed output on both clients: a clear and a compaction.
+- The home directory check with `CLAUDE_CONFIG_DIR` set on Claude Code. The
+  script has a test of it; no trial ran.
 - The tried script had no agent identifier and no hash of the text in the name
   of the marker, and no check of the marker directory. The implemented script
   has tests of these points that ran with `sh` and `dash`. The trial of the
   packed output did not examine the marker.
-- The fields of the hook input that the script reads, in Copilot CLI and Codex:
-  the session identifier, the source and the agent identifier.
+- The fields of the hook input that the script reads, in Codex: the session
+  identifier, the source and the agent identifier. In Copilot CLI, the source
+  after a compaction.
 - Whether the limit of Claude Code counts the text or the whole output when the
   output is JSON, and whether it holds at the start of a subagent. The size
   trial measured plain text.
@@ -332,10 +366,11 @@ and a rule whose body links its resource file. The model gave the path
   project. Decision 6 therefore does not apply there at the start of a subagent.
 - The project directory when the client starts in a subdirectory of the
   repository.
-- The note of Decision 8 on Copilot CLI and Codex. On Claude Code, the note in
-  its implemented form had one call, in which the model read a linked resource
-  file (see the trial of the packed output). The execution of a resource script
-  from the plugin directory is not tried on any client.
+- The note of Decision 8 on Codex. On Claude Code, the note in its implemented
+  form had one call, in which the model read a linked resource file (see the
+  trial of the packed output). On Copilot CLI the model quoted the note; it was
+  not asked to read a resource file. The execution of a resource script from the
+  plugin directory is not tried on any client.
 - A clear on Copilot CLI and Codex. Prompt mode offers none.
 - Whether a client gives two events of the same kind and source with one session
   identifier in 10 seconds, for example whether two `/clear` in one session of
@@ -345,7 +380,8 @@ and a rule whose body links its resource file. The model gave the path
 - What a user sees in an interactive session. Every trial used prompt mode.
 - The start of a subagent with the reader of AD-0049.
 - The samples are small: 3 runs for each cell, one session for each long
-  session, and one run for each case of the trial of the packed output.
+  session, and one run for each case of the trial of the packed output and of
+  the trial on Copilot CLI.
 
 ## Alternatives considered
 
