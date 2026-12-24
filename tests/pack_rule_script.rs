@@ -66,6 +66,8 @@ impl Fixture {
             .env("TMPDIR", &self.temp)
             .env_remove("CLAUDE_PROJECT_DIR")
             .env_remove("COPILOT_PROJECT_DIR")
+            .env_remove("CLAUDE_CONFIG_DIR")
+            .env_remove("COPILOT_HOME")
             .envs(env.iter().copied())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -405,6 +407,23 @@ fn claude_prints_nothing_when_the_home_directory_holds_the_rule() {
     write_file(f.home.join(".claude/rules/r.md"));
     assert_eq!(f.run(CLAUDE_START, "{}"), "");
     assert_eq!(f.run(CLAUDE_SUBAGENT, "{}"), "");
+}
+
+#[test]
+fn claude_prints_when_the_home_holds_the_rule_and_the_config_directory_is_set() {
+    let f = Fixture::new();
+    write_file(f.home.join(".claude/rules/r.md"));
+    let env: [(&str, &Path); 1] = [("CLAUDE_CONFIG_DIR", &f.temp)];
+    assert_ne!(f.run_with_env(CLAUDE_START, "{}", &env), "");
+    assert_ne!(f.run_with_env(CLAUDE_SUBAGENT, "{}", &env), "");
+}
+
+#[test]
+fn copilot_prints_when_the_home_holds_the_rule_and_the_copilot_home_is_set() {
+    let f = Fixture::new();
+    write_file(f.home.join(".copilot/instructions/r.instructions.md"));
+    let env: [(&str, &Path); 1] = [("COPILOT_HOME", &f.temp)];
+    assert_ne!(f.run_with_env(COPILOT_START, "{}", &env), "");
 }
 
 #[test]

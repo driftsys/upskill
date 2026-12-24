@@ -34,18 +34,21 @@ agent=$(field agent_id)
 source=$(field source)
 cwd=$(field cwd)
 
-# The client loads the rule from a file that `upskill add` wrote.
+# The client loads the rule from a file that `upskill add` wrote. With
+# CLAUDE_CONFIG_DIR or COPILOT_HOME set, the client reads another directory
+# than the one in the home directory, so the file there does not count.
 case $client in
   claude)
     project=${CLAUDE_PROJECT_DIR:-${cwd:-.}}
     [ -f "$project/.claude/rules/$name.md" ] && exit 0
-    [ -n "$HOME" ] && [ -f "$HOME/.claude/rules/$name.md" ] && exit 0
+    [ -z "$CLAUDE_CONFIG_DIR" ] && [ -n "$HOME" ] &&
+      [ -f "$HOME/.claude/rules/$name.md" ] && exit 0
     ;;
   copilot)
     if [ "$event" = session-start ]; then
       project=${COPILOT_PROJECT_DIR:-${cwd:-.}}
       [ -f "$project/.github/instructions/$name.instructions.md" ] && exit 0
-      [ -n "$HOME" ] &&
+      [ -z "$COPILOT_HOME" ] && [ -n "$HOME" ] &&
         [ -f "$HOME/.copilot/instructions/$name.instructions.md" ] && exit 0
     fi
     ;;
