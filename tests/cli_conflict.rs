@@ -220,12 +220,13 @@ fn add_with_alias_writes_the_alias_as_the_generated_name() {
             fs::create_dir_all(&dir).unwrap();
             fs::write(
                 dir.join(entry),
-                format!("---\nschema: 1\nname: {name}\ndescription: Test\n---\n\n{body}\n"),
+                format!(
+                    "---\nschema: 1\nname: {name}\ndescription: Test\nclaude: {{name: {name}}}\ncopilot: {{name: {name}}}\nopencode: {{name: {name}}}\n---\n\n{body}\n"
+                ),
             )
             .unwrap();
         }
     };
-    // opencode agents have no `name:` field, and opencode reads the file name.
     let check = |body: &str| {
         for (path, name) in [
             (".claude/skills/s2/SKILL.md", "s2"),
@@ -233,8 +234,10 @@ fn add_with_alias_writes_the_alias_as_the_generated_name() {
             (".agents/skills/s2/SKILL.md", "s2"),
             (".claude/rules/r2.md", "r2"),
             (".github/instructions/r2.instructions.md", "r2"),
+            (".agents/rules/r2/RULE.md", "r2"),
             (".claude/agents/a2.md", "a2"),
             (".github/agents/a2.agent.md", "a2"),
+            (".opencode/agents/a2.md", "a2"),
         ] {
             let text = fs::read_to_string(tmp.path().join(path))
                 .unwrap_or_else(|error| panic!("{path}: {error}"));
@@ -262,6 +265,54 @@ fn add_with_alias_writes_the_alias_as_the_generated_name() {
         .assert()
         .success();
     check("Second text.");
+}
+
+fn sha256_hex(text: &str) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(text.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// The bare form names the only item, and `update` repairs a generated name
+/// that an earlier version wrote, also when the source did not change.
+#[test]
+fn a_bare_alias_is_the_generated_name_and_update_repairs_an_old_one() {
+    let tmp = TempDir::new().unwrap();
+    let home = tmp.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(tmp.path().join(".git")).unwrap();
+    let dir = tmp.path().join("source/notes");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("SKILL.md"),
+        "---\nname: notes\ndescription: Test\n---\n\nText.\n",
+    )
+    .unwrap();
+    common::upskill_cmd(&home)
+        .current_dir(tmp.path())
+        .args(["add", "./source", "--claude", "--as", "notes2"])
+        .assert()
+        .success();
+    let path = tmp.path().join(".claude/skills/notes2/SKILL.md");
+    let new = fs::read_to_string(&path).unwrap();
+    assert!(new.contains("\nname: notes2\n"), "{new}");
+
+    // The state that upskill 0.11.0 left: the old name, recorded as its own.
+    let old = new.replace("name: notes2", "name: notes");
+    fs::write(&path, &old).unwrap();
+    let lock_path = tmp.path().join(".upskill-lock.json");
+    let lock = fs::read_to_string(&lock_path).unwrap();
+    let (new_hash, old_hash) = (sha256_hex(&new), sha256_hex(&old));
+    assert!(lock.contains(&new_hash), "{lock}");
+    fs::write(&lock_path, lock.replace(&new_hash, &old_hash)).unwrap();
+    common::upskill_cmd(&home)
+        .current_dir(tmp.path())
+        .args(["update", "--yes"])
+        .assert()
+        .success();
+    assert_eq!(fs::read_to_string(&path).unwrap(), new);
 }
 
 #[test]

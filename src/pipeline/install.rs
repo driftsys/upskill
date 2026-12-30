@@ -1543,11 +1543,22 @@ fn config_write_mcp_for_target(
 /// `clippy::type_complexity`-flagged tuple out of the `match kind` arms.
 struct ParsedItem {
     /// Effective identity name (§2.1): the folder for skills, the
-    /// frontmatter `name` (else folder) for rules/agents. Drives output
-    /// paths, link-rewrite namespace, and lockfile identity.
+    /// frontmatter `name` (else folder) for rules/agents. The installed
+    /// name is its alias, if it has one.
     name: String,
     ignore: Vec<String>,
     renders: Vec<(Client, String)>,
+}
+
+/// Removes `name` from the client passthrough blocks of an aliased item. The
+/// renderer merges a block over the common fields, so its `name` would replace
+/// the alias.
+fn drop_block_names(blocks: [&mut Option<serde_yaml_ng::Value>; 3]) {
+    for block in blocks {
+        if let Some(serde_yaml_ng::Value::Mapping(map)) = block {
+            map.remove("name");
+        }
+    }
 }
 
 /// Plans every item of `kind` under `source`: pushes one [`PlannedItem`]
@@ -1613,11 +1624,14 @@ fn plan_item_dirs(
             renders,
         } = match kind {
             ItemKind::Skill => {
-                let (skill, body) = frontmatter::parse::<Skill>(&raw)
+                let (mut skill, body) = frontmatter::parse::<Skill>(&raw)
                     .with_context(|| format!("parse {}", entry_path.display()))?;
                 let name = super::discovery::effective_name(kind, skill.name.as_deref(), &folder);
                 let selection = selection_for(&name);
                 let installed = names.alias_for(&name).unwrap_or(&name);
+                if names.alias_for(&name).is_some() {
+                    drop_block_names([&mut skill.claude, &mut skill.copilot, &mut skill.opencode]);
+                }
                 let aud = skill.audience.clone();
                 let ignore = skill.ignore.clone();
                 let mut out = Vec::new();
@@ -1636,11 +1650,14 @@ fn plan_item_dirs(
                 }
             }
             ItemKind::Rule => {
-                let (rule, body) = frontmatter::parse::<Rule>(&raw)
+                let (mut rule, body) = frontmatter::parse::<Rule>(&raw)
                     .with_context(|| format!("parse {}", entry_path.display()))?;
                 let name = super::discovery::effective_name(kind, rule.name.as_deref(), &folder);
                 let selection = selection_for(&name);
                 let installed = names.alias_for(&name).unwrap_or(&name);
+                if names.alias_for(&name).is_some() {
+                    drop_block_names([&mut rule.claude, &mut rule.copilot, &mut rule.opencode]);
+                }
                 let aud = rule.audience.clone();
                 let ignore = rule.ignore.clone();
                 let mut out = Vec::new();
@@ -1659,11 +1676,14 @@ fn plan_item_dirs(
                 }
             }
             ItemKind::Agent => {
-                let (agent, body) = frontmatter::parse::<Agent>(&raw)
+                let (mut agent, body) = frontmatter::parse::<Agent>(&raw)
                     .with_context(|| format!("parse {}", entry_path.display()))?;
                 let name = super::discovery::effective_name(kind, agent.name.as_deref(), &folder);
                 let selection = selection_for(&name);
                 let installed = names.alias_for(&name).unwrap_or(&name);
+                if names.alias_for(&name).is_some() {
+                    drop_block_names([&mut agent.claude, &mut agent.copilot, &mut agent.opencode]);
+                }
                 let aud = agent.audience.clone();
                 let ignore = agent.ignore.clone();
                 let mut out = Vec::new();

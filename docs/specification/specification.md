@@ -201,8 +201,10 @@ record; the check saves nothing.
 same item kind and installed name from another source, `add` fails before any
 write with exit code 1. The error names each conflicting item and its installed
 source. `--force` permits replacement. `--as <alias>` assigns a different
-installed name to a single item, and the generated files declare that name. The
-repeatable form `--as <name>=<alias>` selects items of the given source to
+installed name to a single item, and the generated files declare that name, also
+when a client block of the source sets `name`. References to the original name,
+in the text of an item or in the `preload-skills` of an agent, do not change.
+The repeatable form `--as <name>=<alias>` selects items of the given source to
 rename, including bundle members. For multiple conflicts, the error also
 suggests `--exclude` for individual items.
 

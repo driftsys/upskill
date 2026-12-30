@@ -284,10 +284,11 @@ the same item kind and installed name from another source, `add` stops before
 writing any files and exits with code 1. The error names each conflicting item
 and its installed source. Use `--force` to replace the installed item or
 `--as <alias>` to keep both when adding a single item: the alias is the
-installed name and the `name` in the generated files. Use the repeatable
-`--as <name>=<alias>` form to select which items from the given source to
-rename, including bundle members. For multiple conflicts, the error also
-suggests `--exclude` to skip individual items.
+installed name and the `name` in the generated files. References to the original
+name, in the text of an item or in the `preload-skills` of an agent, do not
+change. Use the repeatable `--as <name>=<alias>` form to select which items from
+the given source to rename, including bundle members. For multiple conflicts,
+the error also suggests `--exclude` to skip individual items.
 
 **Modified and unmanaged files.** Before `add` writes anything, it checks every
 destination of every item against the item's `files` and `pending` records (see
