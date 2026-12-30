@@ -1048,8 +1048,7 @@ machinery as `upskill add` (a distinct source is fetched once and cached for the
 duration of the resolution), the transitive closure MAY span sources, and each
 dependency-pulled item is recorded in the lockfile with its **own** `source`
 (and `ref`) plus a `required_by` provenance list. Cycle detection is keyed by
-`(canonical-source-label, kind,
-name)`; the same `(kind, name)` resolving to two
+`(canonical-source-label, kind, name)`; the same `(kind, name)` resolving to two
 different sources within one closure — or conflicting with an existing
 different-source install — is an error. There is no version-range solving.
 
@@ -1658,9 +1657,8 @@ specification work:
    fields or remain client passthroughs.
 6. **Multi-repo item sources** (RESOLVED): the item `requires` field with a
    `{ name, source }` locator (§3.7) defines the cross-source resolution
-   contract — `source` reuses the `upskill
-   add` source DSL, conflicts reuse
-   the same-name-different-source rule, and cycles are keyed by
+   contract — `source` reuses the `upskill add` source DSL, conflicts reuse the
+   same-name-different-source rule, and cycles are keyed by
    `(canonical-source-label, kind, name)`. Both same-source and cross-source
    resolution are implemented. See
    [ADR-0009](https://github.com/driftsys/upskill/blob/main/docs/adr/0009-coupling-tiers-and-dependencies.md).

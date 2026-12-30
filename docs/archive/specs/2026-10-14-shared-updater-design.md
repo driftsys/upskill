@@ -62,8 +62,7 @@ user's global content or binary. It does not infer project scope from the
 current working directory. The recommended default is to bind plugin
 installation scope to this flag, so opening a project cannot silently expand a
 user-scoped update. If the selected scope has no lockfile, report
-`no content
-installed` and skip content fetches.
+`no content installed` and skip content fetches.
 
 Content maintenance requires ownership evidence sufficient to preserve local
 edits. Schema-1 lockfiles contain source digests, not generated-output

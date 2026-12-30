@@ -371,8 +371,7 @@ source items.
 **Bundle plugins.** When a bundle declares a `plugins:` map
 ([format-spec §3.7](format-spec.md#37-bundle-schema)), `add` installs those
 client-native plugins by shelling out to each client's own CLI
-(`claude plugin install`, `copilot plugin install`, `code
---install-extension`,
+(`claude plugin install`, `copilot plugin install`, `code --install-extension`,
 `opencode plugin add`, which needs opencode 2 or later) — they are **not**
 rendered through the generation pipeline. A `plugin_uri` opencode plugin is
 written into the `plugins` array of the `opencode.json` of the scope instead. In
@@ -714,10 +713,8 @@ printer of `add`, once per attempted plugin: `Plugins: <n> plugin(s) installed`
 with one line per plugin on stdout, and on stderr, one line per plugin:
 `info: plugin <name> (<client>) — manual step required` followed by its
 instructions line, `warning: plugin <name> skipped — <client> CLI not found`,
-`warning: plugin <name> skipped — opencode 2 or later is needed, found:
-<version>`,
-and `warning: plugin <name> (<client>) failed (exit <code>):
-<stderr>`. A plugin
+`warning: plugin <name> skipped — opencode 2 or later is needed, found: <version>`,
+and `warning: plugin <name> (<client>) failed (exit <code>): <stderr>`. A plugin
 install is not an item change, so a run whose only change is a plugin install
 prints these lines and then `everything is up to date — nothing to do`. A plugin
 install that fails prints a warning on stderr and does not change the exit code,
@@ -1208,10 +1205,10 @@ The command is quiet by design:
   A failed or timed-out lookup prints nothing. Setting `UPSKILL_NO_UPDATE_CHECK`
   to a nonempty value skips the check. `update --check` does not include it.
 - It exits with code 0 in every case after the arguments are parsed (a usage
-  error exits with code 2). An interrupt ends the command at once with exit code
-  0. An interrupt during the lookups prints nothing and writes no cache file. An
-  interrupt after the line was written and before the cache file was saved lets
-  the same line print again in the next session, and a temporary file
+  error exits with code 2). An interrupt ends the command at once with exit
+  code 0. An interrupt during the lookups prints nothing and writes no cache
+  file. An interrupt after the line was written and before the cache file was
+  saved lets the same line print again in the next session, and a temporary file
   `notice.json.<pid>.tmp` can remain in the cache directory. It prints nothing
   when no cache directory is known. It prints no update line when the scope
   roots cannot be determined or when a lockfile of a scope that is due cannot be
@@ -1388,8 +1385,7 @@ upskill remove-mcp drawio --bundle old --project  # only the records of bundle o
 ```
 
 `<name>` is the upskill-level MCP name recorded in the lockfile. `remove-mcp`
-unregisters the server from the client (`claude mcp remove
-<name>`, falling back
+unregisters the server from the client (`claude mcp remove <name>`, falling back
 to deleting the entry from the client config file when the CLI is absent) and
 drops the `LockedMcp` entry from the lockfile. Without a scope flag,
 `remove-mcp` uses the project scope inside a git repository and the global scope
@@ -2313,8 +2309,7 @@ when present, as `add` does. `fmt` uses the same search.
 
 The `bundle-item` rule reports each name in `items` of a bundle that no item
 directory provides. It searches the registry root that
-`upskill add <bundle
-file>` uses for that bundle, so `add <source> <bundle>`
+`upskill add <bundle file>` uses for that bundle, so `add <source> <bundle>`
 with another source root can find other items. A skill or command is matched by
 its folder, a rule, agent or hook by its frontmatter `name` when present, and a
 name only by an item of its own kind. `add`, `update` and `pack` refuse such a

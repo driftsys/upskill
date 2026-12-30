@@ -916,8 +916,7 @@ Answer in English.
 ```
 
 `items/checks/HOOK.md`: `name: edit-checks`,
-`description: Check each edited
-file`, `events:` with `session-start:` only,
+`description: Check each edited file`, `events:` with `session-start:` only,
 body `## session-start\n\nRun the checks before you commit.\n`. Write both files
 in the form that `upskill fmt` leaves unchanged.
 
@@ -1283,8 +1282,7 @@ The Copilot hook file gets, before `sessionStart`:
     `hooks/edit-checks/lib/common.sh` with the source bytes.
   - `pack_writes_a_command_hook_entry_that_sets_upskill_client`: pack
     `hookdemo`; the Claude `PostToolUse[0]` has `matcher == "Edit|Write"` and
-    `hooks[0].command ==
-    "UPSKILL_CLIENT=claude \"${CLAUDE_PLUGIN_ROOT}/hooks/edit-checks/check.sh\""`
+    `hooks[0].command == "UPSKILL_CLIENT=claude \"${CLAUDE_PLUGIN_ROOT}/hooks/edit-checks/check.sh\""`
     and `timeout == 10`; the Copilot `postToolUse[0]` has `matcher == "edit"`,
     `bash == "UPSKILL_CLIENT=copilot ./hooks/edit-checks/check.sh"`,
     `timeoutSec == 10` and no `powershell` key.

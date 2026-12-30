@@ -200,8 +200,7 @@ fn potential_overlap_examples() {
 Validate paths first, then compare every pair including roots with different
 labels/spellings. Task 1 first proves all roots physically match the borrowed
 scope before reading descendants. Sort by
-`(root.scope, root.path.as_os_str(),
-path)` using owned raw OsString keys where
+`(root.scope, root.path.as_os_str(), path)` using owned raw OsString keys where
 necessary. Reject duplicate inputs, potential aliases and prefix pairs, and test
 permutations. Preserve exact root and path data in the returned observations;
 never canonicalize ownership records.

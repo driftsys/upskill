@@ -48,8 +48,7 @@ dependency.
 - Hook command, Claude Code:
   `sh "${CLAUDE_PLUGIN_ROOT}/hooks/rule.sh" claude <event> <name> <hash>`.
   Copilot CLI:
-  `sh "${COPILOT_PLUGIN_ROOT}/hooks/rule.sh" copilot <event> <name>
-  <hash>`,
+  `sh "${COPILOT_PLUGIN_ROOT}/hooks/rule.sh" copilot <event> <name> <hash>`,
   with no `powershell` value. `<event>` is `session-start` or `subagent-start`.
   `<hash>` is the first 16 hexadecimal characters of the SHA-256 of the rule
   text.
@@ -128,10 +127,9 @@ dependency.
       `src/pipeline/bundle_plan.rs`: build a temporary registry with one bundle
       `b` that lists rule `r`; `r/RULE.md` has body `Use tabs.` and the
       directory holds `check.sh`. Assert for `Client::Claude`: one rule,
-      `name
-      == "r"`, `rendered` ends with `Use tabs.\n` and starts with
-      `---`, `resources` has one entry with `rel == Path::new("check.sh")`.
-      Name: `plan_gives_a_rule_with_its_rendered_text_and_resources`.
+      `name == "r"`, `rendered` ends with `Use tabs.\n` and starts with `---`,
+      `resources` has one entry with `rel == Path::new("check.sh")`. Name:
+      `plan_gives_a_rule_with_its_rendered_text_and_resources`.
 - [ ] **Step 2: Run** `bash -lc 'cargo test plan_gives_a_rule'`. Expected: it
       does not compile.
 - [ ] **Step 3: Implement.** In the loop, a planned file of a rule item for the
@@ -143,8 +141,7 @@ dependency.
 - [ ] **Step 4: Run** `bash -lc 'cargo test bundle_plan'` and
       `bash -lc 'cargo test --test cli_pack'`. Expected: pass.
 - [ ] **Step 5: Commit**
-      `refactor(pack): give each rule of a bundle plan with
-      its text and resources`.
+      `refactor(pack): give each rule of a bundle plan with its text and resources`.
 
 ### Task 2: The rule script
 
@@ -279,8 +276,7 @@ dependency.
       pass. Also run the test binary's script cases with `dash` if `dash` is
       installed (`command -v dash`); report if it is not.
 - [ ] **Step 5: Commit**
-      `feat(pack): add the script that prints a rule from a
-      plugin hook`.
+      `feat(pack): add the script that prints a rule from a plugin hook`.
 
 ### Task 3: `pack` renders always-on rules as hooks
 
@@ -350,10 +346,9 @@ dependency.
     bundle with one skill, an always-on rule `a` and a rule `b` with
     `scope: {paths: ["src/**"]}`. No file `rules/b.*`, no command that names
     `b`, and stderr holds, for each client,
-    `` warning: bundle `<bundle>` for Claude Code: 1 rule with a path scope is not in the plugin (b); install it with `upskill add` ``
+    ``` warning: bundle `<bundle>` for Claude Code: 1 rule with a path scope is not in the plugin (b); install it with `upskill add` ```
     (plural form:
-    `2 rules with a path scope are not in the plugin (b, c);
-    install them with`upskill
+    `2 rules with a path scope are not in the plugin (b, c); install them with`upskill
     add``).
   - `pack_of_a_bundle_with_only_scoped_rules_has_nothing_to_pack`: exit code 2
     and the existing "nothing to pack" message.
@@ -393,8 +388,7 @@ dependency.
 - [ ] **Step 7: Run** `bash -lc 'just check'` and `bash -lc 'just sanity'`.
       Expected: pass.
 - [ ] **Step 8: Commit**
-      `feat(pack): render the always-on rules of a bundle as
-      plugin hooks`.
+      `feat(pack): render the always-on rules of a bundle as plugin hooks`.
 
 ### Task 4: Remove `init`, `--source` and the embedded notice hook; add the plugins skill
 
@@ -460,8 +454,7 @@ dependency.
 - [ ] **Step 7: Run** `bash -lc 'just check'` and `bash -lc 'just sanity'`.
       Expected: pass.
 - [ ] **Step 8: Commit**
-      `feat(pack)!: remove the init skill, the source option
-      and the embedded notice hook`.
+      `feat(pack)!: remove the init skill, the source option and the embedded notice hook`.
 
 ### Task 5: Documents
 

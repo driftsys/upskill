@@ -66,8 +66,7 @@ catalog entry or response text alone is not counted as delegation.
 ## Consequence for the proposal
 
 The affected row is the
-[proposal Subagents section's Claude native-file
-exception](../archive/specs/2026-10-23-customization-delivery-proposal.md#subagents).
+[proposal Subagents section's Claude native-file exception](../archive/specs/2026-10-23-customization-delivery-proposal.md#subagents).
 Copilot is a demonstrated reader of this restricted Claude-format file, so
 placing it under `.claude/agents` does not isolate it from Copilot. The native
 event selected `Read` and the only observed child invocation was `view`. The

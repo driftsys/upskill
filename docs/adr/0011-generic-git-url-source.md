@@ -134,8 +134,7 @@ URL, ref and subfolder. It remains inspectable with `list` and `doctor`.
 
 A successful applying `update` writes canonical HTTPS source labels for the
 items and bundles it reinstalls, including unchanged pinned content.
-`update
---dry-run`, `list` and `doctor` preserve lockfile and generated-output
+`update --dry-run`, `list` and `doctor` preserve lockfile and generated-output
 bytes. Alias, pinned ref, subfolder, bundle membership and unrelated
 item/plugin/MCP records retain their existing lifecycle behavior. Authentication
 still uses only git configuration, credential helpers and URL rewrites.

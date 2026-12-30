@@ -173,8 +173,7 @@ installs) are unaffected.
   `resource_base_path(kind, client, name)`, and a `copy_item_resources(...)`
   helper; extend `remove_item_outputs` to delete the resource base directory.
 - `src/generate/link_rewrite.rs` — new module:
-  `rewrite_resource_links(rendered,
-  name, copied_set)` using `pulldown-cmark`
+  `rewrite_resource_links(rendered, name, copied_set)` using `pulldown-cmark`
   offset scanning. Pure transform.
 - `src/pipeline/install.rs` — `install_items_of_kind`: enumerate resources once
   per item, apply the rewrite for flat kinds, write entrypoint, copy resources
@@ -196,8 +195,7 @@ is the highest-risk unit and gets the densest coverage.
 ### Unit (TDD) — the rewrite is exhaustively table-tested
 
 **Link rewrite** (`generate/`) — a single table test feeding
-`(body, copied-set,
-name) → expected body`, one row per case:
+`(body, copied-set, name) → expected body`, one row per case:
 
 _Rewritten_ (relative path resolving to a copied resource, prefixed with
 `<name>/`):

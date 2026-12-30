@@ -38,8 +38,7 @@ composing content from multiple registries.
 
 Every `LockedItem` in `.upskill-lock.json` already records a `source` field.
 This field becomes the lock: any subsequent `upskill add` that would write a
-`(kind,
-name)` already present in the lockfile from a **different source** is an
+`(kind, name)` already present in the lockfile from a **different source** is an
 error.
 
 No new lockfile fields are needed for locking. The existing `source` field is

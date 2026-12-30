@@ -143,9 +143,8 @@ git push origin docs/q8-codex-skill-updates:refs/heads/archive/q8-codex-skill-up
 
 - Consumes: nothing.
 - Produces:
-  `crate::legacy::layout::{output_path, is_dir_backed,
-  resource_base_path}`
-  and `crate::legacy::LegacyClient` remain, unchanged.
+  `crate::legacy::layout::{output_path, is_dir_backed, resource_base_path}` and
+  `crate::legacy::LegacyClient` remain, unchanged.
   `crate::legacy::project_legacy` and the `Legacy*` projection types no longer
   exist; their only callers were in the deleted modules. This removal goes one
   step further than the design's list and is the author's decision under G8.
