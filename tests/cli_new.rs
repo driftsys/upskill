@@ -273,6 +273,9 @@ fn new_refuses_a_directory_that_holds_only_command_md() {
         .current_dir(tmp.path())
         .args(["new", "skill", "x"])
         .assert()
-        .failure();
+        .failure()
+        .stderr(predicates::str::contains(
+            "directory exists but contains no recognised entrypoint",
+        ));
     assert!(!tmp.path().join("x/SKILL.md").exists());
 }

@@ -87,9 +87,9 @@ of the four kinds, that no item directory of its source provides. The error
 names the bundle and each such name. A skill is matched by its folder, a rule,
 agent or hook by its frontmatter `name` when present, and a name only by an item
 of its own kind. A name excluded with `--exclude` is not checked; `--exclude`
-accepts only a name that some item of the source has, for example a skill
-`alpha` when the bundle lists a missing hook `alpha`. `upskill lint` reports the
-same names (rule `bundle-item`).
+accepts only a name that some rule, skill or agent of the source has, for
+example a skill `alpha` when the bundle lists a missing hook `alpha`.
+`upskill lint` reports the same names (rule `bundle-item`).
 
 A local path whose directory is itself an item directory (it holds `SKILL.md`,
 `RULE.md` or `AGENT.md` at its root) is refused when it has no item in its child
@@ -2233,8 +2233,8 @@ upskill new rule  api-handler   # → api-handler/RULE.md (added alongside)
 
 This expresses one capability across multiple kinds (for example a skill paired
 with its enforcing rule). A hook may share a directory with any kind.
-Co-location is also refused when an existing skill entrypoint's `name:` differs
-from `<name>`; rule, agent and hook siblings MAY carry a different name.
+Co-location is refused when an existing skill entrypoint's `name:` differs from
+`<name>`; rule, agent and hook siblings MAY carry a different name.
 
 `upskill new` is an author command — it refuses to run inside a consumer project
 (one with a `.upskill-lock.json`).

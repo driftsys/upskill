@@ -328,3 +328,19 @@ fn fmt_formats_an_item_in_a_category_directory_and_in_a_hidden_one() {
         );
     }
 }
+
+#[test]
+fn fmt_leaves_a_directory_that_holds_only_command_md_unchanged() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    let path = tmp.path().join("old/COMMAND.md");
+    let text = "---\ndescription: Text\nname: old\n---\n\n* one\n";
+    write(&path, text);
+    common::upskill_cmd(&home)
+        .current_dir(tmp.path())
+        .args(["fmt", "old"])
+        .assert()
+        .success();
+    assert_eq!(fs::read_to_string(&path).unwrap(), text);
+}

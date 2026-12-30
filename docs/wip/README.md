@@ -17,8 +17,9 @@ and their implementation plans in `plans/`.
   in `pack` output), [#631](https://github.com/driftsys/upskill/issues/631)
   (hook items), and [#635](https://github.com/driftsys/upskill/issues/635)
   (several bundles, `--all` and the marketplace files in `pack`) are
-  implemented. `add` and `update` report skipped command items, hook items and
-  LSP servers in one line. Plans for #631 to #635 are archived:
+  implemented. `add` and `update` report skipped hook items and LSP servers in
+  one line. AD-0051 removed the command items again. Plans for #631 to #635 are
+  archived:
   [#631](../archive/README.md#hook-item-kind-in-lint-fmt-new-and-pack-output),
   [#632](../archive/README.md#command-item-kind-in-lint-fmt-new-and-pack-output),
   [#633](../archive/README.md#mcp-servers-in-pack-output),

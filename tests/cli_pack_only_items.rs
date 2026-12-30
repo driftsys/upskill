@@ -475,7 +475,7 @@ fn add_of_a_skill_and_a_hook_by_name_fails_before_any_write() {
 #[test]
 fn add_of_a_hook_item_directory_as_source_is_an_error_that_names_pack() {
     let f = Fixture::new();
-    let source = f.registry.join("skills/guard");
+    let source = f.registry.join("skills").join("guard");
     f.command("add")
         .arg(&source)
         .arg("--claude")
@@ -753,6 +753,8 @@ fn command_md_alone_is_ignored_by_lint_and_add() {
         .arg(&dir)
         .arg("--claude")
         .assert()
+        .success()
+        .stderr(predicate::str::contains("item directory").not())
         .stdout(names_the_old_kind().not())
         .stderr(names_the_old_kind().not());
     assert!(!f.consumer.join(".claude").exists());
@@ -773,4 +775,21 @@ fn a_bundle_that_lists_commands_loads_and_ignores_them() {
         .stderr(predicate::str::contains("missing").not())
         .stderr(names_the_old_kind().not());
     assert!(f.consumer.join(".claude/skills/alpha/SKILL.md").is_file());
+    f.command("update")
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("missing").not())
+        .stderr(names_the_old_kind().not());
+    let out = f.consumer.join("dist");
+    common::upskill_cmd(&f.home)
+        .current_dir(&f.registry)
+        .args(["pack", "legacy", "--out"])
+        .arg(&out)
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("missing").not())
+        .stderr(names_the_old_kind().not());
+    let skills = out.join("legacy-claude").join("skills");
+    assert!(skills.join("alpha").join("SKILL.md").is_file());
+    assert_eq!(fs::read_dir(&skills).unwrap().count(), 1);
 }
