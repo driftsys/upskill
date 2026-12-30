@@ -110,11 +110,11 @@ fn env() -> Env {
         "schema: 1\nname: meta\ndescription: d\nitems: {}\n",
     )
     .unwrap();
-    let command = upstream.join("commands").join("standup");
-    fs::create_dir_all(&command).unwrap();
+    let hook = upstream.join("hooks").join("standup");
+    fs::create_dir_all(&hook).unwrap();
     fs::write(
-        command.join("COMMAND.md"),
-        "---\nname: standup\ndescription: Use for testing a command directory\n---\n\nBody.\n",
+        hook.join("HOOK.md"),
+        "---\nname: standup\ndescription: Use for testing a hook directory\nevents:\n  session-start:\n---\n\nBody.\n",
     )
     .unwrap();
     git(&home, &upstream, &["add", "."]);
@@ -241,15 +241,15 @@ fn git_subfolder_item_is_refused_with_the_parent_subfolder() {
 }
 
 #[test]
-fn git_subfolder_command_item_is_refused_with_a_pack_message() {
+fn git_subfolder_hook_item_is_refused_with_a_pack_message() {
     let e = env();
-    let source = format!("{REMOTE}:commands/standup");
+    let source = format!("{REMOTE}:hooks/standup");
     let out = run(&e, &["add", &source, "--project", "--claude"]);
     let err = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(1), "stderr: {err}");
     assert!(
         err.contains(&format!(
-            "source {source} is a command item directory (it holds COMMAND.md)"
+            "source {source} is a hook item directory (it holds HOOK.md)"
         )),
         "stderr: {err}"
     );

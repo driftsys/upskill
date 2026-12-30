@@ -45,8 +45,6 @@ items: # required — may be empty {} for meta-bundles
     - rule-one
   agents:
     - agent-one
-  commands: # optional — only upskill pack renders them
-    - release-notes
   hooks: # optional — only upskill pack renders them
     - guard
 
@@ -91,9 +89,8 @@ metadata: # optional — freeform
 | Filename stem = `name:` field | `my-bundle.bundle.yaml` → `name: my-bundle` |
 | No collision with item names  | Bundle `foo` + skill `foo/` → lint error    |
 
-A command-only or hook-only directory (`COMMAND.md` or `HOOK.md` with no
-`SKILL.md`, `RULE.md` or `AGENT.md`) is excluded from this check, so a bundle
-may share its name with a command or a hook.
+A hook-only directory (`HOOK.md` with no `SKILL.md`, `RULE.md` or `AGENT.md`) is
+excluded from this check, so a bundle may share its name with a hook.
 
 **Name collision prevention:** If your bundle is called `upskill`, don't have a
 skill directory also called `upskill/`. Use a distinct name for one of them
@@ -119,9 +116,7 @@ Rules of thumb:
   project name over a long topic name (`upskill-`, not `prompt-design-`).
 - Co-located entrypoints keep one prefixed base name and differ only by kind
   (`upskill-writing-rules` skill + rule) — the resolver allows same `name`
-  across different kinds. A command is the exception: a command and a skill
-  cannot share a name in one bundle closure, and one directory cannot hold both
-  `COMMAND.md` and `SKILL.md` (`lint` reports `command-with-skill`).
+  across different kinds.
 - Pre-1.0, if a second bundle later collides on a descriptor, just rename one.
   No migration path needed.
 
@@ -221,8 +216,8 @@ LSP server `<name>` is declared with different content by the bundles `<first>` 
 
 The plugin does not install the server binary. `upskill add` and
 `upskill update` do not configure LSP servers or record them in the lockfile.
-They report their count in the same stderr skip line as command and hook items,
-unless `--quiet` or a kind restriction applies.
+They report their count in the same stderr skip line as hook items, unless
+`--quiet` or a kind restriction applies.
 
 ## The `requires` Dependency Graph
 
@@ -256,8 +251,7 @@ upskill lint <registry-dir> --strict
 Common findings:
 
 - `name-collision` — bundle name matches an item directory name (a directory
-  that holds only `COMMAND.md` or only `HOOK.md` is excluded)
-- `command-with-skill` — one directory holds both `COMMAND.md` and `SKILL.md`
+  that holds only `HOOK.md` is excluded)
 - `bundle-item` — a name in `items` resolves to no item directory of its kind
   (`add`, `update` and `pack` refuse the bundle)
 - Schema parse error — missing required field or invalid YAML

@@ -22,13 +22,12 @@ pipeline.
 
 ### 1.1 Item kinds
 
-| Kind    | Purpose                                          | Entrypoint file |
-| ------- | ------------------------------------------------ | --------------- |
-| Rule    | Always-on behavioural guidance.                  | `RULE.md`       |
-| Skill   | On-demand procedural content.                    | `SKILL.md`      |
-| Agent   | Persona definition with tool scope.              | `AGENT.md`      |
-| Command | A named procedure. Only `pack` renders it.       | `COMMAND.md`    |
-| Hook    | Event context or script. Only `pack` renders it. | `HOOK.md`       |
+| Kind  | Purpose                                          | Entrypoint file |
+| ----- | ------------------------------------------------ | --------------- |
+| Rule  | Always-on behavioural guidance.                  | `RULE.md`       |
+| Skill | On-demand procedural content.                    | `SKILL.md`      |
+| Agent | Persona definition with tool scope.              | `AGENT.md`      |
+| Hook  | Event context or script. Only `pack` renders it. | `HOOK.md`       |
 
 The on-disk contract is defined by the
 [portable format spec](https://github.com/driftsys/upskill/blob/main/docs/topics/0001-content-format.md).
@@ -48,8 +47,8 @@ of the `HOME` environment variable, or of `USERPROFILE` when `HOME` is not set.
 ### 1.3 Two roles
 
 - **Source registry** — repository where SSOT items are authored. Holds the
-  canonical `RULE.md` / `SKILL.md` / `AGENT.md` / `COMMAND.md` / `HOOK.md` files
-  and `*.bundle.yaml` manifests. Author commands (`new`, `lint`, `fmt`, `pack`)
+  canonical `RULE.md` / `SKILL.md` / `AGENT.md` / `HOOK.md` files and
+  `*.bundle.yaml` manifests. Author commands (`new`, `lint`, `fmt`, `pack`)
   operate here.
 - **Consumer project** — repository where generated outputs are installed for
   use by AI clients. Holds only generated per-client files. Consumer commands
@@ -71,7 +70,7 @@ No overlap between verbs.
 | `doctor` | Consumer | Verify installation consistency.                      |
 | `search` | Consumer | Look up skills via the public registry.               |
 | `index`  | Consumer | Build or manage the local registry index cache.       |
-| `new`    | Author   | Scaffold a rule, skill, agent, command, or hook.      |
+| `new`    | Author   | Scaffold a rule, skill, agent, or hook.               |
 | `lint`   | Author   | Validate SSOT files against the format spec.          |
 | `pack`   | Author   | Build Claude Code and Copilot CLI plugin directories. |
 | `fmt`    | Author   | Canonicalise YAML frontmatter (key order, quoting).   |
@@ -151,16 +150,11 @@ error that says there are no matching items or bundles, not with the command to
 use instead. This check applies to `add` only: `update` and the sources of
 `requires` entries are not checked. `.` alone is a local path, the same as `./`.
 
-A directory that holds `COMMAND.md` and none of `SKILL.md`, `RULE.md` and
+A directory that holds `HOOK.md` and none of `SKILL.md`, `RULE.md` and
 `AGENT.md` is refused in the same cases, for a local path and for a git source.
 `add` then writes nothing, exits with code 1, and prints an error that names the
-source, says that it is a command item directory, and names `upskill pack`
-instead of a command to run.
-
-A directory that holds `HOOK.md` and none of `SKILL.md`, `RULE.md`, `AGENT.md`
-and `COMMAND.md` is refused in the same way: `add` writes nothing, exits with
-code 1, and prints an error that names the source, says that it is a hook item
-directory, and names `upskill pack` instead of a command to run.
+source, says that it is a hook item directory, and names `upskill pack` instead
+of a command to run.
 
 `--project` writes into the current directory; `--global` writes under `$HOME`.
 Inside a git repository, `add` without a scope flag uses the project scope.
@@ -665,11 +659,11 @@ source was skipped, the diagnostic of the skipped source is still printed,
 before the error, unless a terminal run already printed it before the first
 block.
 
-`update` reports the command items (`items.commands`), hook items
-(`items.hooks`) and LSP servers of every bundle it prepares in the same skip
-line as `add`, each name counted once per kind across the run, including sources
-that are not applied and runs with `--dry-run`. No skip line is printed with
-`--quiet` or for a source under a kind restriction.
+`update` reports the hook items (`items.hooks`) and LSP servers of every bundle
+it prepares in the same skip line as `add`, each name counted once per kind
+across the run, including sources that are not applied and runs with
+`--dry-run`. No skip line is printed with `--quiet` or for a source under a kind
+restriction.
 
 A failed plugin or MCP server install writes no lockfile record. If the record
 is still absent on the next run, its preview shows the line again.
@@ -1172,7 +1166,7 @@ is an error, and when the check above refuses it.
 Author commands. Run inside a source-registry working tree.
 
 - `new <kind> <name>` — scaffold a new SSOT item directory (`<kind>` is one of
-  `rule`, `skill`, `agent`, `command`, `hook`).
+  `rule`, `skill`, `agent`, `hook`).
 - `lint [paths...] [--strict]` — validate SSOT files. `--strict` is the CI mode
   (warnings become errors).
 - `fmt [paths...]` — canonicalise YAML frontmatter and format Markdown bodies
@@ -1199,30 +1193,28 @@ behaviour:
 
 - **Items.** Every entry in `items.rules`, `items.skills`, `items.agents` is
   resolved against the same source repository and installed. Entries of
-  `items.commands` and `items.hooks` are not installed. `add`, `update` and
-  `pack` fail before any write when a bundle of the resolved closure lists a
-  name, of any of the five kinds, that no item directory of its source provides,
-  and the message names each one (issue #642). A skill or command is matched by
-  its folder name, a rule, agent or hook by its frontmatter `name` when present,
-  else by its folder name. A name that the run or the lockfile record excludes
-  is not checked. Each distinct name per kind of the resolved bundles is counted
-  on stderr, for example:
+  `items.hooks` are not installed. `add`, `update` and `pack` fail before any
+  write when a bundle of the resolved closure lists a name, of any of the four
+  kinds, that no item directory of its source provides, and the message names
+  each one (issue #642). A skill is matched by its folder name, a rule, agent or
+  hook by its frontmatter `name` when present, else by its folder name. A name
+  that the run or the lockfile record excludes is not checked. Each distinct
+  name per kind of the resolved bundles is counted on stderr, for example:
 
   ```text
-  skipped N command item(s), M hook item(s): only `upskill pack` writes them
+  skipped N hook item(s): only `upskill pack` writes them
   ```
 
   LSP servers declared in `lsps` are counted in the same line as
-  `N LSP server(s)`, after commands and hooks when present. No line is printed
-  with `--quiet` or any `--kind` restriction. A whole-source install without a
-  resolved bundle ignores command and hook directories without a line. A
-  positional name that matches only a command or hook item, when the source is a
-  directory, fails with exit code 1 before any write and names `upskill pack`. A
-  source that is a `*.bundle.yaml` file does not check positional names, and a
-  name that matches both a bundle and a command or hook item resolves as the
-  bundle. A source that is a command or hook item directory also fails with exit
-  code 1 and names `upskill pack`. `--kind` still accepts only `rule`, `skill`
-  and `agent`; `--kind hook` and excluding only a command or hook name are usage
+  `N LSP server(s)`, after hooks when present. No line is printed with `--quiet`
+  or any `--kind` restriction. A whole-source install without a resolved bundle
+  ignores hook directories without a line. A positional name that matches only a
+  hook item, when the source is a directory, fails with exit code 1 before any
+  write and names `upskill pack`. A source that is a `*.bundle.yaml` file does
+  not check positional names, and a name that matches both a bundle and a hook
+  item resolves as the bundle. A source that is a hook item directory also fails
+  with exit code 1 and names `upskill pack`. `--kind` still accepts only `rule`,
+  `skill` and `agent`; `--kind hook` and excluding only a hook name are usage
   errors (exit code 2). Unresolved installable names error out before any write.
   The source of a bundle file is the registry root found upward from it: the
   first directory, starting at the directory of the bundle file, that holds an
@@ -1372,33 +1364,17 @@ upskill pack --all --out dist
 | Context hook texts   | `hooks/context/<event>.json`       | `hooks/context/<event>.json`       |
 | Command hook scripts | `hooks/<name>/`                    | `hooks/<name>/`                    |
 
-`pack` renders every command in `items.commands` from the bundle's `requires`
-closure as `skills/<name>/SKILL.md`, with its resources beside it. Claude Code
-frontmatter contains `name`, `description`, optional `argument-hint`, and
-`disable-model-invocation: true`, in that order. Copilot CLI frontmatter
-contains `name`, `description`, and `disable-model-invocation: true`; it omits
-`argument-hint`. Both outputs keep `$ARGUMENTS` in the body and process client
-directives. The user calls a command as `/<plugin>:<name>`.
-
-The following errors fail with exit code 1 before any output is written. Name
-checks cover the whole closure, regardless of the selected client:
-
-- Two bundles list one command name.
-- A command and a skill have one name in the closure; both would be written to
-  `skills/<name>/SKILL.md`.
-- A listed command has no directory with a `COMMAND.md` in its source.
-- The `name` in a `COMMAND.md` differs from its directory name.
-
-Command reading errors identify the command and its bundle. Duplicate command
-errors identify both bundles. `pack` is the only command that renders
-`items.commands`.
+A skill that the user calls by name is an ordinary skill
+([format-spec §3.9](https://github.com/driftsys/upskill/blob/main/docs/topics/0001-content-format.md#39-skills-that-a-user-calls-by-name)).
+`pack` keeps `argument-hint`, `disable-model-invocation` and `$ARGUMENTS` in
+both outputs. The user calls the skill as `/<plugin>:<name>`.
 
 When a bundle of the closure declares a third-party plugin for the client, and
 the output holds a file other than its manifest, `pack` writes the user-only
 skill `skills/<bundle>-plugins/SKILL.md`. The skill lists the declared plugins
 of that client in name order, each with its `install_url` or `instructions_url`
 when it has one, and asks the model to give the list to the user. It does not
-install them. If a skill or command in the same output already has the name
+install them. If a skill in the same output already has the name
 `<bundle>-plugins`, `pack` fails with exit code 1 before any output is written.
 
 `pack` renders the always-on rules of the closure as hooks. Neither client loads
@@ -1561,10 +1537,10 @@ validation includes the effective name rule, the reserved name `context`, event
 settings, body sections, text and client directives.
 
 Skills and agents include the bundle's `requires` closure and use the existing
-client generators. Skill and command resources are copied beside their
-`SKILL.md`. The manifest takes `name`, `description`, optional `license` and
-optional `metadata.version` (as `version`) from the bundle. No README and no
-LICENSE file is written, so `claude plugin validate` reports both as missing.
+client generators. Skill resources are copied beside their `SKILL.md`. The
+manifest takes `name`, `description`, optional `license` and optional
+`metadata.version` (as `version`) from the bundle. No README and no LICENSE file
+is written, so `claude plugin validate` reports both as missing.
 
 `pack` writes the MCP servers of the bundle closure under `mcpServers` in
 `.mcp.json` at the root of each client directory. A local server contains
@@ -1599,8 +1575,8 @@ LSP server `<name>` is declared with different content by the bundles `<first>` 
 
 The plugin does not install the server binary. `upskill add` and
 `upskill update` do not configure LSP servers or record them in the lockfile.
-They report their count in the same stderr skip line as command and hook items,
-unless `--quiet` or a kind restriction applies.
+They report their count in the same stderr skip line as hook items, unless
+`--quiet` or a kind restriction applies.
 
 All selected output directories are checked before writing. A non-empty client
 directory is refused with exit code 1 unless `--force` is set. `--force`
@@ -1692,16 +1668,16 @@ install through the client. A smoke test with a hosted git marketplace passed in
 both clients on 2026-11-28, before `pack` wrote rules as hooks. `doctor` gains
 no row.
 
-Known limits: a user-only skill (a command item or `<bundle>-plugins`) has
-`disable-model-invocation: true` and cannot be started in Copilot CLI prompt
-mode (`-p`), which does not process slash commands (technote T4, trial 1). The
-user starts it in an interactive session. The rule hooks need `sh` on the host.
-Installing the same skills with both a plugin and `add` exposes duplicates;
-references by short skill name are not verified to resolve to
-`<plugin>:<skill>`. When both outputs are published together, check that Copilot
-does not also load the Claude directory. Codex, OpenCode, VS Code, hooks outside
-a plugin, third-party plugin packaging, and the detection of duplicates other
-than rules are outside this command's scope.
+Known limits: a skill with `disable-model-invocation: true` (such as
+`<bundle>-plugins`) cannot be started in Copilot CLI prompt mode (`-p`), which
+does not process slash commands (technote T4, trial 1). The user starts it in an
+interactive session. The rule hooks need `sh` on the host. Installing the same
+skills with both a plugin and `add` exposes duplicates; references by short
+skill name are not verified to resolve to `<plugin>:<skill>`. When both outputs
+are published together, check that Copilot does not also load the Claude
+directory. Codex, OpenCode, VS Code, hooks outside a plugin, third-party plugin
+packaging, and the detection of duplicates other than rules are outside this
+command's scope.
 
 Command hook limits:
 

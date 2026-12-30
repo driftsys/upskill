@@ -311,17 +311,17 @@ fn lint_flags_bundle_item_name_collision() {
 }
 
 #[test]
-fn lint_excludes_a_command_only_directory_from_name_collision() {
+fn lint_excludes_a_hook_only_directory_from_name_collision() {
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path().join("home");
     fs::create_dir_all(&home).unwrap();
     write(
-        &tmp.path().join("standup/COMMAND.md"),
-        "---\nschema: 1\nname: standup\ndescription: Write the notes\n---\n\nWrite the notes.\n",
+        &tmp.path().join("standup/HOOK.md"),
+        "---\nschema: 1\nname: standup\ndescription: Write the notes\nevents:\n  session-start:\n---\n\nWrite the notes.\n",
     );
     write(
         &tmp.path().join("standup.bundle.yaml"),
-        "schema: 1\nname: standup\ndescription: a bundle\nitems:\n  commands:\n    - standup\n",
+        "schema: 1\nname: standup\ndescription: a bundle\nitems:\n  hooks:\n    - standup\n",
     );
     common::upskill_cmd(&home)
         .current_dir(tmp.path())
@@ -333,19 +333,19 @@ fn lint_excludes_a_command_only_directory_from_name_collision() {
 }
 
 /// Counterpart of the test above: a skill directory that has a bundle's name
-/// is still reported, so the exclusion is limited to command and hook items.
+/// is still reported, so the exclusion is limited to hook items.
 #[test]
-fn lint_still_reports_a_skill_directory_that_collides_with_a_bundle_next_to_a_command() {
+fn lint_still_reports_a_skill_directory_that_collides_with_a_bundle_next_to_a_hook() {
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path().join("home");
     fs::create_dir_all(&home).unwrap();
     write(
-        &tmp.path().join("standup/COMMAND.md"),
-        "---\nschema: 1\nname: standup\ndescription: Write the notes\n---\n\nWrite the notes.\n",
+        &tmp.path().join("standup/HOOK.md"),
+        "---\nschema: 1\nname: standup\ndescription: Write the notes\nevents:\n  session-start:\n---\n\nWrite the notes.\n",
     );
     write(
         &tmp.path().join("standup.bundle.yaml"),
-        "schema: 1\nname: standup\ndescription: a bundle\nitems:\n  commands:\n    - standup\n",
+        "schema: 1\nname: standup\ndescription: a bundle\nitems:\n  hooks:\n    - standup\n",
     );
     write(
         &tmp.path().join("baseline/SKILL.md"),
@@ -454,81 +454,6 @@ fn copy_dir_all(from: &Path, to: &Path) -> std::io::Result<()> {
 }
 
 #[test]
-fn lint_accepts_a_command_with_argument_hint() {
-    let tmp = tempfile::tempdir().unwrap();
-    let home = tmp.path().join("home");
-    fs::create_dir_all(&home).unwrap();
-    write(
-        &tmp.path().join("release-notes/COMMAND.md"),
-        "---\nschema: 1\nname: release-notes\ndescription: Write the release notes\nargument-hint: \"[version]\"\n---\n\n## Steps\n\nWrite the notes for $ARGUMENTS.\n",
-    );
-    common::upskill_cmd(&home)
-        .current_dir(tmp.path())
-        .args(["lint", "--strict", "."])
-        .assert()
-        .success()
-        .stdout(predicates::str::contains("1 file(s)"));
-}
-
-#[test]
-fn lint_flags_a_command_without_name_as_error() {
-    let tmp = tempfile::tempdir().unwrap();
-    let home = tmp.path().join("home");
-    fs::create_dir_all(&home).unwrap();
-    write(
-        &tmp.path().join("release-notes/COMMAND.md"),
-        "---\nschema: 1\ndescription: Write the release notes\n---\n\nWrite the notes.\n",
-    );
-    common::upskill_cmd(&home)
-        .current_dir(tmp.path())
-        .args(["lint", "--strict", "."])
-        .assert()
-        .code(1)
-        .stdout(predicates::str::contains("[frontmatter]"))
-        .stdout(predicates::str::contains("missing field `name`"));
-}
-
-#[test]
-fn lint_flags_a_command_name_that_differs_from_its_directory() {
-    let tmp = tempfile::tempdir().unwrap();
-    let home = tmp.path().join("home");
-    fs::create_dir_all(&home).unwrap();
-    write(
-        &tmp.path().join("foo/COMMAND.md"),
-        "---\nschema: 1\nname: bar\ndescription: Write the notes\n---\n\nWrite the notes.\n",
-    );
-    common::upskill_cmd(&home)
-        .current_dir(tmp.path())
-        .args(["lint", "--strict", "."])
-        .assert()
-        .code(1)
-        .stdout(predicates::str::contains(
-            "command `name: bar` must equal directory `foo`",
-        ));
-}
-
-#[test]
-fn lint_flags_a_command_name_mismatch_from_a_bare_relative_path() {
-    let tmp = tempfile::tempdir().unwrap();
-    let home = tmp.path().join("home");
-    fs::create_dir_all(&home).unwrap();
-    write(
-        &tmp.path().join("foo/COMMAND.md"),
-        "---\nschema: 1\nname: bar\ndescription: Write the notes\n---\n\nWrite the notes.\n",
-    );
-    for arg in ["COMMAND.md", "."] {
-        common::upskill_cmd(&home)
-            .current_dir(tmp.path().join("foo"))
-            .args(["lint", "--strict", arg])
-            .assert()
-            .code(1)
-            .stdout(predicates::str::contains(
-                "command `name: bar` must equal directory `foo`",
-            ));
-    }
-}
-
-#[test]
 fn lint_flags_a_skill_name_mismatch_from_a_bare_relative_path() {
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path().join("home");
@@ -571,28 +496,6 @@ fn lint_flags_a_skill_name_mismatch_through_a_parent_path() {
     }
 }
 
-#[test]
-fn lint_flags_a_command_name_mismatch_through_a_parent_path() {
-    let tmp = tempfile::tempdir().unwrap();
-    let home = tmp.path().join("home");
-    fs::create_dir_all(&home).unwrap();
-    write(
-        &tmp.path().join("foo/COMMAND.md"),
-        "---\nschema: 1\nname: bar\ndescription: Write the notes\n---\n\nWrite the notes.\n",
-    );
-    fs::create_dir_all(tmp.path().join("foo/sub")).unwrap();
-    common::upskill_cmd(&home)
-        .current_dir(tmp.path().join("foo/sub"))
-        .args(["lint", "--strict", "../COMMAND.md"])
-        .assert()
-        .code(1)
-        .stdout(predicates::str::contains(
-            "command `name: bar` must equal directory `foo`",
-        ));
-}
-
-/// A symbolic link to a skill directory is compared by the name that the
-/// path has as written, not by the name of the link target.
 #[cfg(unix)]
 #[test]
 fn lint_compares_a_skill_through_a_symlinked_directory_by_the_link_name() {
@@ -629,53 +532,6 @@ fn lint_compares_a_skill_through_a_symlinked_directory_by_the_link_name() {
         .stdout(predicates::str::contains(
             "skill `name: linked` must equal directory `other`",
         ));
-}
-
-#[test]
-fn lint_flags_a_command_and_a_skill_in_one_directory() {
-    let tmp = tempfile::tempdir().unwrap();
-    let home = tmp.path().join("home");
-    fs::create_dir_all(&home).unwrap();
-    for entry in ["COMMAND.md", "SKILL.md"] {
-        write(
-            &tmp.path().join("both").join(entry),
-            "---\nschema: 1\nname: both\ndescription: Write the notes\n---\n\nWrite the notes.\n",
-        );
-    }
-    common::upskill_cmd(&home)
-        .current_dir(tmp.path())
-        .args(["lint", "--strict", "."])
-        .assert()
-        .code(1)
-        .stdout(predicates::str::contains("[command-with-skill]"))
-        .stdout(predicates::str::contains(
-            "a COMMAND.md and a SKILL.md cannot share the directory `both`",
-        ));
-    // The finding is an error: it fails the run without `--strict` too.
-    common::upskill_cmd(&home)
-        .current_dir(tmp.path())
-        .args(["lint", "."])
-        .assert()
-        .code(1)
-        .stdout(predicates::str::contains("error"))
-        .stdout(predicates::str::contains("[command-with-skill]"));
-}
-
-#[test]
-fn lint_flags_an_unknown_command_field_as_error() {
-    let tmp = tempfile::tempdir().unwrap();
-    let home = tmp.path().join("home");
-    fs::create_dir_all(&home).unwrap();
-    write(
-        &tmp.path().join("release-notes/COMMAND.md"),
-        "---\nschema: 1\nname: release-notes\ndescription: Write the notes\naudience: [claude]\n---\n\nWrite the notes.\n",
-    );
-    common::upskill_cmd(&home)
-        .current_dir(tmp.path())
-        .args(["lint", "--strict", "."])
-        .assert()
-        .code(1)
-        .stdout(predicates::str::contains("unknown field `audience`"));
 }
 
 fn lint_hook_case(
@@ -1345,7 +1201,7 @@ fn lint_name_collision_names_a_skill_by_its_folder() {
 }
 
 /// Issue #642: `lint` reports each name in `items` of a bundle that resolves
-/// to no item directory, matched as `add` matches it: a skill or command by
+/// to no item directory, matched as `add` matches it: a skill by
 /// its folder, a rule or agent by its frontmatter `name`, and a name only by
 /// an item of its own kind. The bundle is in `bundles/` and the items in
 /// `skills/`; relative paths to the registry, to `bundles/` and to the
@@ -1370,7 +1226,7 @@ fn lint_reports_a_bundle_item_that_no_item_directory_provides() {
     }
     write(
         &source.join("bundles/b.bundle.yaml"),
-        "schema: 1\nname: b\ndescription: bundle b.\nitems:\n  skills: [alpha, skdir, other]\n  rules: [declared, folder]\n  agents: [agname, agdir]\n  commands: [alpha, nocmd]\n  hooks: [nohook]\n",
+        "schema: 1\nname: b\ndescription: bundle b.\nitems:\n  skills: [alpha, skdir, other]\n  rules: [declared, folder]\n  agents: [agname, agdir]\n  hooks: [alpha, nohook]\n",
     );
     write(
         &source.join("bundles/g.bundle.yaml"),
@@ -1400,8 +1256,7 @@ fn lint_reports_a_bundle_item_that_no_item_directory_provides() {
             "rule 'folder'",
             "skill 'other'",
             "agent 'agdir'",
-            "command 'alpha'",
-            "command 'nocmd'",
+            "hook 'alpha'",
             "hook 'nohook'",
         ] {
             assert!(
@@ -1412,7 +1267,7 @@ fn lint_reports_a_bundle_item_that_no_item_directory_provides() {
                 path.display()
             );
         }
-        assert_eq!(reported.len(), 6, "{}:\n{stdout}", path.display());
+        assert_eq!(reported.len(), 5, "{}:\n{stdout}", path.display());
     }
     common::upskill_cmd(&home)
         .current_dir(source.join("bundles"))

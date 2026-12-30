@@ -2,7 +2,6 @@
 
 pub mod agent;
 pub mod bundle;
-pub mod command;
 pub mod common;
 pub mod entry;
 pub mod hook;
@@ -16,7 +15,6 @@ pub use bundle::{
     McpRemote, McpTransport, OpencodePluginDescriptor, PackOnlyKind, PluginEntry, Requires,
     VscodePluginDescriptor, pack_only_items,
 };
-pub use command::Command;
 pub use common::{Audience, CURRENT_SCHEMA, License, Metadata, SchemaVersion};
 pub use entry::{ENTRY_FILES, EntryKind};
 pub use hook::{ClientMatcher, Hook, HookEvent, HookSettings, Matcher};

@@ -2,8 +2,7 @@ schema: 1
 name: base
 description: Base bundle
 items:
-  skills: [beta]
-  commands: [release-notes]
+  skills: [beta, release-notes]
   rules: [naming]
 plugins:
   base-tool:

@@ -208,9 +208,6 @@ Other platforms and a plugin update through the client were not tested. `doctor`
 gains no row for plugin output; the item support levels above do not qualify
 marketplace-installed plugins.
 
-Command items are rendered only by `pack`, as user-only skills. They have no row
-in the support table or in `doctor`.
-
 Context hooks and command hooks of hook items are written only by `pack`. They
 have no row in the support table or in `doctor`. The T5 smoke test observed a
 generated context hook and command hooks in both clients.

@@ -206,7 +206,6 @@ mod tests {
             rules: rules.iter().map(|s| s.to_string()).collect(),
             skills: skills.iter().map(|s| s.to_string()).collect(),
             agents: agents.iter().map(|s| s.to_string()).collect(),
-            commands: vec![],
             hooks: vec![],
         }
     }

@@ -9,12 +9,11 @@
 //!
 //! When `<cwd>/<name>/` already exists with a different kind's
 //! entrypoint, the command adds the requested kind as a co-located
-//! sibling (format-spec §2.1) provided every existing **skill or command**
+//! sibling (format-spec §2.1) provided every existing **skill**
 //! entrypoint's explicit `name:` matches `<name>` (§2.1).
 //! Rule, agent and hook co-locatees may carry a divergent `name:` and do
 //! not block co-location. The user keeps a single item directory
-//! expressing one capability across multiple kinds. A command and a skill
-//! cannot share a directory.
+//! expressing one capability across multiple kinds.
 //!
 //! Refuses if:
 //!
@@ -22,7 +21,7 @@
 //!   registry).
 //! - The target entrypoint file (`<name>/<KIND>.md`) already exists.
 //! - `<cwd>/<name>/` exists but is not an item directory (no
-//!   recognised entrypoints), or an existing **skill or command** entrypoint's
+//!   recognised entrypoints), or an existing **skill** entrypoint's
 //!   `name:` field does not match `<name>`.
 //! - `<name>` does not satisfy format-spec §2.1
 //!   (`[a-z0-9-]{1,64}`, no leading/trailing hyphen).
@@ -40,21 +39,19 @@ pub enum NewKind {
     Rule,
     Skill,
     Agent,
-    Command,
     Hook,
 }
 
 impl NewKind {
-    /// Parse the CLI value (`rule` / `skill` / `agent` / `command` / `hook`).
+    /// Parse the CLI value (`rule` / `skill` / `agent` / `hook`).
     pub fn parse(s: &str) -> Result<Self> {
         match s {
             "rule" => Ok(Self::Rule),
             "skill" => Ok(Self::Skill),
             "agent" => Ok(Self::Agent),
-            "command" => Ok(Self::Command),
             "hook" => Ok(Self::Hook),
             other => {
-                bail!("unknown kind `{other}` — expected one of: rule, skill, agent, command, hook")
+                bail!("unknown kind `{other}` — expected one of: rule, skill, agent, hook")
             }
         }
     }
@@ -64,7 +61,6 @@ impl NewKind {
             Self::Rule => "RULE.md",
             Self::Skill => "SKILL.md",
             Self::Agent => "AGENT.md",
-            Self::Command => "COMMAND.md",
             Self::Hook => "HOOK.md",
         }
     }
@@ -86,7 +82,7 @@ pub struct ScaffoldReport {
 /// Writes `<root>/<name>/<KIND>.md` (format-spec §2.1, ADR-0006). If
 /// `<root>/<name>/` already exists as a co-locatable item directory,
 /// the new entrypoint is added as a sibling provided no existing
-/// **skill or command** entrypoint has a `name:` that diverges from `<name>`.
+/// **skill** entrypoint has a `name:` that diverges from `<name>`.
 /// Rule, agent and hook co-locatees may carry divergent names without
 /// blocking the operation. Refuses if the directory has no recognised
 /// entrypoints at all.
@@ -120,7 +116,7 @@ pub fn scaffold(root: &Path, kind: NewKind, name: &str) -> Result<ScaffoldReport
                 item_dir.display()
             );
         }
-        validate_existing_item_dir_for_coloc(&item_dir, name, kind)?;
+        validate_existing_item_dir_for_coloc(&item_dir, name)?;
     } else {
         std::fs::create_dir_all(&item_dir)
             .with_context(|| format!("create {}", item_dir.display()))?;
@@ -138,31 +134,22 @@ pub fn scaffold(root: &Path, kind: NewKind, name: &str) -> Result<ScaffoldReport
 
 /// Whether an entry file of `kind` requires `name == dir` (§2.1).
 ///
-/// Skill / Command: MUST match the directory name (§2.1).
+/// Skill: MUST match the directory name (§2.1).
 /// Rule / Agent / Hook: MAY diverge — no check performed, mirroring
 /// `lint.rs::check_name_matches_dir`.
 fn must_match_dir(kind: EntryKind) -> bool {
-    matches!(kind, EntryKind::Skill | EntryKind::Command)
+    matches!(kind, EntryKind::Skill)
 }
 
 /// Verify that `dir` is a co-locatable item directory for `name`: it
-/// contains at least one recognised entrypoint, and every skill or command
+/// contains at least one recognised entrypoint, and every skill
 /// entrypoint it contains has no explicit `name:` that differs from `name`.
 ///
 /// Rule, agent and hook entrypoints are exempt from the name-equality check
 /// because format-spec §2.1 (Slice 1) allows rule/agent/hook `name` to
 /// diverge from the folder. This mirrors the identity rule in
 /// `lint.rs::check_name_matches_dir`.
-fn validate_existing_item_dir_for_coloc(dir: &Path, name: &str, kind: NewKind) -> Result<()> {
-    if (kind == NewKind::Command && dir.join("SKILL.md").is_file())
-        || (kind == NewKind::Skill && dir.join("COMMAND.md").is_file())
-    {
-        bail!(
-            "{}: a COMMAND.md and a SKILL.md cannot share one item directory: both take the directory name",
-            dir.display()
-        );
-    }
-
+fn validate_existing_item_dir_for_coloc(dir: &Path, name: &str) -> Result<()> {
     let mut saw_entrypoint = false;
     for entry_kind in EntryKind::ALL {
         let path = dir.join(entry_kind.file_name());
@@ -177,14 +164,7 @@ fn validate_existing_item_dir_for_coloc(dir: &Path, name: &str, kind: NewKind) -
         let raw =
             std::fs::read_to_string(&path).with_context(|| format!("read {}", path.display()))?;
         // Only an explicit divergent name conflicts with co-location.
-        // Lint separately checks that a command declares its required name.
         if let Some(existing_name) = read_name_field(&raw, &path)?.filter(|n| n != name) {
-            if entry_kind == EntryKind::Command {
-                bail!(
-                    "{}: existing command entrypoint declares `name: {existing_name}` — a command must have the name of its directory `{name}`",
-                    path.display()
-                );
-            }
             bail!(
                 "{}: existing skill entrypoint declares `name: {existing_name}` — a skill \
                  must share the directory's name `{name}` (format-spec §2.1, Agent Skills \
@@ -258,17 +238,6 @@ fn render(kind: NewKind, name: &str) -> String {
              ## Overview\n\
              \n\
              TODO write the skill body. Replace this scaffold before publishing.\n",
-        ),
-        NewKind::Command => format!(
-            "---\n\
-             schema: 1\n\
-             name: {name}\n\
-             description: TODO describe what this command does when the user calls it.\n\
-             ---\n\
-             \n\
-             ## Overview\n\
-             \n\
-             TODO write the command body. Replace this scaffold before publishing.\n",
         ),
         NewKind::Hook => format!(
             "---\nschema: 1\nname: {name}\ndescription: TODO describe the text that this hook adds to each session.\nevents:\n  session-start:\n---\n\n## session-start\n\nTODO write the text that the model receives at the start of each session.\n",

@@ -4,10 +4,9 @@ description: Smoke test bundle with components of every type that a plugin holds
 license: MIT
 items:
   rules: [smoke-rule]
-  skills: [smoke-skill]
+  skills: [smoke-skill, smoke-command]
   agents: [smoke-agent]
   hooks: [smoke-hook, smoke-counter, smoke-match-bash, smoke-match-edit]
-  commands: [smoke-command]
 mcps:
   smoke-mcp:
     local:

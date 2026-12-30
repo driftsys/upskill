@@ -13,17 +13,15 @@ pub enum EntryKind {
     Rule,
     Skill,
     Agent,
-    Command,
     Hook,
 }
 
 impl EntryKind {
     /// Every kind, in the order of [`ENTRY_FILES`].
-    pub const ALL: [EntryKind; 5] = [
+    pub const ALL: [EntryKind; 4] = [
         EntryKind::Rule,
         EntryKind::Skill,
         EntryKind::Agent,
-        EntryKind::Command,
         EntryKind::Hook,
     ];
 
@@ -33,7 +31,6 @@ impl EntryKind {
             Self::Rule => "RULE.md",
             Self::Skill => "SKILL.md",
             Self::Agent => "AGENT.md",
-            Self::Command => "COMMAND.md",
             Self::Hook => "HOOK.md",
         }
     }
@@ -45,7 +42,7 @@ impl EntryKind {
     }
 }
 
-/// Every entry file name: `RULE.md`, `SKILL.md`, `AGENT.md`, `COMMAND.md`,
+/// Every entry file name: `RULE.md`, `SKILL.md`, `AGENT.md`,
 /// `HOOK.md`, in this order.
 pub const ENTRY_FILES: [&str; EntryKind::ALL.len()] = {
     let mut names = [""; EntryKind::ALL.len()];
@@ -67,7 +64,6 @@ mod tests {
             ("RULE.md", EntryKind::Rule),
             ("SKILL.md", EntryKind::Skill),
             ("AGENT.md", EntryKind::Agent),
-            ("COMMAND.md", EntryKind::Command),
             ("HOOK.md", EntryKind::Hook),
         ];
         for (name, kind) in expected {
@@ -93,10 +89,7 @@ mod tests {
 
     #[test]
     fn list_and_mapping_agree() {
-        assert_eq!(
-            ENTRY_FILES,
-            ["RULE.md", "SKILL.md", "AGENT.md", "COMMAND.md", "HOOK.md"]
-        );
+        assert_eq!(ENTRY_FILES, ["RULE.md", "SKILL.md", "AGENT.md", "HOOK.md"]);
         for (name, kind) in ENTRY_FILES.into_iter().zip(EntryKind::ALL) {
             assert_eq!(EntryKind::from_file_name(name), Some(kind), "{name}");
         }

@@ -7,7 +7,7 @@ use super::hooks::context_bytes;
 use super::{PackClient, PackFile};
 use crate::model::HookEvent;
 use crate::parse::frontmatter;
-use crate::pipeline::{BundleRule, CommandResource, sha256_hex};
+use crate::pipeline::{BundleRule, ItemResource, sha256_hex};
 
 /// The events that deliver the text of a rule.
 pub(super) const RULE_EVENTS: [HookEvent; 2] = [HookEvent::SessionStart, HookEvent::SubagentStart];
@@ -25,7 +25,7 @@ pub(super) struct PackRule {
     pub text: String,
     /// First 16 hexadecimal characters of the SHA-256 of `text`.
     pub hash: String,
-    pub resources: Vec<CommandResource>,
+    pub resources: Vec<ItemResource>,
 }
 
 pub(super) struct PackRules {
@@ -226,7 +226,7 @@ mod tests {
 
             let with_resource = |body: &str| {
                 let mut rule = rule("", body);
-                rule.resources.push(CommandResource {
+                rule.resources.push(ItemResource {
                     rel: "check.sh".into(),
                     bytes: Vec::new(),
                     mode: None,

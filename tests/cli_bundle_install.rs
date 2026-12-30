@@ -382,9 +382,9 @@ fn add_refuses_a_bundle_with_an_invalid_lsp_entry() {
 /// Write a registry for the issue #642 tests: items whose folder and
 /// frontmatter names differ, and `b.bundle.yaml`, which lists names that
 /// resolve (`alpha`, `skdir`, `declared`, `agname`) and names that do not.
-/// A skill or command is matched by its folder, a rule or agent by its
+/// A skill is matched by its folder, a rule or agent by its
 /// frontmatter `name`, and a name only by an item of its own kind (`alpha`
-/// is a skill, not a command). `c.bundle.yaml` requires `b`.
+/// is a skill, not a hook). `c.bundle.yaml` requires `b`.
 fn stage_unresolved_registry(registry: &Path) {
     let write = |rel: &str, body: &str| {
         let path = registry.join(rel);
@@ -409,7 +409,7 @@ fn stage_unresolved_registry(registry: &Path) {
     );
     write(
         "b.bundle.yaml",
-        "schema: 1\nname: b\ndescription: bundle b.\nitems:\n  skills: [alpha, skdir, other]\n  rules: [declared, folder]\n  agents: [agname, agdir]\n  commands: [alpha, nocmd]\n  hooks: [nohook]\n",
+        "schema: 1\nname: b\ndescription: bundle b.\nitems:\n  skills: [alpha, skdir, other]\n  rules: [declared, folder]\n  agents: [agname, agdir]\n  hooks: [alpha, nohook]\n",
     );
     write(
         "c.bundle.yaml",
@@ -417,7 +417,8 @@ fn stage_unresolved_registry(registry: &Path) {
     );
 }
 
-const UNRESOLVED: &str = "provides: rule `folder`, skill `other`, agent `agdir`, command `alpha`, command `nocmd`, hook `nohook`";
+const UNRESOLVED: &str =
+    "provides: rule `folder`, skill `other`, agent `agdir`, hook `alpha`, hook `nohook`";
 
 /// Issue #642: `add` of a bundle that lists names that no item directory of
 /// its source provides fails, names each one, and writes nothing. This
@@ -457,7 +458,7 @@ fn bundle_install_errors_on_a_listed_item_that_no_item_directory_provides() {
 /// Issue #642: a listed name that no item provides is not checked when the
 /// run excludes it, on the bundle path and on the path of a request that
 /// also names an item. `add` accepts `--exclude alpha` only because a skill
-/// `alpha` exists; the bundle lists `alpha` as a command, which no item
+/// `alpha` exists; the bundle lists `alpha` as a hook, which no item
 /// provides.
 #[test]
 fn bundle_install_accepts_an_unresolved_listed_item_that_the_run_excludes() {
@@ -478,7 +479,7 @@ fn bundle_install_accepts_an_unresolved_listed_item_that_the_run_excludes() {
         }
         fs::write(
             registry.join("b.bundle.yaml"),
-            "schema: 1\nname: b\ndescription: bundle b.\nitems:\n  skills: [beta]\n  commands: [alpha]\n",
+            "schema: 1\nname: b\ndescription: bundle b.\nitems:\n  skills: [beta]\n  hooks: [alpha]\n",
         )
         .unwrap();
         common::upskill_cmd(&home)
