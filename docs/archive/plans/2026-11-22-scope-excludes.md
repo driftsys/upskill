@@ -84,8 +84,7 @@ dependency or bundle member before recording any `required_by` link.
       `an_exclude_holds_across_a_symlinked_source_path` (add via a symlink path,
       update via the real path, `d` stays out),
       `the_lockfile_records_one_sorted_excludes_list`
-      (`lock["excludes"] ==
-  ["d"]`). Delete the record-pruning tests
+      (`lock["excludes"] == ["d"]`). Delete the record-pruning tests
       (`removing_the_last_item_of_a_source_deletes_its_excludes_record`,
       `removing_one_of_two_items_keeps_the_excludes_record`) and the doctor
       orphan test; keep `cli_doctor`'s valid-record test, asserting a clean

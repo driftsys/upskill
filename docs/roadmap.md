@@ -94,8 +94,8 @@ is fixed in that change or before it.
 Status on 2026-11-29: the K1 debt, the K2 triage, the `docs/wip/` triage and the
 harness deletion are done. Stage 1 is complete when the K2 issues that the
 triage kept open, and the debt filed by the stage 2 reviews, are fixed or
-closed. Stage 2 is complete, so stage 1 is now the only stage that blocks stage
-3.
+closed. Stage 2 is complete, so stage 1 is now the only stage that blocks
+stage 3.
 
 - Fix the K1 debt (#570, #613). Done.
 - Triage the K2 debt filed against #283: fix the items that change behavior,

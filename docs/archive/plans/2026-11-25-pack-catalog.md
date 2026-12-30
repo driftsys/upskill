@@ -75,8 +75,7 @@ the content of `init`, because #631 and #632 change both.
 Each decision fills a point that the design and AD-0046 leave open.
 
 1. **The `pack` arguments move into
-   `#[derive(clap::Args)] pub struct
-   PackArgs`** (Task 1). Reason: with the
+   `#[derive(clap::Args)] pub struct PackArgs`** (Task 1). Reason: with the
    catalog flags `run_pack` would take ten parameters, over the clippy
    `too_many_arguments` limit (AGENTS.md).
 2. **Bundle names are sorted and repeated names are removed.** Reason: the
@@ -303,8 +302,7 @@ Each decision fills a point that the design and AD-0046 leave open.
   Add a `Fixture` method `fn pack(&self, args: &[&str]) -> assert_cmd::Command`
   that runs `pack <args...> --source driftsys/demo@v1 --out <f.out>` in
   `f.registry`. The fixture registry has the bundles `base` (`Base bundle`),
-  `demo` (`Demo
-  bundle`, requires `base`) and `norules`
+  `demo` (`Demo bundle`, requires `base`) and `norules`
   (`Bundle without rules`).
 
   - `pack_of_several_bundles_writes_every_directory_in_name_order`: run
@@ -355,8 +353,7 @@ Each decision fills a point that the design and AD-0046 leave open.
   write `b.bundle.yaml` and `a.bundle.yaml` (`schema: 1`, `items: {}`,
   descriptions `B` and `A`); assert that
   `select_bundles(dir, &["b".into(), "a".into(), "b".into()], false)` returns
-  `[SelectedBundle { name: "a", description: "A" }, SelectedBundle { name:
-  "b", description: "B" }]`,
+  `[SelectedBundle { name: "a", description: "A" }, SelectedBundle { name: "b", description: "B" }]`,
   and that `select_bundles(dir, &[], true)` returns the same list.
 
 - [ ] **Step 3: Run `cargo test --test cli_pack` and `cargo test --lib pack` and
@@ -400,8 +397,7 @@ Each decision fills a point that the design and AD-0046 leave open.
     every bundle of the registry and that several names can be given.
   - `skills/upskill-cli/SKILL.md`: in "Bundle plugin output and project rules",
     write the command as
-    `upskill pack <bundle>... --source <source>
-    --out <dir>` and add one
+    `upskill pack <bundle>... --source <source> --out <dir>` and add one
     sentence on several names and `--all`.
 
 - [ ] **Step 7: Hand over**
@@ -548,8 +544,7 @@ Each decision fills a point that the design and AD-0046 leave open.
 **Golden fixtures** (bytes are exact; each file ends with one newline).
 
 `new-claude.json`, written by
-`pack demo norules --out <market>/plugins --catalog <market> --catalog-name
-demo-market --catalog-owner driftsys`:
+`pack demo norules --out <market>/plugins --catalog <market> --catalog-name demo-market --catalog-owner driftsys`:
 
 ```json
 {
@@ -733,8 +728,7 @@ real marketplace.
 
   Add a `Fixture` field `market: PathBuf` (`<tmp>/market`, not created) and a
   method `fn catalog(&self, args: &[&str]) -> assert_cmd::Command` that runs
-  `pack <args...> --source driftsys/demo@v1 --out <market>/plugins
-  --catalog <market>`
+  `pack <args...> --source driftsys/demo@v1 --out <market>/plugins --catalog <market>`
   in `f.registry`. `NEW` below stands for
   `--catalog-name demo-market --catalog-owner driftsys`.
 
@@ -773,8 +767,7 @@ real marketplace.
   - `pack_catalog_deletes_no_plugin_directory`: create
     `<market>/plugins/stale-claude/keep`; write a Claude Code file whose only
     entry is
-    `{"name": "stale", "source": "./plugins/stale-claude",
-    "description": "d"}`;
+    `{"name": "stale", "source": "./plugins/stale-claude", "description": "d"}`;
     run `f.catalog(&["--all", "--claude"])`; assert that
     `<market>/plugins/stale-claude/keep` still exists and that the file has no
     entry named `stale`.
@@ -790,9 +783,7 @@ real marketplace.
     path, `<market>/plugins` does not exist, the file still holds `not json`,
     and `<market>/.github` does not exist.
   - `pack_catalog_below_the_registry_twice_writes_equal_bytes`: in `f.registry`,
-    run
-    `pack --all --source driftsys/demo@v1 --out plugins
-    --catalog . NEW...`;
+    run `pack --all --source driftsys/demo@v1 --out plugins --catalog . NEW...`;
     assert that `.claude-plugin/marketplace.json` has the entry source
     `./plugins/demo-claude`; record `tree(f.registry)`; run
     `pack --all --source driftsys/demo@v1 --out plugins --catalog . --force` (no
@@ -805,10 +796,8 @@ real marketplace.
   page of `pack` contains `\-\-catalog\-name` and
   `Write the marketplace files below this root directory`.
 
-- [ ] **Step 3: Run `cargo test --test cli_pack`,
-      `cargo test --test
-      cli_mangen` and `cargo test --lib catalog` and
-      confirm that the new tests fail**
+- [ ] **Step 3: Run `cargo test --test cli_pack`, `cargo test --test cli_mangen`
+      and `cargo test --lib catalog` and confirm that the new tests fail**
 
 - [ ] **Step 4: Write the five golden fixtures** with the exact bytes above.
 

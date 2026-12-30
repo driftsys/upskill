@@ -67,8 +67,7 @@ must be installed/verified on the consumer machine.
      self-fetches on first run. State this prominently: most local servers need
      nothing.
    - Local server that is a **bare binary** with no launcher →
-     `local: { command:
-     <binary>, … }`, and proceed to step 2.
+     `local: { command: <binary>, … }`, and proceed to step 2.
 2. **Author a per-MCP installer agent** `<name>-mcp-installer` (an `agent`
    item). Its system prompt is the install recipe for that one server: detect
    the OS, check the version (`<binary> --version` ≥ X), install via the right

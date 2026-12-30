@@ -12,16 +12,13 @@ one project. This note is informative.
   (`AGENT.md`, `mode: subagent`), each with `schema: 1`, `name`, `description`
   and a distinct marker string in the body.
 - Project A: `git init`, then
-  `upskill add ../source --claude --copilot
-  --project` (exit 0, 6 files
+  `upskill add ../source --claude --copilot --project` (exit 0, 6 files
   installed).
 - Project B (control): `git init`, then
-  `upskill add ../source --claude
-  --project` (exit 0, 3 files installed, no
+  `upskill add ../source --claude --project` (exit 0, 3 files installed, no
   `.github/` directory).
 - Commands without a model, in each project: `copilot skill list` and
-  `copilot
-  instruction list`.
+  `copilot instruction list`.
 - Model requests: `copilot -s --no-auto-update -p "<prompt>"`, one new session
   per request, no permission flags. Four prompts in project A and two control
   prompts in project B.

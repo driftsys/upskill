@@ -81,8 +81,8 @@ is one of the client notes of the [ecosystem studies](README.md).
    [hook trial](hook-rule-trial.md) shows a second workaround.
 4. **Skills are the main extension surface.** Commands are a form of skill.
 5. **`AGENTS.md` is a supported fallback.**
-6. **The rate of change is high:** about 220 releases between June and December
-   2026.
+6. **The rate of change is high:** about 220 releases between June and
+   December 2026.
 
 ## What remains for a tool like upskill
 

@@ -50,8 +50,7 @@ RIDL separates a document's authority from its audience and lifecycle:
 | `docs/book/`          | Published reader documentation about the system as built, with explicit labels for specified but unimplemented behavior.                                                                                      |
 
 These definitions are explicit in RIDL
-`docs/{specification,design,technotes,
-wip,archive}/README.md:1-9`,
+`docs/{specification,design,technotes, wip,archive}/README.md:1-9`,
 `docs/decisions/README.md:1-4`, and `AGENTS.md:43-45,275-295`. They are more
 useful than reproducing directory names alone. In particular, correcting an
 inaccurate as-built design record is different from approving a change to a
@@ -134,8 +133,7 @@ example, the generic Git URL design says implementation planning is pending
 while an Accepted ADR and `GitRepo` implementation exist
 (`docs/adr/0011-generic-git-url-source.md:3,20-34`; `src/source.rs:15-27`). Its
 plan also cites a nonexistent WIP path
-(`docs/superpowers/plans/
-2026-06-10-generic-git-url-source.md:5`). This is an
+(`docs/superpowers/plans/ 2026-06-10-generic-git-url-source.md:5`). This is an
 archive candidate requiring completion evidence, not a declaration that every
 acceptance criterion passed.
 

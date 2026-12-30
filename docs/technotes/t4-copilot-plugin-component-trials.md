@@ -70,8 +70,7 @@ This agrees with the trial of 2026-10-24 on 1.0.103
 ### 4. MCP servers of a plugin
 
 - With a `.mcp.json` at the plugin root
-  (`{"mcpServers": {"<name>": {"command":
-  ..., "args": [...]}}}`),
+  (`{"mcpServers": {"<name>": {"command": ..., "args": [...]}}}`),
   `copilot mcp list` showed the server under "Plugin servers", and the model
   called its tool.
 - After the plugin was removed, the server was no longer listed.

@@ -1047,10 +1047,10 @@ records the review decisions made during implementation as "Author's call".
 
 Source paths: `docs/wip/specs/2026-11-11-customization-resteer-design.md` and
 the plans `docs/wip/plans/2026-11-11-customization-resteer-part1.md` (delivery
-steps 0 to 4), `docs/wip/plans/2026-11-13-customization-resteer-step5.md` (step
-5) and `docs/wip/plans/2026-11-13-customization-resteer-part2.md` (steps 6 to
-8). The archived [design](specs/2026-11-11-customization-resteer-design.md) and
-plans ([part 1](plans/2026-11-11-customization-resteer-part1.md),
+steps 0 to 4), `docs/wip/plans/2026-11-13-customization-resteer-step5.md`
+(step 5) and `docs/wip/plans/2026-11-13-customization-resteer-part2.md` (steps 6
+to 8). The archived [design](specs/2026-11-11-customization-resteer-design.md)
+and plans ([part 1](plans/2026-11-11-customization-resteer-part1.md),
 [step 5](plans/2026-11-13-customization-resteer-step5.md),
 [part 2](plans/2026-11-13-customization-resteer-part2.md)) are retained
 unchanged. The approved plan names the three plan files as one set.
@@ -1062,8 +1062,7 @@ refuses unowned destinations), step 4 #490 (interrupted install or update
 completes on the next run), step 5 #523 (scope in every command, global Copilot
 paths), step 6 #524 (recorded commits, `update --check`), step 7 #525, #529 and
 #531 (support levels, smoke test, first smoke runs), step 8 #526
-(`update
---notice`), #528 (session-start hook trial) and #532 (sources of the
+(`update --notice`), #528 (session-start hook trial) and #532 (sources of the
 hook plugins). Completion evidence: the tests of these pull requests passed in
 hosted CI, and the smoke runs of 2026-11-14 and 2026-11-15 are recorded in the
 [support levels](../book/support-levels.md). No release holds this work yet; the

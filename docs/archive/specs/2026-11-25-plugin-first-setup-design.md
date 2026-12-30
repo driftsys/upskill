@@ -148,9 +148,8 @@ After the lockfile check, `--notice` checks for a newer CLI release:
   `git ls-remote --tags`. `RemoteLookup` (`src/pipeline/check.rs`) resolves one
   ref only, so this needs a new tag-listing lookup and a test fake for it. Tags
   of the form `vMAJOR.MINOR.PATCH` count; others are ignored. _(Designer call:
-  `git
-  ls-remote` instead of the GitHub API, because the check code already
-  uses it, it needs no new HTTP path and has no API rate limit.)_
+  `git ls-remote` instead of the GitHub API, because the check code already uses
+  it, it needs no new HTTP path and has no API rate limit.)_
 - Frequency: at most once per 24 hours (`NETWORK_PERIOD_SECS`), across all scope
   roots. The time and the latest version found are stored in `notice.json` under
   a new top-level key. The reload-merge-save path (`notice::merge_roots`,

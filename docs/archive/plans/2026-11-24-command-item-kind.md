@@ -87,8 +87,8 @@ Each decision is marked "plan decision" where a task uses it.
    `update` sets it to `true`) AND `!discovery::is_bundle_file(&local_source)`.
    For a `*.bundle.yaml` source, `find_command_dir` would call `fs::read_dir` on
    the file and fail, while today
-   `upskill add <reg>/team.bundle.yaml release-notes --project --claude` exits
-   0.
+   `upskill add <reg>/team.bundle.yaml release-notes --project --claude`
+   exits 0.
 8. `pack` name checks are made on the bundle lists of the closure, so they give
    the same result for every client flag: a command named by two bundles; a
    command and a skill with one name; a command or a skill named `init` when any
@@ -674,8 +674,7 @@ Each decision is marked "plan decision" where a task uses it.
   `render_command_writes_the_claude_keys_in_order`,
   `render_command_omits_argument_hint_for_copilot`,
   `render_command_has_no_opencode_output`. In `src/pack.rs`, the `init_*` tests
-  compare `render_command(&init_command("demo"), &init_body(..),
-  client)` with
+  compare `render_command(&init_command("demo"), &init_body(..), client)` with
   the new `skills/init/SKILL.md` fixtures.
 
 - [ ] **Step 2: Run `cargo test --test cli_pack` and `cargo test --lib pack` and
@@ -695,10 +694,8 @@ Each decision is marked "plan decision" where a task uses it.
   `check_command_names(&output.bundles)?`; for each `BundleCommand`, call
   `read_command` (with the context above) and push `command_files(..)`; when
   `output.rules` is not empty, push
-  `command_files(&init_command(bundle),
-  &init_body(..), &[], generator)`
-  instead of `commands/init.md`, then the hook file as today. Remove
-  `init_text`.
+  `command_files(&init_command(bundle), &init_body(..), &[], generator)` instead
+  of `commands/init.md`, then the hook file as today. Remove `init_text`.
 
 - [ ] **Step 5: Update the golden fixtures**
 

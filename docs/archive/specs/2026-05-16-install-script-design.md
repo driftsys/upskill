@@ -111,8 +111,7 @@ Windows users run this under WSL; no PowerShell installer is provided.
 - **Build matrix:**
   - `ubuntu-latest`: `x86_64-unknown-linux-musl` — `rustup target add` +
     `sudo apt-get install -y musl-tools`, native
-    `cargo build --release
-    --target`.
+    `cargo build --release --target`.
   - `ubuntu-latest`: `aarch64-unknown-linux-musl` — via `cross`
     (`cargo install cross` or the prebuilt action) for cross-compilation.
   - `macos-latest` (arm64 runner): `aarch64-apple-darwin` native +

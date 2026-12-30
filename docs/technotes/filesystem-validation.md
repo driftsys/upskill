@@ -40,8 +40,7 @@ while the exec successor remained alive. Restored focused and complete tests
 passed. These controls are scratch evidence, not production toggles.
 
 The local Data volume was verified as APFS with
-`diskutil info
-/System/Volumes/Data`. Native `root-0xff` directory creation was
+`diskutil info /System/Volumes/Data`. Native `root-0xff` directory creation was
 refused before qualification with `EILSEQ`, errno 92, “Illegal byte sequence”.
 The macOS test records that refusal and verifies contextual API failure without
 effects. On filesystems accepting that native name, including the required Linux

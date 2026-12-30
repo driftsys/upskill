@@ -119,10 +119,8 @@ and 11.
   `fn lsp_json(bundles: &[Bundle], client: PackClient) -> Result<Option<Vec<u8>>>`.
   `None` when no bundle declares a server. Pretty-printed JSON with one trailing
   newline. Claude:
-  `{"<name>": {"command", "args"?, "env"?,
-  "extensionToLanguage"}}`. Copilot:
-  `{"lspServers": {"<name>": {"command",
-  "args"?, "env"?, "fileExtensions"}}}`.
+  `{"<name>": {"command", "args"?, "env"?, "extensionToLanguage"}}`. Copilot:
+  `{"lspServers": {"<name>": {"command", "args"?, "env"?, "fileExtensions"}}}`.
   Two declarations of one name conflict when the `LspEntry` values differ. Error
   text, exactly:
   `` LSP server `<name>` is declared with different content by the bundles `<first>` and `<second>` ``.
@@ -227,8 +225,7 @@ and 11.
   not state that `add` reports skipped servers: Task 2 adds that.
 
 - [ ] **Step 6: Run `cargo test` and
-      `cargo clippy --all-targets -- -D
-  warnings`**
+      `cargo clippy --all-targets -- -D warnings`**
 
   The implementer does not commit. The orchestrator runs `just fmt`,
   `just verify` and `just sanity`, and commits with

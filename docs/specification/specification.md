@@ -281,8 +281,7 @@ still holds a file that the takeover does not delete: an unmanaged file or a
 stale file that the old entry keeps. The old entry gives up the transferred file
 and is dropped when it has no file left; its other files stay recorded.
 Otherwise the item is skipped and the conflict names the owning kind and name:
-`skipped <kind> <name>: <path>
-is owned by <owner-kind> <owner-name>`. This
+`skipped <kind> <name>: <path> is owned by <owner-kind> <owner-name>`. This
 ownership conflict applies even when the bytes already match. With `--force`,
 the file is replaced and its ownership is transferred. Distinct files on a
 case-sensitive file system are not treated as one file.
@@ -628,8 +627,7 @@ has the matching read bit (owner, group, other). A `skip` item and a
   replacement, removal stays unchanged. After the first removal line of the
   source, each unrecorded item of a removed kind that the run does not install
   gets one line:
-  `hint: <kind> <name> is in the source and not installed: upskill add
-  <source> <name> --<scope>`,
+  `hint: <kind> <name> is in the source and not installed: upskill add <source> <name> --<scope>`,
   using the recorded add source spelling and the run's scope. A different folder
   name does not identify a replacement, except for a case-only difference. An
   entry with `source_name` (installed with `--as`) or without `group` is not

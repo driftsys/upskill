@@ -264,8 +264,7 @@ codecs or broaden ownership rules.
 - [x] **Step 5: Focused GREEN and required semantic controls.**
 
 Run `cargo test --test source_manifests`, `cargo test source_manifest::` and the
-`cargo test --test ownership_records --test instruction_plans --test
-instruction_contributions`
+`cargo test --test ownership_records --test instruction_plans --test instruction_contributions`
 after extraction. Save clean results. Temporarily make a file-read failure skip
 its entry and run the injected read-fault test: its intended error assertion
 must fail. Separately remove path/content length framing from the digest and run
