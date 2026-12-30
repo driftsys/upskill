@@ -134,8 +134,7 @@ and whose bundles `pack --all` would pick up. The bundle `smoke` holds:
 4. Use a clean state for each client so the run does not read earlier plugins:
    create one new empty project directory for each client (two directories) and
    change into the directory of the client under test
-   (`mkdir /path/to/proj-x &&
-   cd /path/to/proj-x`); run every command of that
+   (`mkdir /path/to/proj-x && cd /path/to/proj-x`); run every command of that
    client from its directory. Before C1, run `upskill --version` and check that
    the `upskill` on PATH is 0.9.7 or later (the version that the local checks of
    this note used), and check that `claude plugin list` shows no `smoke` plugin
@@ -189,8 +188,7 @@ project. Replace `<repo>` with the repository name.
 Use the separate `COPILOT_HOME` of the preparation step. Before P1, start
 `copilot` once in the project, log in and trust the folder permanently, then
 exit, so that the client writes its own first files. Then record the baseline:
-`find "$COPILOT_HOME" -type f | sort >
-before-files.txt`, and `shasum` of its
+`find "$COPILOT_HOME" -type f | sort > before-files.txt`, and `shasum` of its
 configuration files (such as `config.json` and the plugin and marketplace
 configuration) into `before-config.txt`.
 

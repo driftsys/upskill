@@ -296,8 +296,7 @@ git add -A && git commit -m "feat(config)!: read upskill.toml and config.toml in
     → only Claude.
   - `missing_plugins_commands`: Claude absent →
     `id == "plugin:claude:upskill@metapowers"`,
-    `command ==
-    "claude plugin marketplace add driftsys/metapowers && claude plugin install upskill@metapowers --scope user"`;
+    `command == "claude plugin marketplace add driftsys/metapowers && claude plugin install upskill@metapowers --scope user"`;
     Copilot absent →
     `"copilot plugin marketplace add driftsys/metapowers && copilot plugin install upskill@metapowers"`;
     `present` returning `None` or `Some(true)` → not reported.

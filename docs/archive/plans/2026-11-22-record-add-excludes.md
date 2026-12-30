@@ -69,8 +69,7 @@ is gone; `doctor` reports orphan records.
       `src/lockfile.rs`:
   - `record_excludes_accumulates_sorted_and_deduplicated`:
     `record_excludes("s", ["b", "a", "b"], [])` gives
-    `excludes_for("s") ==
-    ["a", "b"]`; a second
+    `excludes_for("s") == ["a", "b"]`; a second
     `record_excludes("s", ["c"], [])` gives `["a", "b", "c"]`.
   - `record_excludes_removes_requested_names_and_deletes_an_empty_record`: from
     `["a"]`, `record_excludes("s", [], ["a"])` leaves no record.
@@ -101,8 +100,7 @@ is gone; `doctor` reports orphan records.
 
 - Consumes: `Lockfile::record_excludes`, `Lockfile::excludes_for` (Task 1).
 - Produces: after any committed install, the lockfile holds
-  `record_excludes(<entry source label>, <options.excludes>, <requested item
-  names>)`,
+  `record_excludes(<entry source label>, <options.excludes>, <requested item names>)`,
   where the requested names are the item arguments of the command (empty for a
   whole-source or bundle-file add). `update` sets its install options'
   `excludes` to `lock.excludes_for(<source label>)`, so an `update` writes back
@@ -112,9 +110,8 @@ is gone; `doctor` reports orphan records.
       (local registries in tempdirs; each test changes the source after `add` so
       that `update` has work to do):
   - `update_keeps_an_excluded_bundle_member_out_for_a_bundle_file_source`:
-    `add
-    <reg>/b.bundle.yaml --exclude m`; `update --yes`;
-    `.claude/skills/m` does not exist and the lock has no `m` entry.
+    `add <reg>/b.bundle.yaml --exclude m`; `update --yes`; `.claude/skills/m`
+    does not exist and the lock has no `m` entry.
   - `update_keeps_an_excluded_bundle_member_out_for_a_directory_source_with_a_recorded_bundle`:
     same through `add <reg> b --exclude m`, where `b` is the bundle name (see
     `add_named_bundle` in `tests/cli_update_bundle.rs`).
@@ -122,8 +119,7 @@ is gone; `doctor` reports orphan records.
     requires skill `d` from a second registry; `add <reg> r --exclude d`;
     `update --yes`; no `d` output and no `d` entry.
   - `update_dry_run_plans_no_excluded_item`: the plain-directory setup;
-    `update
-    --dry-run` stdout has no line for `d`.
+    `update --dry-run` stdout has no line for `d`.
   - `an_unrelated_add_from_the_same_source_keeps_the_exclude`: after the
     plain-directory `add`, run `add <reg> other`; the record still lists `d`,
     and the next `update --yes` does not install `d`.
@@ -132,8 +128,7 @@ is gone; `doctor` reports orphan records.
     `"excludes"` key and `d` is installed; the next `update --yes` keeps `d`.
   - `update_does_not_touch_an_excluded_name_installed_from_another_source`: `d`
     installed directly from source `x`; `add <reg> r --exclude d`;
-    `update
-    --yes`; the `d` entry keeps source `x` and its file bytes.
+    `update --yes`; the `d` entry keeps source `x` and its file bytes.
 - [ ] **Step 2: Run** `cargo test -q --test cli_update_excludes` — expect FAIL.
 - [ ] **Step 3: Implement** the record write in `commit` and the read in the
       update options.

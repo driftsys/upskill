@@ -55,8 +55,7 @@ the number of copies in provider effective input.
 The ordinary UI reopens only the second pair's new session. Its two resume
 callbacks are followed by native `/compact`, two compact callbacks and a
 successful next model response. The recorded terminal reports
-`Context
-compacted`; the session contains a native `compacted` record. The
+`Context compacted`; the session contains a native `compacted` record. The
 recorder retains the actual native child exit code of zero, input/output hashes
 and the next turn's read-only policy. Initial inner terminal dimensions were
 zero; a receipt records resizing only this recorder's child terminal to 40 by

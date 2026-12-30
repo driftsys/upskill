@@ -156,8 +156,7 @@ Bundle install is just `add <bundle>`. Small command count is discoverable from
 `upskill --help`.
 
 **Negative.** v0.1 users who scripted `upskill install ...` need to update. Some
-users may expect interactive prompts (Vercel's `npx skills
-add` doesn't have
+users may expect interactive prompts (Vercel's `npx skills add` doesn't have
 them either, so this aligns with the wider ecosystem).
 
 ## Alternatives considered

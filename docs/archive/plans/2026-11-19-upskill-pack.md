@@ -421,8 +421,7 @@ pub fn build(registry_root: &Path, bundle: &str, source: &str, client: PackClien
 ```
 
 - CLI:
-  `Commands::Pack { bundle: String, source: String (--source, required),
-  out: PathBuf (--out, required), force: bool, claude: bool, copilot: bool }`,
+  `Commands::Pack { bundle: String, source: String (--source, required), out: PathBuf (--out, required), force: bool, claude: bool, copilot: bool }`,
   `display_order = 13`, described as an author command. In this task the Copilot
   client returns the error `pack for Copilot CLI is not implemented` from
   `build`, and `main.rs` selects only Claude when no flag is given; Task 5
@@ -440,9 +439,8 @@ pub fn build(registry_root: &Path, bundle: &str, source: &str, client: PackClien
       hand: `.claude-plugin/plugin.json`, `commands/init.md`, and
       `hooks/hooks.json` as a copy of `plugins/upskill-claude/hooks/hooks.json`.
       Produce `skills/**` and `agents/**` by running the released
-      `upskill add
-  <registry> demo --claude` in a temporary project and
-      copying `.claude/skills` and `.claude/agents`.
+      `upskill add <registry> demo --claude` in a temporary project and copying
+      `.claude/skills` and `.claude/agents`.
 
   `.claude-plugin/plugin.json` (two-space indent, final newline, this key order,
   `version` and `license` omitted when the bundle has none):
@@ -482,8 +480,8 @@ to the user:
 
 The last paragraph and the list are absent when the closure declares no plugin
 for the client and no MCP server. Plugins come first, then MCP servers, each
-sorted by name. A plugin whose descriptor has no `install_url` is
-`- plugin \`<name>\``.
+sorted by name. A plugin whose descriptor has no ``install_url`` is
+``- plugin \``<name>\``.
 
 - [ ] **Step 3: Write the failing acceptance tests** in `tests/cli_pack.rs`.
       Each test runs in a copy of the fixture registry as the current directory.
@@ -521,9 +519,7 @@ sorted by name. A plugin whose descriptor has no `install_url` is
 - [ ] **Step 5: Implement `plan_bundle_output`.** Call
       `resolve_bundle_closure(&label, registry_root, None, None, &[bundle])`
       with the label of the local path source, then
-      `install_from_local_path_selective(&si.root, Some(&si.items),
-  &ClientSelection::restrict(..client..), &PlanNames::default(),
-  Scope::Project)`
+      `install_from_local_path_selective(&si.root, Some(&si.items), &ClientSelection::restrict(..client..), &PlanNames::default(), Scope::Project)`
       for each source of the closure, as `prepare_install` does. Keep the
       `DependencyClosure` alive until the planned bytes are collected. An
       unknown bundle name returns the error
@@ -549,8 +545,7 @@ sorted by name. A plugin whose descriptor has no `install_url` is
       from the published crate. If they are not listed, add `plugins/` to the
       `include` list in `Cargo.toml`.
 - [ ] **Step 9:** Run `cargo test --test cli_pack`,
-      `cargo test --test
-  cli_mangen`, `just check`. Expected: PASS.
+      `cargo test --test cli_mangen`, `just check`. Expected: PASS.
 - [ ] **Step 10: Commit:**
       `feat(pack): build a bundle as a Claude Code plugin (#563)`.
 
@@ -565,13 +560,12 @@ sorted by name. A plugin whose descriptor has no `install_url` is
 
 - Consumes: everything of Task 4. No new public item.
 
-- [ ] **Step 1: Create the golden directory** `expected/demo-copilot/`:
-      `plugin.json` at the root (same content as the Claude manifest),
-      `hooks.json` at the root as a copy of
-      `plugins/upskill-copilot/hooks.json`, `commands/init.md` with the flag
-      `--copilot` and the list `- plugin \`cotool\``and`- MCP server
-      \`srv\``,`skills/**`and`agents/<name>.agent.md`copied from`.github/skills`and`.github/agents`of
-  an`upskill
+- [ ] **Step 1: Create the golden directory** ``expected/demo-copilot/``:
+      ``plugin.json`` at the root (same content as the Claude manifest),
+      ``hooks.json`` at the root as a copy of
+      ``plugins/upskill-copilot/hooks.json``, ``commands/init.md`` with the flag
+      ``--copilot`` and the list ``- plugin \``cotool\```and``- MCP server
+      \`srv\```,``skills/**``and``agents/<name>.agent.md``copied from``.github/skills``and``.github/agents``of an``upskill
       add <registry> demo --copilot` run.
 - [ ] **Step 2: Write the failing tests:**
 

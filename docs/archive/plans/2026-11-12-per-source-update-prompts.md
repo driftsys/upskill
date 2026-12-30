@@ -250,12 +250,12 @@ No behaviour change. Every existing test passes unchanged.
       that expected exit code 1 for an edited file with an unchanged source and
       no other change; list each rewritten test in the report.
 - [ ] **Step 6: Update the docs.** In `docs/book/commands.md` (the `update`
-      section, near line 205), `docs/specification/specification.md` (near line
-      160) and `skills/upskill-cli/SKILL.md` (the table row near line 62 and the
-      text near lines 177 and 206): state the three-condition rule of the spec
-      section "An edited file whose item did not change in the source" and its
-      known limit. Do not yet change the sentences about a terminal run; Task 7
-      owns them.
+      section, near line 205), `docs/specification/specification.md` (near
+      line 160) and `skills/upskill-cli/SKILL.md` (the table row near line 62
+      and the text near lines 177 and 206): state the three-condition rule of
+      the spec section "An edited file whose item did not change in the source"
+      and its known limit. Do not yet change the sentences about a terminal run;
+      Task 7 owns them.
 - [ ] **Step 7:** `just fmt`, `just verify`, commit
       `feat: keep an edited file of an unchanged item with a note on update`.
       Open PR 1 (body: the rule, the change of `--yes` behaviour that #489

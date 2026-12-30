@@ -176,8 +176,7 @@ Mirror `LockedPlugin` ([`src/lockfile.rs`](../../../src/lockfile.rs)):
   Status enum parallels `PluginInstallStatus`.
 - `upsert_mcp` / `remove_mcps_by_name`, sorted, like the plugin equivalents.
 - `upskill remove mcp <name>` runs the inverse CLI
-  (`claude mcp remove <name>
-  --scope <s>`, etc.).
+  (`claude mcp remove <name> --scope <s>`, etc.).
 - `doctor` reconciles: queries the client (`claude mcp list`, etc.) to detect a
   server present in the lockfile but absent from the client (parallel to
   `check_*_plugin_installed`), and warns on unset `requires-env` vars.

@@ -54,8 +54,7 @@ Require all of the following:
 
 The positive prompt is:
 
-`Invoke the skill named <skill-name> and follow its instruction. Do not use any
-other tools. Return only the required response.`
+`Invoke the skill named <skill-name> and follow its instruction. Do not use any other tools. Return only the required response.`
 
 It differs from the original only by using the bare native name. The private
 marker stays exclusively in the fixture content. A new unique fixture and native

@@ -714,8 +714,7 @@ fn stderr(out: &std::process::Output) -> String;
   `run_update` calls `run_update_check(names, global, project)` first when
   `check` is set: `report_scopes`, then `check_scopes` with a deadline of
   `Instant::now() + CHECK_TIME_LIMIT`
-  (`const CHECK_TIME_LIMIT: Duration =
-  Duration::from_secs(10)`), then
+  (`const CHECK_TIME_LIMIT: Duration = Duration::from_secs(10)`), then
   `print_check`. It prints no scope line of its own, because each block names
   its scope.
 

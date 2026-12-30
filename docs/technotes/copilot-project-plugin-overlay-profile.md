@@ -227,10 +227,8 @@ The next two paragraphs name APIs, files and classifiers that issue
 [#540](https://github.com/driftsys/upskill/issues/540) removed.
 
 The pure APIs are
-`plan_copilot_overlay_edit(baseline, current, plugin_key,
-action, mode) -> bytes`,
-`plan_copilot_overlay_phase(prefix, attempts, budget)
--> dict` and
+`plan_copilot_overlay_edit(baseline, current, plugin_key, action, mode) -> bytes`,
+`plan_copilot_overlay_phase(prefix, attempts, budget) -> dict` and
 `replay_copilot_overlay_plan(packet) -> dict`. File application, qualified
 roots/locks, native event/resource correlation, actual phase completion,
 managed-policy checks, persistent attempt accounting and native-effect recovery

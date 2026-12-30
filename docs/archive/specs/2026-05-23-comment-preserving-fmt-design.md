@@ -33,8 +33,7 @@ enforcing canonical key order.
 Derived from the Rust model struct field declarations:
 
 **Bundle**
-(`schema → name → description → license → items → requires →
-plugins → metadata → extras`):
+(`schema → name → description → license → items → requires → plugins → metadata → extras`):
 
 ```rust
 const BUNDLE_KEY_ORDER: &[&str] = &[
@@ -44,8 +43,7 @@ const BUNDLE_KEY_ORDER: &[&str] = &[
 ```
 
 **Skill**
-(`schema → name → description → audience → license →
-metadata → claude → copilot → opencode → extras`):
+(`schema → name → description → audience → license → metadata → claude → copilot → opencode → extras`):
 
 ```rust
 const SKILL_KEY_ORDER: &[&str] = &[
@@ -55,8 +53,7 @@ const SKILL_KEY_ORDER: &[&str] = &[
 ```
 
 **Rule**
-(`schema → name → description → audience → license → scope →
-metadata → claude → copilot → opencode → extras`):
+(`schema → name → description → audience → license → scope → metadata → claude → copilot → opencode → extras`):
 
 ```rust
 const RULE_KEY_ORDER: &[&str] = &[
@@ -66,9 +63,7 @@ const RULE_KEY_ORDER: &[&str] = &[
 ```
 
 **Agent**
-(`schema → name → description → audience → license → mode →
-model → tools → preload-skills → metadata → claude → copilot →
-opencode → extras`):
+(`schema → name → description → audience → license → mode → model → tools → preload-skills → metadata → claude → copilot → opencode → extras`):
 
 ```rust
 const AGENT_KEY_ORDER: &[&str] = &[

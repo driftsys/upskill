@@ -572,10 +572,8 @@ state persistence and activation remain pending.
 #### Public interface and examples
 
 `files::permissions::select_file_mode` accepts
-`DestinationMode::{Absent,
-Present(Option<u32>)}`,
-`PermissionSource::{Generated, Resource { captured_mode:
-Option<u32> }}` and
+`DestinationMode::{Absent, Present(Option<u32>)}`,
+`PermissionSource::{Generated, Resource { captured_mode: Option<u32> }}` and
 `ResourceExecutionPolicy::{Disabled, OwnerExecutable}` and returns
 `anyhow::Result<u32>`. All three enums derive `Debug`, `Clone`, `Copy`,
 `PartialEq` and `Eq`. The API has no serialized representation or effect

@@ -86,9 +86,8 @@ error[name-collision]: bundle 'foo' collides with skill 'foo'
 
 ### pipeline.rs
 
-- Add `find_bundle_by_name(source_dir: &Path, name: &str) ->
-  Option<PathBuf>`
-  — walks the source tree for `<name>.bundle.yaml`.
+- Add `find_bundle_by_name(source_dir: &Path, name: &str) -> Option<PathBuf>` —
+  walks the source tree for `<name>.bundle.yaml`.
 - In `install_with_lockfile`, when positional `items` are provided: after
   cloning, for each name check both item existence and bundle existence.
   Dispatch accordingly or error on ambiguity.

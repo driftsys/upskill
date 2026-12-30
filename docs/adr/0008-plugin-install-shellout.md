@@ -306,8 +306,7 @@ once per source of the run.
 
 ### Lockfile records the resolved triple
 
-Each plugin install records `(client, marketplace, plugin-name,
-scope)` (or the
+Each plugin install records `(client, marketplace, plugin-name, scope)` (or the
 client-equivalent identifier) in `.upskill-lock.json` so that `remove`, `update`
 and `doctor` can find the plugin again. `remove` applies the opencode config
 cleanup rules above. Claude Code, Copilot CLI and VS Code plugins stay
@@ -406,8 +405,7 @@ a coherent setup.
 
 **(d) Hard-fail when the target client's CLI is missing.** Rejected: too hostile
 to mixed-client teams. A user who runs
-`upskill add
-some-bundle --claude --vscode` (the client-selection flags
+`upskill add some-bundle --claude --vscode` (the client-selection flags
 specified in [ADR-0012](0012-consumer-client-filtering.md)) and is missing
 `code` would lose the entire install. Warn-skip lets the parts that can install
 proceed, and `doctor` reports the gap so it's not silently lost.

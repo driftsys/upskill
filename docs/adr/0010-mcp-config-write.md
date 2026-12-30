@@ -209,8 +209,7 @@ array (serde `default`).
 - **`upskill remove-mcp <name>`**: a dedicated top-level subcommand (not
   `upskill remove`). For targets with a native remove verb (Claude
   `claude mcp remove <name> --scope <scope>`, Copilot
-  `copilot mcp remove
-  <name>`) it is CLI-first, falling back to deleting the
+  `copilot mcp remove <name>`) it is CLI-first, falling back to deleting the
   entry from the target's config file when the CLI is absent; VS Code and
   opencode are config-file only. Drops every matching `LockedMcp` entry from the
   lockfile.

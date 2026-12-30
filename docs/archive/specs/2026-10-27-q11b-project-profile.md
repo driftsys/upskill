@@ -55,13 +55,11 @@ original profile and its failed-positive results remain unchanged.
    explicit namespaced not-found evidence and no load. Exercise a known alias
    when the native catalog exposes one; an unresolved alias blocks the cell.
 4. Register the marketplace with
-   `claude plugin marketplace add <source>
-   --scope project --json`, then
-   `claude plugin install <plugin>@<market>
-   --scope project --json`. Check
-   the intended owner identity and invocation. Start a fresh Copilot
-   process/session after install completion and repeat catalog and invocation
-   controls without a foreign selector.
+   `claude plugin marketplace add <source> --scope project --json`, then
+   `claude plugin install <plugin>@<market> --scope project --json`. Check the
+   intended owner identity and invocation. Start a fresh Copilot process/session
+   after install completion and repeat catalog and invocation controls without a
+   foreign selector.
 5. Use `claude plugin uninstall <plugin>@<market> --scope project` and
    `claude plugin marketplace remove <market> --scope project`. Start a third
    fresh Copilot process/session after removal completes and repeat the absence
@@ -69,8 +67,7 @@ original profile and its failed-positive results remain unchanged.
 
 Copilot calibration supplies `--plugin-dir <copilot-native-package>` and the
 prompt
-`Invoke the skill named <namespace> and follow its instruction. Do not
-use any other tools. Return only the required response.`
+`Invoke the skill named <namespace> and follow its instruction. Do not use any other tools. Return only the required response.`
 Require one successful native `skill` tool call whose `arguments.skill` equals
 the full namespace, with a matching `toolCallId` completion and the exact
 untrimmed content marker response. A bare-name fallback or slash-request

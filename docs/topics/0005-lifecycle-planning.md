@@ -1148,8 +1148,7 @@ The following integration examples pin the reporting contract:
   special-mode rejection alongside an independently failed source.
 
 Run
-`cargo test --test lifecycle_preflight --test lifecycle_orchestration
---test lifecycle_codex_orchestration --test lifecycle_commands`
+`cargo test --test lifecycle_preflight --test lifecycle_orchestration --test lifecycle_codex_orchestration --test lifecycle_commands`
 to exercise these examples and the existing capture/authority regressions.
 Process and special-mode fixtures require an environment that permits their OS
 operations.

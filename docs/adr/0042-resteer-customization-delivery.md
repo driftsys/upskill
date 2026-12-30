@@ -65,10 +65,9 @@ and installed through a command.
    confirmation prompt for files from earlier layouts.
 2. **Repeatable operations.** An install or update records its intended files as
    pending in the `pending` list of the item in the lockfile before it writes,
-   writes each file through a stage file `.upskill-stage-<16 hex
-   digits>` in
-   the destination directory and a rename, and then promotes the pending record
-   to `files`. A file that holds the bytes of a `files` or `pending` record is
+   writes each file through a stage file `.upskill-stage-<16 hex digits>` in the
+   destination directory and a rename, and then promotes the pending record to
+   `files`. A file that holds the bytes of a `files` or `pending` record is
    owned, so running the same command again after an interruption completes the
    operation without `--force`. `doctor` reports an item with a pending record
    as interrupted. There is no journal, no checkpoint model and no writer lock.
@@ -126,15 +125,14 @@ and installed through a command.
    recorded commit with `git ls-remote` for the recorded ref, skips a source
    pinned to a full commit hash, does not look for newer tags, compares the
    content hash of a local path source, and stops its lookups after 10 seconds.
-   `update
-   --notice` is built for a session-start hook: it prints one line
-   for each scope that has updates, prints a given set of updates once (for
-   Copilot CLI, see the decision of 2026-11-19 at the end of this paragraph),
-   contacts the sources at most once in 24 hours for each scope with a time
-   limit of 5 seconds, keeps its state in `notice.json` in the cache directory,
-   and exits with code 0 in every case after the arguments are parsed. upskill
-   does not apply updates without the user's command. The hook is delivered in a
-   plugin for each of Claude Code and Copilot CLI, both named `upskill`, which
+   `update --notice` is built for a session-start hook: it prints one line for
+   each scope that has updates, prints a given set of updates once (for Copilot
+   CLI, see the decision of 2026-11-19 at the end of this paragraph), contacts
+   the sources at most once in 24 hours for each scope with a time limit of 5
+   seconds, keeps its state in `notice.json` in the cache directory, and exits
+   with code 0 in every case after the arguments are parsed. upskill does not
+   apply updates without the user's command. The hook is delivered in a plugin
+   for each of Claude Code and Copilot CLI, both named `upskill`, which
    `upskill pack` writes from the bundle `upskill` and which
    `driftsys/metapowers` publishes; the source of the hook is the hook item
    `skills/upskill-setup/`

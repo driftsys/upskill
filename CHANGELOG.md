@@ -1614,8 +1614,7 @@ Following the `npx skills` reference model: the lockfile is the same shape
 clig.dev §Help findings:
 
 - **Bug-report URL** — top-level `upskill --help` now ends with a
-  `DOCUMENTATION:` and `REPORT
-  BUGS:` block via clap's `after_help`.
+  `DOCUMENTATION:` and `REPORT BUGS:` block via clap's `after_help`.
 - **Examples per subcommand** — every subcommand's `--help` now shows an
   `EXAMPLES:` section with 2–6 representative invocations. Covers
 
