@@ -88,9 +88,10 @@ separate change, together with the references to them.
   replace an item of another source.
 - `--as <alias>` does not fully solve such a conflict today. It changes the
   directory and the recorded name, but the generated `SKILL.md` keeps the
-  original `name`, and Copilot CLI 1.0.129 then lists only one of the two
-  skills. The generated `name` must follow the alias before the skills of the
-  bundle `upskill` are renamed.
+  original `name`, and Copilot CLI then lists only one of the two skills
+  (observed on 2026-12-30 with Copilot CLI 1.0.129 and upskill 0.10.2, in the
+  review of this record). The generated `name` must follow the alias before the
+  skills of the bundle `upskill` are renamed.
 - opencode receives content only through `add`, so its users see the name
   without a prefix.
 - A plugin holds the items of its whole `requires` closure. An item of a
