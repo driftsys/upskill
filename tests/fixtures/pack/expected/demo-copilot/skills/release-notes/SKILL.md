@@ -1,6 +1,7 @@
 ---
 name: release-notes
 description: Write the release notes of the current branch
+argument-hint: '[version]'
 disable-model-invocation: true
 ---
 

@@ -7,9 +7,9 @@
 ## Abstract
 
 This specification defines a portable, tool-agnostic format for authoring rules,
-skills, agents, commands, and hooks targeting AI coding assistants. It also
-defines a bundle manifest format for distributing curated sets of these items.
-The format is inspired by and compatible with the Agent Skills open standard
+skills, agents, and hooks targeting AI coding assistants. It also defines a
+bundle manifest format for distributing curated sets of these items. The format
+is inspired by and compatible with the Agent Skills open standard
 (agentskills.io) and extends it to cover always-on rules and agent definitions,
 which the open standard does not address.
 
@@ -20,9 +20,9 @@ body conventions, and conditional directives.
 
 ## Audience
 
-Authors of AI-assistance content (rules, skills, agents, commands, hooks)
-targeting multiple AI coding clients from a single source. Implementers of tools
-that consume this format to generate client-specific outputs. Maintainers of CI
+Authors of AI-assistance content (rules, skills, agents, hooks) targeting
+multiple AI coding clients from a single source. Implementers of tools that
+consume this format to generate client-specific outputs. Maintainers of CI
 pipelines that validate content against this specification.
 
 ## Conformance keywords
@@ -45,8 +45,8 @@ upskill generates no output for Codex.
 
 ## 1. Terminology
 
-**Item**: a rule, skill, agent, command, or hook. The five kinds share common
-fields and differ in semantic role and kind-specific fields.
+**Item**: a rule, skill, agent, or hook. The four kinds share common fields and
+differ in semantic role and kind-specific fields.
 
 **Rule**: always-on behavioral guidance, loaded into every session of compatible
 clients. Rules constrain behavior ("never do X", "always check Y").
@@ -58,9 +58,6 @@ follow these steps").
 **Agent**: a persona definition with its own system prompt and tool scope,
 invocable as a subagent or primary agent depending on the target client. Agents
 establish identity and role ("you are a security reviewer; when invoked, do X").
-
-**Command**: a procedure that the user calls by name. `upskill add` and
-`upskill update` do not install command items. Only `pack` renders a command.
 
 **Hook**: text for the model's context or a script, run on a client event.
 `upskill add` and `upskill update` do not install hook items. Only
@@ -107,8 +104,6 @@ determined by the entrypoint filename:
 │   └── SKILL.md
 ├── <name-c>/
 │   └── AGENT.md
-├── <name-command>/
-│   └── COMMAND.md
 ├── <name-hook>/
 │   └── HOOK.md
 └── <name-d>/                # optional co-location: multiple kinds in one item directory
@@ -119,22 +114,19 @@ determined by the entrypoint filename:
 Constraints:
 
 - An item directory MUST contain at least one entrypoint file (`RULE.md`,
-  `SKILL.md`, `AGENT.md`, `COMMAND.md`, or `HOOK.md`).
+  `SKILL.md`, `AGENT.md`, or `HOOK.md`).
 - An item directory MAY contain more than one entrypoint when the kinds
   represent a tightly-coupled set for one capability (for example, a skill
   paired with its enforcing rule, or an agent paired with a skill it preloads).
-  A `COMMAND.md` and a `SKILL.md` MUST NOT share a directory because both take
-  the directory name. Co-location is optional; solo-kind item directories are
-  the common case. Co-location expresses a _symmetric, inseparable_ unit; a
-  _directed_ "A needs B" relationship is expressed with `requires` (§3.7)
-  instead. See
+  Co-location is optional; solo-kind item directories are the common case.
+  Co-location expresses a _symmetric, inseparable_ unit; a _directed_ "A needs
+  B" relationship is expressed with `requires` (§3.7) instead. See
   [ADR-0009](https://github.com/driftsys/upskill/blob/main/docs/adr/0009-coupling-tiers-and-dependencies.md).
 - **Effective name and relaxed naming.** Each entrypoint resolves to an
   **effective name**:
   - A **skill** `name:` is optional. When present it MUST equal the directory
     name (the Agent Skills standard mandate). When absent, the skill's effective
     name is the directory name.
-  - A **command** MUST declare `name:`, and it MUST equal the directory name.
   - A **hook** `name:` is optional and MAY differ from the directory name. When
     absent, the effective name is the directory name.
   - A **rule** or **agent** `name:` comes from frontmatter and MAY differ from
@@ -150,9 +142,9 @@ Constraints:
 - The **effective name** MUST NOT start or end with a hyphen.
 - The **effective name** MUST be at most 64 characters.
 - Kind is determined by the entrypoint filename: `RULE.md` for a rule,
-  `SKILL.md` for a skill, `AGENT.md` for an agent, `COMMAND.md` for a command,
-  and `HOOK.md` for a hook. Implementations MUST NOT infer kind from any other
-  source (parent directory name, frontmatter field, etc.).
+  `SKILL.md` for a skill, `AGENT.md` for an agent, and `HOOK.md` for a hook.
+  Implementations MUST NOT infer kind from any other source (parent directory
+  name, frontmatter field, etc.).
 - `<item-root>` is the SSOT path within a **source registry** repository. SSOT
   items live only in source registries; consumer projects (where developers run
   `upskill add`) only ever hold generated, client-specific outputs and never
@@ -207,10 +199,10 @@ Bundles are flat YAML manifest files, not directories:
 ### 2.3 Client-specific bodies
 
 There are no per-client body files. Each item has one body: the body of its
-canonical entrypoint (`SKILL.md`, `RULE.md`, `AGENT.md`, `COMMAND.md` or
-`HOOK.md`). A file such as `SKILL.claude.md` or `RULE.copilot.md` has no special
-meaning; it is an ordinary supporting resource and is copied with the item's
-other resources (§2.4) for every client.
+canonical entrypoint (`SKILL.md`, `RULE.md`, `AGENT.md` or `HOOK.md`). A file
+such as `SKILL.claude.md` or `RULE.copilot.md` has no special meaning; it is an
+ordinary supporting resource and is copied with the item's other resources
+(§2.4) for every client.
 
 Authors express client differences in one of two ways:
 
@@ -296,22 +288,20 @@ Items MAY contain supporting files in their directory:
 
 ## 3. Frontmatter schema
 
-Item entrypoint files (`RULE.md`, `SKILL.md`, `AGENT.md`, `COMMAND.md`,
-`HOOK.md`) begin with YAML frontmatter delimited by `---` markers, followed by a
-blank line and then markdown body content. Bundle manifests (`*.bundle.yaml`,
-§2.2) are pure YAML: the file content is the YAML, with no `---` wrapping and no
-body.
+Item entrypoint files (`RULE.md`, `SKILL.md`, `AGENT.md`, `HOOK.md`) begin with
+YAML frontmatter delimited by `---` markers, followed by a blank line and then
+markdown body content. Bundle manifests (`*.bundle.yaml`, §2.2) are pure YAML:
+the file content is the YAML, with no `---` wrapping and no body.
 
 ### 3.1 Common fields (all kinds and bundles)
 
-Commands require `name` and accept only the fields listed in §3.9. They reject
-`audience` and `requires`. Hooks also reject these fields and accept only the
-fields listed in §3.10.
+Hooks reject `audience` and `requires`, and accept only the fields listed in
+§3.10.
 
 | Field         | Type     | Required | Description                                                                                                                                                                                                |
 | ------------- | -------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `schema`      | integer  | varies   | Protocol version of this specification. Current: `1`. Required for bundles; optional for items (an item without `schema` is read as `schema: 1`).                                                          |
-| `name`        | string   | varies   | Required for bundles and commands; see §2.1.                                                                                                                                                               |
+| `name`        | string   | varies   | Required for bundles; see §2.1.                                                                                                                                                                            |
 | `description` | string   | YES      | What this item does and when to use it. Max 1024 characters. Skill-specific guidance: see §3.3.                                                                                                            |
 | `license`     | string   | no       | SPDX identifier or custom (`proprietary`, `LicenseRef-*`).                                                                                                                                                 |
 | `audience`    | string[] | no       | Target families (`claude`, `copilot`, `codex`, `opencode`). When present, output is limited to listed families and supported selected surfaces. When absent, all supported selected families are targeted. |
@@ -337,14 +327,13 @@ Field semantics:
 
 - `schema`: implementations MUST reject files with `schema` greater than the
   highest version they support and SHOULD report a clear upgrade message. See §8
-  for evolution rules. An item (rule, skill, agent, command, or hook) without a
-  `schema` field is read as `schema: 1`, so a standard Agent Skills file with
-  only `name` and `description` is accepted. A bundle MUST declare `schema`.
+  for evolution rules. An item (rule, skill, agent, or hook) without a `schema`
+  field is read as `schema: 1`, so a standard Agent Skills file with only `name`
+  and `description` is accepted. A bundle MUST declare `schema`.
 - `name`: the effective name (§2.1) is used as the `/slash-command` name in
   clients that support it and as the identifier in bundle manifests. When `name`
   is omitted on a rule, skill, agent, or hook, the directory name is the
-  effective name; a rule, agent, or hook `name` MAY differ from its directory. A
-  command MUST declare `name`, equal to its directory name.
+  effective name; a rule, agent, or hook `name` MAY differ from its directory.
 - `description`: for skills, this is the activation hint — the model reads it
   during discovery and decides whether to load the full body. For rules and
   agents, it serves as documentation. Front-load the key use case. Convention:
@@ -490,8 +479,8 @@ Implementations map these fields to each client's agent definition format:
 ### 3.5 Client-specific passthrough blocks
 
 Items MAY include top-level blocks named after specific clients for fields that
-have no neutral equivalent. `COMMAND.md` and `HOOK.md` do not accept them: their
-frontmatter rejects unknown fields (§3.9, §3.10).
+have no neutral equivalent. `HOOK.md` does not accept them: its frontmatter
+rejects unknown fields (§3.10).
 
 ```yaml
 copilot:
@@ -577,23 +566,22 @@ metadata:
 An optional sibling `<bundle-root>/platform-baseline.bundle.md` MAY carry
 human-readable documentation; the parser ignores it (§2.2).
 
-| Field            | Type     | Required | Description                          |
-| ---------------- | -------- | -------- | ------------------------------------ |
-| `schema`         | integer  | YES      | Same as §3.1.                        |
-| `name`           | string   | YES      | Same as §3.1. Matches filename stem. |
-| `description`    | string   | YES      | Same as §3.1.                        |
-| `license`        | string   | no       | Same as §3.1.                        |
-| `items`          | map      | YES      | What this bundle provides.           |
-| `items.rules`    | string[] | no       | Rule names.                          |
-| `items.skills`   | string[] | no       | Skill names.                         |
-| `items.agents`   | string[] | no       | Agent names.                         |
-| `items.commands` | string[] | no       | Command names (§3.9).                |
-| `items.hooks`    | string[] | no       | Hook names (§3.10).                  |
-| `requires`       | array    | no       | Bundle dependencies. See below.      |
-| `plugins`        | map      | no       | Client-native plugins. See below.    |
-| `mcps`           | map      | no       | MCP server descriptors. See below.   |
-| `lsps`           | map      | no       | LSP server descriptors for `pack`.   |
-| `metadata`       | map      | no       | Same as §3.6.                        |
+| Field          | Type     | Required | Description                          |
+| -------------- | -------- | -------- | ------------------------------------ |
+| `schema`       | integer  | YES      | Same as §3.1.                        |
+| `name`         | string   | YES      | Same as §3.1. Matches filename stem. |
+| `description`  | string   | YES      | Same as §3.1.                        |
+| `license`      | string   | no       | Same as §3.1.                        |
+| `items`        | map      | YES      | What this bundle provides.           |
+| `items.rules`  | string[] | no       | Rule names.                          |
+| `items.skills` | string[] | no       | Skill names.                         |
+| `items.agents` | string[] | no       | Agent names.                         |
+| `items.hooks`  | string[] | no       | Hook names (§3.10).                  |
+| `requires`     | array    | no       | Bundle dependencies. See below.      |
+| `plugins`      | map      | no       | Client-native plugins. See below.    |
+| `mcps`         | map      | no       | MCP server descriptors. See below.   |
+| `lsps`         | map      | no       | LSP server descriptors for `pack`.   |
+| `metadata`     | map      | no       | Same as §3.6.                        |
 
 `requires` entries are maps. Each entry references another bundle by `name`,
 optionally pinned with a semver `version` constraint, and optionally located in
@@ -1019,9 +1007,9 @@ LSP server `<name>` is declared with different content by the bundles `<first>` 
 
 The plugin does not install the server binary. `upskill add` and
 `upskill update` do not configure LSP servers or record them in the lockfile.
-They report their count in the same stderr skip line as command and hook items,
-unless `--quiet` or a kind restriction applies. `upskill doctor` does not check
-LSP servers.
+They report their count in the same stderr skip line as hook items, unless
+`--quiet` or a kind restriction applies. `upskill doctor` does not check LSP
+servers.
 
 #### Item `requires` resolution
 
@@ -1066,14 +1054,13 @@ linter MAY report a `body-format` finding when a body is not canonical.
 emit keys in the following order (unlisted keys appear at the end in their
 original relative order):
 
-| Kind    | Key order                                                                                                                                                                       |
-| ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Rule    | `schema`, `name`, `description`, `audience`, `license`, `scope`, `metadata`, `requires`, `ignore`, `claude`, `copilot`, `opencode`, `extras`                                    |
-| Skill   | `schema`, `name`, `description`, `audience`, `license`, `tools`, `preload-skills`, `metadata`, `requires`, `ignore`, `claude`, `copilot`, `opencode`, `extras`                  |
-| Agent   | `schema`, `name`, `description`, `audience`, `license`, `mode`, `model`, `tools`, `preload-skills`, `metadata`, `requires`, `ignore`, `claude`, `copilot`, `opencode`, `extras` |
-| Command | `schema`, `name`, `description`, `argument-hint`, `license`, `metadata`, `ignore`                                                                                               |
-| Hook    | `schema`, `name`, `description`, `events`, `license`, `metadata`, `ignore`                                                                                                      |
-| Bundle  | `schema`, `name`, `description`, `license`, `items`, `requires`, `plugins`, `mcps`, `lsps`, `metadata`, `extras`                                                                |
+| Kind   | Key order                                                                                                                                                                       |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Rule   | `schema`, `name`, `description`, `audience`, `license`, `scope`, `metadata`, `requires`, `ignore`, `claude`, `copilot`, `opencode`, `extras`                                    |
+| Skill  | `schema`, `name`, `description`, `audience`, `license`, `tools`, `preload-skills`, `metadata`, `requires`, `ignore`, `claude`, `copilot`, `opencode`, `extras`                  |
+| Agent  | `schema`, `name`, `description`, `audience`, `license`, `mode`, `model`, `tools`, `preload-skills`, `metadata`, `requires`, `ignore`, `claude`, `copilot`, `opencode`, `extras` |
+| Hook   | `schema`, `name`, `description`, `events`, `license`, `metadata`, `ignore`                                                                                                      |
+| Bundle | `schema`, `name`, `description`, `license`, `items`, `requires`, `plugins`, `mcps`, `lsps`, `metadata`, `extras`                                                                |
 
 **Comment preservation.** Canonicalisation:
 
@@ -1093,37 +1080,39 @@ resulting data structures.
 **Idempotency.** Running canonicalisation twice on the same input MUST produce
 identical output.
 
-### 3.9 Command-specific fields
+<a id="39-command-specific-fields"></a>
+
+### 3.9 Skills that a user calls by name
+
+There is no separate item kind for a command. A command is a skill
+([AD-0051](https://github.com/driftsys/upskill/blob/main/docs/adr/0051-commands-are-skills.md)):
 
 ```markdown
 ---
 name: release-notes
-description: Write the release notes of the current branch
+description: Use when writing the release notes of the current branch
 argument-hint: "[version]"
 ---
 
 Write the release notes for version $ARGUMENTS.
 ```
 
-| Field           | Type   | Required | Description                                   |
-| --------------- | ------ | -------- | --------------------------------------------- |
-| `name`          | string | YES      | Must equal the directory name (§2.1).         |
-| `description`   | string | YES      | What the command does when the user calls it. |
-| `argument-hint` | string | no       | Hint for the arguments the user gives.        |
+By default both the user and the model can call a skill. The `description` tells
+the model when to use it. These optional fields of the skill frontmatter apply
+to a call by name, and implementations pass them through unchanged (§3.3):
 
-Commands also accept the common fields `schema`, `license`, `metadata`, and
-`ignore`. Any other field is an error, including `audience`, `requires`,
-`allowed-tools`, and client-specific passthrough blocks. `$ARGUMENTS` in the
-body stands for the text that the user gives.
+| Field                      | Type    | Description                                 |
+| -------------------------- | ------- | ------------------------------------------- |
+| `argument-hint`            | string  | Hint for the arguments that the user gives. |
+| `disable-model-invocation` | boolean | `true`: only the user can start the skill.  |
 
-Only `upskill pack` renders command items. For Claude Code, it writes
-`skills/<name>/SKILL.md` with frontmatter keys `name`, `description`, optional
-`argument-hint`, and `disable-model-invocation: true`, in that order. For
-Copilot CLI, it writes the same path with `name`, `description`, and
-`disable-model-invocation: true`, omitting `argument-hint`. Both outputs copy
-resources beside `SKILL.md`, honour `ignore`, and process client directives in
-the body. The user calls a command as `/<plugin>:<name>`. Commands have no
-opencode output.
+Set `disable-model-invocation: true` only for a skill that the model should not
+start, for example one that publishes or deletes something. It is not verified
+that opencode obeys this field.
+
+`$ARGUMENTS` in the body stands for the text that the user gives (§5.5). It is
+not verified that GitHub Copilot and opencode replace it in a skill that
+`upskill add` installed.
 
 ### 3.10 Hook-specific fields
 
@@ -1362,7 +1351,7 @@ every client, wrap it in a matching-client directive block (§6). Items that
 target only one client end-to-end MAY instead be marked single-client via
 `audience` (§3.1).
 
-The exception is the body of a command (§3.9): it MAY hold `$ARGUMENTS`, and the
+The exception is the body of a skill (§3.9): it MAY hold `$ARGUMENTS`, and the
 renderer keeps `$ARGUMENTS` unchanged in every output.
 
 ---
@@ -1458,11 +1447,11 @@ state how far the output for each client and kind is verified.
 
 This section describes the expected output per client: which files an
 implementation writes for each item kind, and how SSOT frontmatter maps onto
-each client's frontmatter shape. Command items and hook items have no `add`
-output and no subsection here; `pack` writes them as described in §3.9 and
-§3.10. This section, §7, is informational; client conventions may change
-independently of this specification. Implementations SHOULD verify output
-against actual client behavior.
+each client's frontmatter shape. Hook items have no `add` output and no
+subsection here; `pack` writes them as described in §3.10. This section, §7, is
+informational; client conventions may change independently of this
+specification. Implementations SHOULD verify output against actual client
+behavior.
 
 This section is deliberately scoped to "what file and frontmatter each client
 reads". Adjacent behavior — bridging files, IDE configuration mutation,
@@ -1569,9 +1558,9 @@ Current version: **1**.
 - MUST accept `schema` values from `1` through the highest supported version,
   inclusive. `schema: 0` is invalid and MUST be rejected. The current upskill
   implementation accepts only `schema: 1`.
-- MUST read an item (rule, skill, agent, command, or hook) without a `schema`
-  field as `schema: 1`. Bundle discovery skips a bundle file without `schema`;
-  an explicit-path load or lint of that file fails with a parse error (§2.2).
+- MUST read an item (rule, skill, agent, or hook) without a `schema` field as
+  `schema: 1`. Bundle discovery skips a bundle file without `schema`; an
+  explicit-path load or lint of that file fails with a parse error (§2.2).
 - When processing older schema versions, MUST NOT silently apply newer defaults
   that would change the file's meaning.
 
@@ -1581,7 +1570,7 @@ Current version: **1**.
   within the same schema version. Implementations MUST ignore unknown fields
   they don't support. There are two exceptions: an entry of the bundle `lsps`
   map rejects unknown fields (see the `lsps` map in §3.7), and so does the
-  frontmatter of a `COMMAND.md` (§3.9) and of a `HOOK.md` (§3.10).
+  frontmatter of a `HOOK.md` (§3.10).
 - BREAKING changes (removed fields, renamed fields, changed semantics of
   existing fields, new required fields) MUST increment the schema version.
 - Each published schema version MUST have a stable reference document with a
@@ -1595,8 +1584,8 @@ An implementation is conformant with this specification if:
 
 1. It correctly parses all frontmatter fields defined in §3, accepting unknown
    fields within `metadata` and client passthrough blocks without error. The
-   exceptions are `COMMAND.md` and `HOOK.md`, whose frontmatter rejects unknown
-   fields and accepts no client passthrough blocks (§3.9, §3.10).
+   exception is `HOOK.md`, whose frontmatter rejects unknown fields and accepts
+   no client passthrough blocks (§3.10).
 2. It validates `name` against §2.1 constraints and rejects non-conforming names
    with a clear error.
 3. It rejects files with unsupported `schema` versions per §8.

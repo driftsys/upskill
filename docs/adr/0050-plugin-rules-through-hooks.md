@@ -242,7 +242,7 @@ accepted text or were added:
   of its setup hook.
 - Decision 12: an output that holds only its manifest gets no `<bundle>-plugins`
   skill, so that "nothing to pack" (AD-0046, Decision 13) keeps its meaning. A
-  skill or command with that name in the same output is an error of `pack`.
+  skill with that name in the same output is an error of `pack`.
 - Added: the name of a rendered rule must contain only ASCII letters, digits,
   `-` and `_`, and must not start with a hyphen, because it is an unquoted word
   of the hook command. Another name is an error of `pack`.

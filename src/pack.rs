@@ -13,8 +13,8 @@ use crate::generate::Client;
 use crate::model::bundle::{
     ClaudePluginDescriptor, CopilotPluginDescriptor, LspEntry, McpTransport,
 };
-use crate::model::{Bundle, Command};
-use crate::pipeline::{CommandResource, plan_bundle_output};
+use crate::model::{Bundle, Skill};
+use crate::pipeline::plan_bundle_output;
 
 /// A client whose plugin directory can be built.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -260,53 +260,6 @@ fn lsp_json(bundles: &[Bundle], client: PackClient) -> Result<Option<Vec<u8>>> {
     Ok(Some(bytes))
 }
 
-fn check_command_names(bundles: &[Bundle]) -> Result<()> {
-    let mut commands = BTreeMap::new();
-    for bundle in bundles {
-        for name in &bundle.items.commands {
-            if let Some(first) = commands.insert(name, &bundle.name) {
-                if first != &bundle.name {
-                    bail!(
-                        "command `{name}` is named by both bundles `{first}` and `{}`",
-                        bundle.name
-                    );
-                }
-            }
-        }
-    }
-    for bundle in bundles {
-        for name in &bundle.items.skills {
-            if commands.contains_key(name) {
-                bail!(
-                    "command `{name}` and skill `{name}` have one name in the bundle closure; both would be written to skills/{name}/SKILL.md"
-                );
-            }
-        }
-    }
-    Ok(())
-}
-
-/// Paths `skills/<name>/SKILL.md` and `skills/<name>/<rel>`.
-fn command_files(
-    command: &Command,
-    body: &str,
-    resources: &[CommandResource],
-    client: Client,
-) -> Result<Vec<PackFile>> {
-    let dir = Path::new("skills").join(&command.name);
-    let mut files = vec![PackFile {
-        rel: dir.join("SKILL.md"),
-        bytes: crate::generate::render_command(command, body, client)?.into_bytes(),
-        mode: None,
-    }];
-    files.extend(resources.iter().map(|resource| PackFile {
-        rel: dir.join(&resource.rel),
-        bytes: resource.bytes.clone(),
-        mode: resource.mode,
-    }));
-    Ok(files)
-}
-
 /// The third-party plugins that `bundles` declare for `client`, in name order,
 /// each with its URL when the descriptor has one.
 fn third_party_plugins(bundles: &[Bundle], client: PackClient) -> BTreeMap<&str, Option<&str>> {
@@ -346,18 +299,6 @@ fn third_party_plugins(bundles: &[Bundle], client: PackClient) -> BTreeMap<&str,
     plugins
 }
 
-fn plugins_command(bundle: &str) -> Command {
-    Command {
-        schema: Default::default(),
-        name: format!("{bundle}-plugins"),
-        description: format!("List the third-party plugins that the {bundle} bundle needs"),
-        argument_hint: None,
-        license: None,
-        metadata: None,
-        ignore: vec![],
-    }
-}
-
 fn plugins_body(bundle: &str, plugins: &BTreeMap<&str, Option<&str>>) -> String {
     let mut text = format!(
         "The plugin `{bundle}` does not install the following plugins. Give this list to the user:\n\n"
@@ -380,7 +321,6 @@ pub fn build(registry_root: &Path, bundle: &str, client: PackClient) -> Result<P
         PackClient::Copilot => (Client::Copilot, "copilot", COPILOT_MANIFEST),
     };
     let output = plan_bundle_output(registry_root, bundle, generator)?;
-    check_command_names(&output.bundles)?;
     hooks::check_hook_names(&output.bundles)?;
     let hooks = hooks::read_pack_hooks(&output.hooks)?;
     let entry = output
@@ -418,15 +358,6 @@ pub fn build(registry_root: &Path, bundle: &str, client: PackClient) -> Result<P
             mode: None,
         });
     }
-    for declared in &output.commands {
-        let source = &declared.source;
-        files.extend(command_files(
-            &source.command,
-            &source.body,
-            &source.resources,
-            generator,
-        )?);
-    }
     let rules = rules::read_pack_rules(&output.rules, client)?;
     files.extend(rules::rule_files(&rules.rendered, client)?);
     files.extend(hooks::hook_files(&hooks, &rules.rendered, client)?);
@@ -434,18 +365,38 @@ pub fn build(registry_root: &Path, bundle: &str, client: PackClient) -> Result<P
     // plugins still has nothing to pack (#658).
     let plugins = third_party_plugins(&output.bundles, client);
     if !plugins.is_empty() && has_content(&files) {
-        let skill = command_files(
-            &plugins_command(bundle),
-            &plugins_body(bundle, &plugins),
-            &[],
-            generator,
-        )?;
-        if files.iter().any(|file| file.rel == skill[0].rel) {
+        let name = format!("{bundle}-plugins");
+        let item = Skill {
+            schema: Default::default(),
+            name: None,
+            description: format!("List the third-party plugins that the {bundle} bundle needs"),
+            audience: None,
+            license: None,
+            metadata: None,
+            requires: Default::default(),
+            ignore: vec![],
+            claude: None,
+            copilot: None,
+            opencode: None,
+            extra: BTreeMap::from([("disable-model-invocation".into(), true.into())]),
+        };
+        let skill = PackFile {
+            rel: Path::new("skills").join(&name).join("SKILL.md"),
+            bytes: crate::generate::render_skill(
+                &item,
+                &name,
+                &plugins_body(bundle, &plugins),
+                generator,
+            )?
+            .into_bytes(),
+            mode: None,
+        };
+        if files.iter().any(|file| file.rel == skill.rel) {
             bail!(
-                "a skill or command of the bundle closure has the name `{bundle}-plugins`: `pack` writes the list of third-party plugins to skills/{bundle}-plugins/SKILL.md"
+                "a skill of the bundle closure has the name `{bundle}-plugins`: `pack` writes the list of third-party plugins to skills/{bundle}-plugins/SKILL.md"
             );
         }
-        files.extend(skill);
+        files.push(skill);
     }
     Ok(PluginDir {
         dir_name: format!("{bundle}-{suffix}"),

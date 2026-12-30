@@ -36,7 +36,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::lint::{FileKind, discover, is_consumer_project};
-use crate::model::{Agent, Bundle, Command, EntryKind, Hook, Rule, Skill};
+use crate::model::{Agent, Bundle, EntryKind, Hook, Rule, Skill};
 use crate::parse::frontmatter;
 
 // ── Canonical key-order tables (mirror struct field declarations) ────
@@ -59,16 +59,6 @@ const HOOK_KEY_ORDER: &[&str] = &[
     "name",
     "description",
     "events",
-    "license",
-    "metadata",
-    "ignore",
-];
-
-const COMMAND_KEY_ORDER: &[&str] = &[
-    "schema",
-    "name",
-    "description",
-    "argument-hint",
     "license",
     "metadata",
     "ignore",
@@ -188,7 +178,7 @@ fn format_file(path: &Path) -> Result<bool> {
 /// Produce the canonical form of `raw` for the kind inferred from
 /// `path`'s filename. Pure function — no I/O, no mutation.
 ///
-/// Items (Skill/Rule/Agent/Command/Hook) are frontmatter+body — the frontmatter
+/// Items (Skill/Rule/Agent/Hook) are frontmatter+body — the frontmatter
 /// keys are reordered and the body is formatted by `canonical_body`. Bundles
 /// are pure YAML (§2.2, ADR-0007), so the file
 /// content is the canonical YAML verbatim, no `---` wrapping.
@@ -206,9 +196,6 @@ fn canonicalise(raw: &str, path: &Path) -> Result<String> {
         FileKind::Entry(EntryKind::Skill) => canonicalise_item::<Skill>(raw, path, SKILL_KEY_ORDER),
         FileKind::Entry(EntryKind::Rule) => canonicalise_item::<Rule>(raw, path, RULE_KEY_ORDER),
         FileKind::Entry(EntryKind::Agent) => canonicalise_item::<Agent>(raw, path, AGENT_KEY_ORDER),
-        FileKind::Entry(EntryKind::Command) => {
-            canonicalise_item::<Command>(raw, path, COMMAND_KEY_ORDER)
-        }
         FileKind::Entry(EntryKind::Hook) => canonicalise_item::<Hook>(raw, path, HOOK_KEY_ORDER),
     }
 }
@@ -780,24 +767,6 @@ mod tests {
         let mode = yaml.find("mode:").unwrap();
         let metadata = yaml.find("metadata:").unwrap();
         assert!(mode < metadata, "agent key order not used:\n{yaml}");
-    }
-
-    #[test]
-    fn canonicalise_formats_a_command_body() {
-        let raw = concat!(
-            "---\n",
-            "schema: 1\n",
-            "name: standup\n",
-            "description: Write the notes.\n",
-            "---\n",
-            "\n",
-            "* one\n",
-        );
-        let out = canonicalise(raw, Path::new("standup/COMMAND.md")).unwrap();
-        assert!(
-            out.ends_with("---\n\n- one\n"),
-            "command body not formatted canonically:\n{out}"
-        );
     }
 
     #[test]

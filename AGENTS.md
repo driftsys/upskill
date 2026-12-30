@@ -69,7 +69,7 @@ src/
 ├── lib.rs               Module declarations and re-exports
 │
 ├── model/               SSOT data model:
-│                        Rule, Skill, Agent, Command, Hook, Bundle + common
+│                        Rule, Skill, Agent, Hook, Bundle + common
 │                        + `entry.rs`: the list of entry files and the
 │                        file-name-to-kind function
 ├── parse/               SSOT parsing: YAML frontmatter + bundle loader/discovery

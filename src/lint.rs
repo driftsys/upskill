@@ -17,13 +17,12 @@
 //! | `fence-lang`      | warning  | §5.2               |
 //! | `body-format`     | warning  | §3.8 (dprint canonical body) |
 //! | `directive`       | error    | §6.3 (any imbalance, unknown client, nesting) |
-//! | `command-with-skill` | error | §2.1 |
 //! | `hook-event`      | error    | §3.10              |
 //! | `hook-text`       | error    | §3.10              |
 //! | `hook-heading`    | error    | §3.10              |
 //! | `hook-run`        | error    | §3.10              |
 //! | `hook-name`       | error    | §3.10              |
-//! | `name-collision`  | error    | cross-file (bundle vs item name; command and hook items excluded) |
+//! | `name-collision`  | error    | cross-file (bundle vs item name; hook items excluded) |
 //! | `bundle-item`     | error    | §3.7, cross-file (bundle item name that resolves to no item) |
 //!
 //! Discovery: a path argument is either a file (lint that file) or a
@@ -38,7 +37,7 @@ use std::path::{Path, PathBuf};
 
 use crate::generate::Client;
 use crate::generate::directives;
-use crate::model::{Agent, Command, ENTRY_FILES, EntryKind, Hook, Rule, Skill};
+use crate::model::{Agent, ENTRY_FILES, EntryKind, Hook, Rule, Skill};
 use crate::parse::frontmatter;
 use crate::pipeline::{ItemKind, normalize_lexically};
 
@@ -192,7 +191,7 @@ impl FileKind {
 /// `crate::fmt`.
 ///
 /// When `root` is itself an item directory (directly contains
-/// `RULE.md`/`SKILL.md`/`AGENT.md`/`COMMAND.md`/`HOOK.md`), those files are
+/// `RULE.md`/`SKILL.md`/`AGENT.md`/`HOOK.md`), those files are
 /// collected directly — fixing the silent false-pass described in issue #159.
 pub(crate) fn discover(root: &Path) -> Result<Vec<PathBuf>> {
     let mut out = Vec::new();
@@ -223,7 +222,7 @@ pub(crate) fn discover(root: &Path) -> Result<Vec<PathBuf>> {
 }
 
 /// Collect entrypoint files (`RULE.md`, `SKILL.md`, `AGENT.md`,
-/// `COMMAND.md`, `HOOK.md`) that exist directly inside `dir`. This also handles
+/// `HOOK.md`) that exist directly inside `dir`. This also handles
 /// an item directory passed as the root.
 fn discover_self_entrypoints(dir: &Path, out: &mut Vec<PathBuf>) {
     for entrypoint in ENTRY_FILES {
@@ -242,7 +241,7 @@ fn item_dirs(root: &Path) -> Result<Vec<(String, PathBuf)>> {
     crate::pipeline::iter_item_dirs(root)
 }
 
-/// Collect every `RULE.md`, `SKILL.md`, `AGENT.md`, `COMMAND.md`, and
+/// Collect every `RULE.md`, `SKILL.md`, `AGENT.md`, and
 /// `HOOK.md` of the directories of [`item_dirs`]. A single item directory
 /// may contribute more than one entrypoint when it holds multiple co-located
 /// kinds.
@@ -259,19 +258,6 @@ fn check_file(file: &Path, out: &mut Vec<Finding>) -> Result<()> {
     let raw = fs::read_to_string(file).with_context(|| format!("read {}", file.display()))?;
     let kind = FileKind::from_path(file)
         .ok_or_else(|| anyhow!("{}: unknown entrypoint filename", file.display()))?;
-
-    if kind == FileKind::Entry(EntryKind::Command) && file.with_file_name("SKILL.md").is_file() {
-        let dir = item_dir_name(file).unwrap_or_default();
-        out.push(Finding {
-            rule_id: "command-with-skill",
-            severity: Severity::Error,
-            path: file.to_path_buf(),
-            line: None,
-            message: format!(
-                "a COMMAND.md and a SKILL.md cannot share the directory `{dir}`: both take its name"
-            ),
-        });
-    }
 
     let body = match parse_kind(&raw, kind) {
         Ok((parsed_name, body)) => {
@@ -346,10 +332,6 @@ fn parse_kind(raw: &str, kind: FileKind) -> Result<(Option<String>, &str)> {
             let (item, body) = frontmatter::parse::<Agent>(raw)?;
             Ok((item.name, body))
         }
-        FileKind::Entry(EntryKind::Command) => {
-            let (item, body) = frontmatter::parse::<Command>(raw)?;
-            Ok((Some(item.name), body))
-        }
         FileKind::Entry(EntryKind::Hook) => {
             let (item, body) = frontmatter::parse::<Hook>(raw)?;
             Ok((item.name, body))
@@ -370,7 +352,7 @@ fn parse_kind(raw: &str, kind: FileKind) -> Result<(Option<String>, &str)> {
 /// Name of the directory that holds an entrypoint file. The path is made
 /// absolute and then normalized lexically (`.` removed, `..` resolved against
 /// the previous component), because the parent of a bare relative path such
-/// as `COMMAND.md` or `..` has no usable file name. Neither step reads the
+/// as `SKILL.md` or `..` has no usable file name. Neither step reads the
 /// disk or follows symbolic links, so a symlinked item directory is compared
 /// by the name it has in the path as written.
 fn item_dir_name(file: &Path) -> Option<String> {
@@ -385,7 +367,6 @@ fn item_dir_name(file: &Path) -> Option<String> {
 /// - Skill: the Agent Skills standard mandates `name == dir`. When a
 ///   `name` is present it MUST equal the directory; when absent the
 ///   directory name is used and there is nothing to check.
-/// - Command: `name` is required and MUST equal the directory name.
 /// - Rule / Agent / Hook: identity is layout-independent — the frontmatter
 ///   `name` may diverge from the folder, so no check is performed.
 fn check_name_matches_dir(file: &Path, name: Option<&str>, kind: FileKind, out: &mut Vec<Finding>) {
@@ -413,7 +394,7 @@ fn check_name_matches_dir(file: &Path, name: Option<&str>, kind: FileKind, out: 
                 });
             }
         }
-        FileKind::Entry(EntryKind::Skill | EntryKind::Command) => {
+        FileKind::Entry(EntryKind::Skill) => {
             let Some(name) = name else {
                 return;
             };
@@ -426,14 +407,9 @@ fn check_name_matches_dir(file: &Path, name: Option<&str>, kind: FileKind, out: 
                     severity: Severity::Error,
                     path: file.to_path_buf(),
                     line: None,
-                    message: match kind {
-                        FileKind::Entry(EntryKind::Command) => format!(
-                            "command `name: {name}` must equal directory `{dir}`"
-                        ),
-                        _ => format!(
-                            "skill `name: {name}` must equal directory `{dir}` (Agent Skills standard)"
-                        ),
-                    },
+                    message: format!(
+                        "skill `name: {name}` must equal directory `{dir}` (Agent Skills standard)"
+                    ),
                 });
             }
         }

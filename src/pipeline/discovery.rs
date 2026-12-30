@@ -61,7 +61,7 @@ fn name_from_content_strict(raw: &str, folder: &str) -> Result<String> {
 }
 
 /// Returns true when the directory contains at least one SSOT entrypoint
-/// file (`RULE.md`, `SKILL.md`, `AGENT.md`, `COMMAND.md`, or `HOOK.md`).
+/// file (`RULE.md`, `SKILL.md`, `AGENT.md`, or `HOOK.md`).
 pub(super) fn is_item_dir(path: &Path) -> bool {
     ENTRY_FILES.iter().any(|entry| path.join(entry).is_file())
 }
@@ -107,18 +107,8 @@ pub(super) fn refuse_item_dir_source(
         ItemDirSource::Local { .. } => source.display().to_string(),
         ItemDirSource::Git(git) => git.typed.clone(),
     };
-    if source.join("COMMAND.md").is_file()
-        && !["RULE.md", "SKILL.md", "AGENT.md"]
-            .iter()
-            .any(|entry| source.join(entry).is_file())
-    {
-        anyhow::bail!(
-            "source {shown} is a command item directory (it holds COMMAND.md); \
-             `upskill add` does not install command items. Use `upskill pack` to build a plugin that holds it"
-        );
-    }
     if source.join("HOOK.md").is_file()
-        && !["RULE.md", "SKILL.md", "AGENT.md", "COMMAND.md"]
+        && !["RULE.md", "SKILL.md", "AGENT.md"]
             .iter()
             .any(|entry| source.join(entry).is_file())
     {
@@ -554,7 +544,7 @@ fn scan_items(source: &Path, strict: bool) -> Result<Vec<(ItemKind, String)>> {
 /// Walk up from `bundle_path`'s parent until a directory is found that
 /// looks like an SSOT root — a directory whose direct children include
 /// at least one item directory (containing `RULE.md`, `SKILL.md`, `AGENT.md`,
-/// `COMMAND.md`, or `HOOK.md`) or another bundle file. Falls back to the bundle's
+/// or `HOOK.md`) or another bundle file. Falls back to the bundle's
 /// parent directory if no such ancestor exists, so a flat layout
 /// (bundle and items in the same dir) still works. The walk fails, instead
 /// of continuing, when a directory on it holds a kind directory that cannot
@@ -748,7 +738,7 @@ fn walk_item_dirs(kind_root: &Path, strict: bool) -> Result<Vec<(String, PathBuf
 /// The names that `items` lists and that no item directory under `root`
 /// provides, as `(kind, name)` pairs in list order (issue #642). Item
 /// directories are found with [`iter_item_dirs`], the walk of the install and
-/// of `pack`. A skill or command is named by its folder; a rule, agent or hook
+/// of `pack`. A skill is named by its folder; a rule, agent or hook
 /// by its frontmatter `name` when present, else by its folder.
 pub(crate) fn unresolved_bundle_items(
     root: &Path,
@@ -761,7 +751,6 @@ pub(crate) fn unresolved_bundle_items(
             ("RULE.md", "rule", false),
             ("SKILL.md", "skill", true),
             ("AGENT.md", "agent", false),
-            ("COMMAND.md", "command", true),
             ("HOOK.md", "hook", false),
         ] {
             let entry = dir.join(file);
@@ -781,7 +770,6 @@ pub(crate) fn unresolved_bundle_items(
         ("rule", &items.rules),
         ("skill", &items.skills),
         ("agent", &items.agents),
-        ("command", &items.commands),
         ("hook", &items.hooks),
     ] {
         for name in names {
@@ -791,14 +779,6 @@ pub(crate) fn unresolved_bundle_items(
         }
     }
     Ok(out)
-}
-
-/// The first item directory named `name` that holds a `COMMAND.md`.
-pub(super) fn find_command_dir(root: &Path, name: &str) -> Result<Option<PathBuf>> {
-    Ok(iter_item_dirs(root)?
-        .into_iter()
-        .find(|(folder, dir)| folder == name && dir.join("COMMAND.md").is_file())
-        .map(|(_, dir)| dir))
 }
 
 /// The first item directory whose effective hook name is `name` and that
@@ -814,7 +794,7 @@ pub(super) fn find_hook_dir(root: &Path, name: &str) -> Result<Option<PathBuf>> 
 }
 
 /// Relative paths (from `dir`) of every file under an item directory that
-/// is not an entrypoint (`SKILL.md`, `RULE.md`, `AGENT.md`, `COMMAND.md`, or
+/// is not an entrypoint (`SKILL.md`, `RULE.md`, `AGENT.md`, or
 /// `HOOK.md`). A file such as `SKILL.claude.md` is an ordinary resource
 /// (format-spec §2.3).
 /// Recursive; sub-directory structure is preserved in the returned relative paths.
@@ -869,7 +849,7 @@ fn walk_files_into(dir: &Path, out: &mut Vec<PathBuf>) {
 }
 
 /// True when `fname` is one of the entrypoint file names
-/// (`SKILL.md`, `RULE.md`, `AGENT.md`, `COMMAND.md`, `HOOK.md`).
+/// (`SKILL.md`, `RULE.md`, `AGENT.md`, `HOOK.md`).
 fn is_entrypoint(fname: &str) -> bool {
     ENTRY_FILES.contains(&fname)
 }
@@ -948,54 +928,19 @@ mod tests {
     fn iter_item_resources_excludes_hook_md() {
         let tmp = tempfile::tempdir().unwrap();
         fs::create_dir_all(tmp.path().join("nested")).unwrap();
-        for name in ["HOOK.md", "SKILL.md", "template.md", "nested/HOOK.md"] {
+        for name in [
+            "HOOK.md",
+            "SKILL.md",
+            "RULE.md",
+            "template.md",
+            "nested/HOOK.md",
+        ] {
             fs::write(tmp.path().join(name), "Content").unwrap();
         }
         assert_eq!(
             iter_item_resources(tmp.path()),
             vec![
                 PathBuf::from("nested/HOOK.md"),
-                PathBuf::from("template.md")
-            ]
-        );
-    }
-
-    #[test]
-    fn find_command_dir_finds_flat_and_category_layouts() {
-        let tmp = tempfile::tempdir().unwrap();
-        for rel in ["flat", "category/nested"] {
-            let dir = tmp.path().join(rel);
-            fs::create_dir_all(&dir).unwrap();
-            fs::write(dir.join("COMMAND.md"), "Command").unwrap();
-            let name = dir.file_name().unwrap().to_str().unwrap();
-            assert_eq!(find_command_dir(tmp.path(), name).unwrap(), Some(dir));
-        }
-        let skill = tmp.path().join("skill");
-        fs::create_dir_all(&skill).unwrap();
-        fs::write(skill.join("SKILL.md"), "Skill").unwrap();
-        assert_eq!(find_command_dir(tmp.path(), "skill").unwrap(), None);
-        assert_eq!(find_command_dir(tmp.path(), "missing").unwrap(), None);
-    }
-
-    #[test]
-    fn is_item_dir_is_true_for_a_command_only_directory() {
-        let tmp = tempfile::tempdir().unwrap();
-        assert!(!is_item_dir(tmp.path()));
-        fs::write(tmp.path().join("COMMAND.md"), "Command").unwrap();
-        assert!(is_item_dir(tmp.path()));
-    }
-
-    #[test]
-    fn iter_item_resources_excludes_command_md() {
-        let tmp = tempfile::tempdir().unwrap();
-        fs::create_dir_all(tmp.path().join("nested")).unwrap();
-        for name in ["COMMAND.md", "RULE.md", "template.md", "nested/COMMAND.md"] {
-            fs::write(tmp.path().join(name), "Content").unwrap();
-        }
-        assert_eq!(
-            iter_item_resources(tmp.path()),
-            vec![
-                PathBuf::from("nested/COMMAND.md"),
                 PathBuf::from("template.md")
             ]
         );

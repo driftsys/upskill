@@ -797,7 +797,7 @@ fn pack_refuses_a_bundle_with_an_invalid_lsp_entry() {
     assert!(!f.out.exists());
 }
 
-fn command_frontmatter(path: &Path) -> (serde_yaml_ng::Mapping, String) {
+fn skill_frontmatter(path: &Path) -> (serde_yaml_ng::Mapping, String) {
     let text = fs::read_to_string(path).unwrap();
     let (yaml, body) = upskill::parse::frontmatter::split(&text).unwrap();
     (serde_yaml_ng::from_str(yaml).unwrap(), body.to_string())
@@ -811,17 +811,17 @@ fn write_bundle(f: &Fixture, name: &str, fields: &str) {
     .unwrap();
 }
 
-fn write_command(f: &Fixture, name: &str, fields: &str, body: &str) {
+fn write_test_skill(f: &Fixture, name: &str, fields: &str, body: &str) {
     let dir = f.registry.join("items").join(name);
     fs::create_dir_all(&dir).unwrap();
     fs::write(
-        dir.join("COMMAND.md"),
-        format!("---\nname: {name}\ndescription: Test command\n{fields}---\n\n{body}\n"),
+        dir.join("SKILL.md"),
+        format!("---\nname: {name}\ndescription: Test skill\n{fields}---\n\n{body}\n"),
     )
     .unwrap();
 }
 
-fn assert_command_error(f: &Fixture, bundle: &str, messages: &[&str]) {
+fn assert_pack_error(f: &Fixture, bundle: &str, messages: &[&str]) {
     for flags in [&[][..], &["--claude"][..], &["--copilot"][..]] {
         let mut command = f.command_for_clients(bundle);
         command.args(flags);
@@ -834,39 +834,19 @@ fn assert_command_error(f: &Fixture, bundle: &str, messages: &[&str]) {
 }
 
 #[test]
-fn pack_renders_a_command_as_a_user_only_skill_for_both_clients() {
+fn pack_renders_a_user_only_skill_for_both_clients() {
     let f = Fixture::new();
     f.command_for_clients("demo").assert().success();
-    for (client, keys) in [
-        (
-            "claude",
-            vec![
-                "name",
-                "description",
-                "argument-hint",
-                "disable-model-invocation",
-            ],
-        ),
-        (
-            "copilot",
-            vec!["name", "description", "disable-model-invocation"],
-        ),
-    ] {
+    for client in ["claude", "copilot"] {
         let dir = f.out.join(format!("demo-{client}/skills/release-notes"));
-        let (map, body) = command_frontmatter(&dir.join("SKILL.md"));
-        assert_eq!(
-            map.keys().map(|k| k.as_str().unwrap()).collect::<Vec<_>>(),
-            keys
-        );
+        let (map, body) = skill_frontmatter(&dir.join("SKILL.md"));
         assert_eq!(map["name"].as_str(), Some("release-notes"));
         assert_eq!(
             map["description"].as_str(),
             Some("Write the release notes of the current branch")
         );
         assert_eq!(map["disable-model-invocation"].as_bool(), Some(true));
-        if client == "claude" {
-            assert_eq!(map["argument-hint"].as_str(), Some("[version]"));
-        }
+        assert_eq!(map["argument-hint"].as_str(), Some("[version]"));
         assert!(body.contains("$ARGUMENTS"));
         assert_eq!(
             fs::read(dir.join("template.md")).unwrap(),
@@ -877,7 +857,7 @@ fn pack_renders_a_command_as_a_user_only_skill_for_both_clients() {
 
 #[cfg(unix)]
 #[test]
-fn pack_preserves_command_resource_permissions() {
+fn pack_preserves_skill_resource_permissions() {
     use std::os::unix::fs::PermissionsExt;
     let f = Fixture::new();
     fs::set_permissions(
@@ -899,92 +879,9 @@ fn pack_preserves_command_resource_permissions() {
 }
 
 #[test]
-fn pack_writes_no_commands_directory() {
-    let f = Fixture::new();
-    f.command_for_clients("demo").assert().success();
-    for client in ["claude", "copilot"] {
-        assert!(
-            tree(&f.out.join(format!("demo-{client}")))
-                .keys()
-                .all(|path| !path.starts_with("commands"))
-        );
-    }
-}
-
-#[test]
-fn pack_refuses_a_command_and_a_skill_with_one_name_in_the_closure() {
-    let f = Fixture::new();
-    write_command(&f, "beta", "", "Write notes.");
-    write_bundle(
-        &f,
-        "clash",
-        "requires: [{name: base}]\nitems:\n  commands: [beta]",
-    );
-    assert_command_error(
-        &f,
-        "clash",
-        &[
-            "command `beta` and skill `beta` have one name in the bundle closure; both would be written to skills/beta/SKILL.md",
-        ],
-    );
-}
-
-#[test]
-fn pack_refuses_one_command_named_by_two_bundles() {
-    let f = Fixture::new();
-    write_bundle(
-        &f,
-        "dup",
-        "requires: [{name: base}]\nitems:\n  commands: [release-notes]",
-    );
-    assert_command_error(
-        &f,
-        "dup",
-        &["command `release-notes` is named by both bundles `base` and `dup`"],
-    );
-}
-
-#[test]
-fn pack_refuses_a_listed_command_without_a_command_md() {
-    let f = Fixture::new();
-    write_bundle(&f, "missing", "items:\n  commands: [missing]");
-    assert_command_error(
-        &f,
-        "missing",
-        &[
-            "bundle `missing` lists items that no item directory",
-            "provides: command `missing`",
-        ],
-    );
-}
-
-#[test]
-fn pack_refuses_a_command_whose_name_differs_from_its_directory() {
-    let f = Fixture::new();
-    write_command(&f, "misnamed", "", "Write notes.");
-    let path = f.registry.join("items/misnamed/COMMAND.md");
-    fs::write(
-        &path,
-        fs::read_to_string(&path)
-            .unwrap()
-            .replace("name: misnamed", "name: other"),
-    )
-    .unwrap();
-    write_bundle(&f, "misnamed", "items:\n  commands: [misnamed]");
-    assert_command_error(
-        &f,
-        "misnamed",
-        &[
-            "command `misnamed` of bundle `misnamed`",
-            "`name: other` must equal the directory name `misnamed`",
-        ],
-    );
-}
-
-#[test]
 fn pack_copies_neither_a_co_located_rule_nor_an_ignored_file() {
     let f = Fixture::new();
-    write_command(&f, "notes", "ignore: [draft.md]\n", "Write notes.");
+    write_test_skill(&f, "notes", "ignore: [draft.md]\n", "Write notes.");
     let dir = f.registry.join("items/notes");
     fs::write(
         dir.join("RULE.md"),
@@ -993,7 +890,7 @@ fn pack_copies_neither_a_co_located_rule_nor_an_ignored_file() {
     .unwrap();
     fs::write(dir.join("draft.md"), "Draft.").unwrap();
     fs::write(dir.join("ref.md"), "Reference.").unwrap();
-    write_bundle(&f, "notes", "items:\n  commands: [notes]");
+    write_bundle(&f, "notes", "items:\n  skills: [notes]");
     f.command_for_clients("notes").assert().success();
     for client in ["claude", "copilot"] {
         let files = tree(&f.out.join(format!("notes-{client}/skills/notes")));
@@ -1006,15 +903,15 @@ fn pack_copies_neither_a_co_located_rule_nor_an_ignored_file() {
 }
 
 #[test]
-fn pack_processes_client_directives_in_a_command_body() {
+fn pack_processes_client_directives_in_a_skill_body() {
     let f = Fixture::new();
-    write_command(
+    write_test_skill(
         &f,
         "notes",
         "",
         "<!-- @client:claude -->\nClaude only\n<!-- @endclient -->\n\n<!-- @client:copilot -->\nCopilot only\n<!-- @endclient -->",
     );
-    write_bundle(&f, "notes", "items:\n  commands: [notes]");
+    write_bundle(&f, "notes", "items:\n  skills: [notes]");
     f.command_for_clients("notes").assert().success();
     for (client, present, absent) in [
         ("claude", "Claude only", "Copilot only"),
@@ -1029,13 +926,13 @@ fn pack_processes_client_directives_in_a_command_body() {
 }
 
 #[test]
-fn pack_accepts_a_command_listed_twice_in_one_bundle() {
+fn pack_accepts_a_skill_listed_twice_in_one_bundle() {
     let f = Fixture::new();
-    write_command(&f, "release-notes", "", "Write notes.");
+    write_test_skill(&f, "release-notes", "", "Write notes.");
     write_bundle(
         &f,
         "twice",
-        "items:\n  commands: [release-notes, release-notes]",
+        "items:\n  skills: [release-notes, release-notes]",
     );
     f.command("twice").assert().success();
     assert!(
@@ -1072,18 +969,18 @@ fn git(home: &Path, dir: &Path, args: &[&str]) {
 }
 
 #[test]
-fn pack_reads_a_command_of_a_bundle_from_a_git_source() {
+fn pack_reads_a_skill_of_a_bundle_from_a_git_source() {
     let f = Fixture::new();
     let upstream = f._tmp.path().join("upstream");
     fs::create_dir_all(upstream.join("items/release-notes")).unwrap();
     fs::write(
-        upstream.join("items/release-notes/COMMAND.md"),
-        "---\nname: release-notes\ndescription: Command held by the git source\n---\n\nWrite notes from the git source.\n",
+        upstream.join("items/release-notes/SKILL.md"),
+        "---\nname: release-notes\ndescription: Skill held by the git source\n---\n\nWrite notes from the git source.\n",
     )
     .unwrap();
     fs::write(
         upstream.join("base.bundle.yaml"),
-        "schema: 1\nname: base\ndescription: Test bundle\nitems:\n  commands: [release-notes]\n",
+        "schema: 1\nname: base\ndescription: Test bundle\nitems:\n  skills: [release-notes]\n",
     )
     .unwrap();
     git(&f.home, &upstream, &["init", "-q", "--initial-branch=main"]);
@@ -1118,7 +1015,7 @@ fn pack_reads_a_command_of_a_bundle_from_a_git_source() {
     let rendered =
         fs::read_to_string(f.out.join("entry-claude/skills/release-notes/SKILL.md")).unwrap();
     assert!(
-        rendered.contains("Command held by the git source"),
+        rendered.contains("Skill held by the git source"),
         "{rendered}"
     );
     assert!(
@@ -3014,7 +2911,7 @@ fn pack_refuses_a_rule_above_the_size_limit() {
     let f = Fixture::new();
     f.rule("large", "name: large\n", &"x".repeat(10_001));
     write_bundle(&f, "sized", "items:\n  rules: [large]");
-    assert_command_error(
+    assert_pack_error(
         &f,
         "sized",
         &[
@@ -3041,7 +2938,7 @@ fn pack_refuses_a_rule_name_that_is_not_safe_in_a_command() {
     let f = Fixture::new();
     f.rule("spaced", "name: \"a b\"\n", "Always.");
     write_bundle(&f, "unsafe", "items:\n  rules: [\"a b\"]");
-    assert_command_error(&f, "unsafe", &["rule `a b`", "letters, digits, - and _"]);
+    assert_pack_error(&f, "unsafe", &["rule `a b`", "letters, digits, - and _"]);
 }
 
 #[test]
@@ -3049,7 +2946,7 @@ fn pack_refuses_a_rule_text_that_holds_the_directory_token() {
     let f = Fixture::new();
     f.rule("token", "name: token\n", "Read `@UPSKILL_RULE_DIR@`.");
     write_bundle(&f, "tokens", "items:\n  rules: [token]");
-    assert_command_error(&f, "tokens", &["rule `token`", "@UPSKILL_RULE_DIR@"]);
+    assert_pack_error(&f, "tokens", &["rule `token`", "@UPSKILL_RULE_DIR@"]);
 }
 
 #[test]
@@ -3141,26 +3038,20 @@ fn pack_hook_file_of_a_bundle_with_rules_holds_no_notice_command() {
 }
 
 #[test]
-fn pack_accepts_a_command_and_a_skill_named_init_in_a_closure_with_rules() {
-    for kind in ["commands", "skills"] {
-        let f = Fixture::new();
-        if kind == "commands" {
-            write_command(&f, "init", "", "Author text.");
-        } else {
-            write_skill(&f, "init");
-        }
-        write_bundle(
-            &f,
-            "own",
-            &format!("requires: [{{name: base}}]\nitems:\n  {kind}: [init]"),
-        );
-        f.command_for_clients("own").assert().success();
-        for client in ["claude", "copilot"] {
-            let plugin = f.out.join(format!("own-{client}"));
-            let (_, body) = command_frontmatter(&plugin.join("skills/init/SKILL.md"));
-            assert_eq!(body.trim(), "Author text.");
-            assert!(plugin.join("rules/naming.session-start.json").is_file());
-        }
+fn pack_accepts_a_skill_named_init_in_a_closure_with_rules() {
+    let f = Fixture::new();
+    write_skill(&f, "init");
+    write_bundle(
+        &f,
+        "own",
+        "requires: [{name: base}]\nitems:\n  skills: [init]",
+    );
+    f.command_for_clients("own").assert().success();
+    for client in ["claude", "copilot"] {
+        let plugin = f.out.join(format!("own-{client}"));
+        let (_, body) = skill_frontmatter(&plugin.join("skills/init/SKILL.md"));
+        assert_eq!(body.trim(), "Author text.");
+        assert!(plugin.join("rules/naming.session-start.json").is_file());
     }
 }
 
@@ -3181,7 +3072,7 @@ fn pack_writes_the_plugins_skill_with_the_list_of_third_party_plugins() {
         let path = f
             .out
             .join(format!("demo-{client}/skills/demo-plugins/SKILL.md"));
-        let (map, body) = command_frontmatter(&path);
+        let (map, body) = skill_frontmatter(&path);
         assert_eq!(
             map.keys().map(|k| k.as_str().unwrap()).collect::<Vec<_>>(),
             ["name", "description", "disable-model-invocation"]
@@ -3238,36 +3129,55 @@ fn pack_of_a_bundle_that_only_declares_plugins_still_has_nothing_to_pack() {
 }
 
 #[test]
-fn pack_refuses_a_skill_or_command_named_like_the_plugins_skill() {
-    for kind in ["commands", "skills"] {
-        let f = Fixture::new();
-        if kind == "commands" {
-            write_command(&f, "clash-plugins", "", "Author text.");
-        } else {
-            write_skill(&f, "clash-plugins");
-        }
-        write_bundle(
-            &f,
-            "clash",
-            &format!(
-                "items:\n  {kind}: [clash-plugins]\nplugins:\n  tool:\n    claude:\n      instructions_url: https://example.com/tool"
-            ),
-        );
-        for flags in [&[][..], &["--claude"][..]] {
-            f.command_for_clients("clash")
-                .args(flags)
-                .assert()
-                .code(1)
-                .stderr(predicates::str::contains("skills/clash-plugins/SKILL.md"));
-            assert!(!f.out.exists());
-        }
-        // The bundle declares no plugin for Copilot CLI, so `pack` writes no
-        // plugins skill there and the name is free.
+fn pack_refuses_a_skill_named_like_the_plugins_skill() {
+    let f = Fixture::new();
+    write_skill(&f, "clash-plugins");
+    write_bundle(
+        &f,
+        "clash",
+        "items:\n  skills: [clash-plugins]\nplugins:\n  tool:\n    claude:\n      instructions_url: https://example.com/tool",
+    );
+    for flags in [&[][..], &["--claude"][..]] {
         f.command_for_clients("clash")
-            .arg("--copilot")
+            .args(flags)
             .assert()
-            .success();
-        let path = f.out.join("clash-copilot/skills/clash-plugins/SKILL.md");
-        assert_eq!(command_frontmatter(&path).1.trim(), "Author text.");
+            .code(1)
+            .stderr(predicates::str::contains("skills/clash-plugins/SKILL.md"));
+        assert!(!f.out.exists());
+    }
+    // The bundle declares no plugin for Copilot CLI, so `pack` writes no
+    // plugins skill there and the name is free.
+    f.command_for_clients("clash")
+        .arg("--copilot")
+        .assert()
+        .success();
+    let path = f.out.join("clash-copilot/skills/clash-plugins/SKILL.md");
+    assert_eq!(skill_frontmatter(&path).1.trim(), "Author text.");
+}
+
+#[test]
+fn add_preserves_user_only_skill_arguments_for_all_clients() {
+    let f = Fixture::new();
+    let project = f.home.join("project");
+    fs::create_dir_all(&project).unwrap();
+    common::upskill_cmd(&f.home)
+        .current_dir(&project)
+        .arg("add")
+        .arg(&f.registry)
+        .args([
+            "release-notes",
+            "--project",
+            "--claude",
+            "--copilot",
+            "--opencode",
+        ])
+        .assert()
+        .success();
+    for root in [".claude", ".github", ".agents"] {
+        let (map, body) =
+            skill_frontmatter(&project.join(root).join("skills/release-notes/SKILL.md"));
+        assert_eq!(map["disable-model-invocation"].as_bool(), Some(true));
+        assert_eq!(map["argument-hint"].as_str(), Some("[version]"));
+        assert!(body.contains("$ARGUMENTS"));
     }
 }

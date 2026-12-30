@@ -20,8 +20,8 @@ side you are on.
 
 - **Source registry** — the repo where SSOT content is authored. Holds a
   `skills/` directory with item subfolders (`skills/<name>/SKILL.md`, `RULE.md`,
-  `AGENT.md`, `COMMAND.md`, `HOOK.md`) and bundle manifests
-  (`skills/<name>.bundle.yaml`). The layout is documented in
+  `AGENT.md`, `HOOK.md`) and bundle manifests (`skills/<name>.bundle.yaml`). The
+  layout is documented in
   [Conventions](https://driftsys.github.io/upskill/conventions.html). Author
   commands: `new`, `fmt`, `lint`, `pack`.
 - **Consumer project** — a downstream repo that installs from one or more source
@@ -301,8 +301,7 @@ than from this skill.
 ### Source side vs consumer side
 
 - **Source registry**: holds `skills/<name>/SKILL.md`, `RULE.md`, `AGENT.md`,
-  `COMMAND.md`, `HOOK.md`, and `skills/<name>.bundle.yaml`. Author here; commit
-  here.
+  `HOOK.md`, and `skills/<name>.bundle.yaml`. Author here; commit here.
 - **Consumer project**: holds generated `.claude/`, `.github/`, `.opencode/`
   content plus `.upskill-lock.json`. Generated files are produced by
   `upskill add` / `upskill update`. **Never hand-edit generated files** —
@@ -438,17 +437,17 @@ that root for the selected clients. A non-empty client directory needs
 client directory changes. A smoke test with a hosted git marketplace passed in
 both clients on 2026-11-28, before `pack` wrote rules as hooks.
 
-The plugin carries skills, agents, command items as user-only skills, MCP
-servers (`.mcp.json`) and LSP servers (`.lsp.json` for Claude Code, `lsp.json`
-for Copilot CLI) of the bundle closure. The bundle's `lsps` map declares LSP
-servers. The plugin also carries the context hooks of hook items as static JSON
-files and entries that print them, plus command hook scripts and entries that
-set `UPSKILL_CLIENT` and run them. The plugin does not install the server
-binary; `add` and `update` do not configure LSP servers. They report their count
-in the same stderr skip line as command and hook items, unless `--quiet` or a
-kind restriction applies. The user calls a command as `/<plugin>:<name>`. When
-the closure declares third-party plugins for the client, the user-only skill
-`<bundle>-plugins` lists them; the plugin does not install them.
+The plugin carries skills, agents, MCP servers (`.mcp.json`) and LSP servers
+(`.lsp.json` for Claude Code, `lsp.json` for Copilot CLI) of the bundle closure.
+The bundle's `lsps` map declares LSP servers. The plugin also carries the
+context hooks of hook items as static JSON files and entries that print them,
+plus command hook scripts and entries that set `UPSKILL_CLIENT` and run them.
+The plugin does not install the server binary; `add` and `update` do not
+configure LSP servers. They report their count in the same stderr skip line as
+hook items, unless `--quiet` or a kind restriction applies. The user calls a
+skill as `/<plugin>:<name>`. When the closure declares third-party plugins for
+the client, the user-only skill `<bundle>-plugins` lists them; the plugin does
+not install them.
 
 The plugin delivers each rule without a path scope through hooks at the start of
 a session and of a subagent, with no step in the repository. This is

@@ -295,20 +295,18 @@ delivery by a plugin is experimental: no smoke test in a client has covered it.
 `pack` leaves out a rule with a path scope and names it on stderr; install it in
 each project with `upskill add`. When the bundle needs third-party plugins for
 the client, call `/<plugin>:<bundle>-plugins` in an interactive session to list
-them, and install them separately. The plugin holds the command items of the
-bundle closure as user-only skills at `skills/<name>/SKILL.md`, with their
-resources beside them. Call them as `/<plugin>:<name>`. The plugin also holds
-the context hooks of the hook items in the bundle closure as static JSON files
-and entries that print them, plus command hook scripts and entries that set
-`UPSKILL_CLIENT` and run them. It also holds the MCP servers in `.mcp.json` and
-its LSP servers in `.lsp.json` for Claude Code or `lsp.json` for Copilot CLI.
-Declare LSP servers in the bundle's
+them, and install them separately. Call a skill of the plugin as
+`/<plugin>:<name>`. The plugin also holds the context hooks of the hook items in
+the bundle closure as static JSON files and entries that print them, plus
+command hook scripts and entries that set `UPSKILL_CLIENT` and run them. It also
+holds the MCP servers in `.mcp.json` and its LSP servers in `.lsp.json` for
+Claude Code or `lsp.json` for Copilot CLI. Declare LSP servers in the bundle's
 [`lsps` map](https://github.com/driftsys/upskill/blob/main/docs/topics/0001-content-format.md#lsps-map).
 The plugin does not install the server binary. `upskill add` and
 `upskill update` do not configure LSP servers. They report their count in the
-same stderr skip line as command and hook items, unless `--quiet` or a kind
-restriction applies. The client marketplace manages plugin content, including
-the rules; `upskill update` updates only what `upskill add` installed.
+same stderr skip line as hook items, unless `--quiet` or a kind restriction
+applies. The client marketplace manages plugin content, including the rules;
+`upskill update` updates only what `upskill add` installed.
 
 A smoke test with a hosted git marketplace passed in both clients on 2026-11-28,
 before `pack` wrote rules as hooks. Check for duplicate skills from an existing

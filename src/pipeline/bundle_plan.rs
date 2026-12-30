@@ -4,9 +4,9 @@ use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 
-use super::discovery::{find_command_dir, find_hook_dir, iter_item_resources};
+use super::discovery::{find_hook_dir, iter_item_resources};
 use super::ignore::filter_ignored;
-use crate::model::{Command, Hook};
+use crate::model::Hook;
 use crate::parse::frontmatter;
 
 use super::install::{install_from_local_path_selective, resolve_bundle_closure, source_mode};
@@ -28,61 +28,12 @@ pub struct BundleFile {
     pub mode: Option<u32>,
 }
 
-/// A command declaration with the command read from its bundle's source.
-pub struct BundleCommand {
-    pub name: String,
-    pub bundle: String,
-    pub source: CommandSource,
-}
-
-/// A resource file of a command, hook or rule item directory.
+/// A resource file of a hook or rule item directory.
 #[derive(Clone)]
-pub struct CommandResource {
+pub struct ItemResource {
     pub rel: PathBuf,
     pub bytes: Vec<u8>,
     pub mode: Option<u32>,
-}
-
-/// The parsed command, its body and the resources that its ignore list keeps.
-pub struct CommandSource {
-    pub command: Command,
-    pub body: String,
-    pub resources: Vec<CommandResource>,
-}
-
-/// Read a named command without writing consumer state or generated files.
-pub fn read_command(root: &Path, name: &str) -> Result<CommandSource> {
-    let dir = find_command_dir(root, name)?.with_context(|| {
-        format!(
-            "no directory `{name}` with a COMMAND.md in {}",
-            root.display()
-        )
-    })?;
-    let path = dir.join("COMMAND.md");
-    let raw = std::fs::read_to_string(&path).with_context(|| format!("read {}", path.display()))?;
-    let (command, body) =
-        frontmatter::parse::<Command>(&raw).with_context(|| format!("parse {}", path.display()))?;
-    if command.name != name {
-        bail!(
-            "{}: `name: {}` must equal the directory name `{name}`",
-            path.display(),
-            command.name
-        );
-    }
-    let mut resources = Vec::new();
-    for rel in filter_ignored(iter_item_resources(&dir), &command.ignore) {
-        let from = dir.join(&rel);
-        resources.push(CommandResource {
-            rel,
-            bytes: std::fs::read(&from).with_context(|| format!("read {}", from.display()))?,
-            mode: source_mode(&from)?,
-        });
-    }
-    Ok(CommandSource {
-        command,
-        body: body.to_string(),
-        resources,
-    })
 }
 
 /// A hook declaration and the root of its bundle's source.
@@ -95,7 +46,7 @@ pub struct BundleHook {
 /// A parsed hook, its source paths, body and resources kept by its ignore list.
 pub struct HookSource {
     pub hook: Hook,
-    pub resources: Vec<CommandResource>,
+    pub resources: Vec<ItemResource>,
     pub path: PathBuf,
     pub dir: PathBuf,
     pub body: String,
@@ -117,7 +68,7 @@ pub fn read_hook(root: &Path, name: &str) -> Result<HookSource> {
     let mut resources = Vec::new();
     for rel in filter_ignored(iter_item_resources(&dir), &hook.ignore) {
         let from = dir.join(&rel);
-        resources.push(CommandResource {
+        resources.push(ItemResource {
             rel,
             bytes: std::fs::read(&from).with_context(|| format!("read {}", from.display()))?,
             mode: source_mode(&from)?,
@@ -138,17 +89,15 @@ pub struct BundleRule {
     /// The rule file that `add` writes for the client, with frontmatter.
     pub rendered: String,
     /// Files beside the rule, relative to its resource directory.
-    pub resources: Vec<CommandResource>,
+    pub resources: Vec<ItemResource>,
 }
 
 /// Files and pack-only declarations of the bundle closure for one client.
 pub struct BundleOutput {
     /// The closure, dependencies before dependents; the last is the entry.
     pub bundles: Vec<crate::model::Bundle>,
-    /// Skill and agent files for the client. No rule, command or hook file.
+    /// Skill and agent files for the client. No rule or hook file.
     pub files: Vec<BundleFile>,
-    /// Commands in closure order, then in each bundle list order.
-    pub commands: Vec<BundleCommand>,
     /// Hooks in closure order, then in each bundle list order.
     pub hooks: Vec<BundleHook>,
     /// Keep fetched sources alive until pack has read their hooks.
@@ -217,8 +166,6 @@ pub fn plan_bundle_output(
         }
     }
     rules.sort_by(|a, b| a.name.cmp(&b.name));
-    // Read commands here; retain fetched sources for the later hook validation.
-    let mut commands = Vec::new();
     let mut hooks = Vec::new();
     for resolved in &bundles {
         for name in &resolved.bundle.items.hooks {
@@ -228,17 +175,6 @@ pub fn plan_bundle_output(
                 root: closure.source_roots[&resolved.source_label].clone(),
             });
         }
-        for name in &resolved.bundle.items.commands {
-            let root = &closure.source_roots[&resolved.source_label];
-            let source = read_command(root, name).with_context(|| {
-                format!("command `{name}` of bundle `{}`", resolved.bundle.name)
-            })?;
-            commands.push(BundleCommand {
-                name: name.clone(),
-                bundle: resolved.bundle.name.clone(),
-                source,
-            });
-        }
     }
     Ok(BundleOutput {
         bundles: bundles
@@ -246,7 +182,6 @@ pub fn plan_bundle_output(
             .map(|resolved| resolved.bundle)
             .collect(),
         files,
-        commands,
         hooks,
         _source_guards: closure.guards,
         rules,
@@ -275,7 +210,7 @@ fn bundle_rule(item: PlannedItem, client: Client) -> Result<Option<BundleRule>> 
                     base.display()
                 )
             })?;
-            resources.push(CommandResource {
+            resources.push(ItemResource {
                 rel: rel.to_path_buf(),
                 bytes: file.bytes,
                 mode: file.mode,

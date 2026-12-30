@@ -54,6 +54,8 @@ and whose bundles `pack --all` would pick up. The bundle `smoke` holds:
 | MCP       | smoke-mcp                                                     | Tool `smoke_marker` returns `slate-newt-2468`                                                                                    | `python3` 3.x on PATH, no network |
 | LSP       | smoke-lsp                                                     | Marker file `${TMPDIR:-/tmp}/upskill-smoke-lsp-marker` (lines `started` and `documentSymbol` with a UTC time and the process id) | `python3` 3.x on PATH, no network |
 
+- `smoke-command` was a command item in this run. Since AD-0051 it is a skill
+  with `disable-model-invocation: true`.
 - The command hook of `smoke-hook` runs `marker.sh` on `prompt-submit`. It
   appends `<client> <UTC time>` to `${TMPDIR:-/tmp}/upskill-smoke-hook-marker`
   and prints nothing. The client name comes from `UPSKILL_CLIENT`.

@@ -8,7 +8,8 @@ statements about the command kind, and one sentence of
 
 Epic: [#291](https://github.com/driftsys/upskill/issues/291).
 
-This record decides planned work. Nothing that it decides is implemented yet.
+Decisions 1 to 6 are implemented. The names of this repository do not follow
+Decisions 7 to 12 yet.
 
 ## Context
 
