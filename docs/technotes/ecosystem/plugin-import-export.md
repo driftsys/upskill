@@ -116,17 +116,17 @@ it has.
   client to install the plugin (`src/plugin.rs`).
 - `upskill pack` writes Claude Code and Copilot CLI plugins and marketplace
   files. It does not read them.
-- The entry files of upskill are `RULE.md`, `SKILL.md`, `AGENT.md`, `COMMAND.md`
-  and `HOOK.md`. An item is a folder that contains one of them. Bundles are
+- The entry files of upskill are `RULE.md`, `SKILL.md`, `AGENT.md` and
+  `HOOK.md`. An item is a folder that contains one of them. Bundles are
   `*.bundle.yaml` files.
 
 ## Options for import in upskill
 
-The parts of a Claude Code plugin map onto upskill items: `skills/` to
-`SKILL.md`, `commands/` to `COMMAND.md`, `agents/` to `AGENT.md`,
-`hooks/hooks.json` to `HOOK.md`, plus a generated bundle file. Hooks are the
-difficult part, because the plugin format is JSON with shell commands and the
-upskill format is Markdown sections.
+The parts of a Claude Code plugin map onto upskill items: `skills/` and
+`commands/` to `SKILL.md`, `agents/` to `AGENT.md`, `hooks/hooks.json` to
+`HOOK.md`, plus a generated bundle file. Hooks are the difficult part, because
+the plugin format is JSON with shell commands and the upskill format is Markdown
+sections.
 
 Two designs are possible:
 

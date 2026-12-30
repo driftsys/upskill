@@ -8,7 +8,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 const LINE: &str = "skipped 2 hook item(s): only `upskill pack` writes them";
-const HOOK_ERROR: &str = "`release-notes` is a hook item; `upskill add` does not install hook items. Use `upskill pack` to build a plugin that holds it";
 const LSP: &str =
     "lsps:\n  rust-analyzer:\n    command: rust-analyzer\n    extensions: { .rs: rust }\n";
 
@@ -245,42 +244,6 @@ fn add_with_a_kind_restriction_prints_no_skip_line() {
     assert!(f.consumer.join(".claude/rules/style.md").is_file());
 }
 
-#[test]
-fn add_of_a_named_hook_item_is_an_error_that_names_pack_in_team_bundle() {
-    let f = Fixture::new();
-    f.add(&["release-notes", "--claude"])
-        .code(1)
-        .stderr(predicate::str::contains(HOOK_ERROR));
-    assert!(!f.consumer.join(".upskill-lock.json").exists());
-}
-
-#[test]
-fn add_of_a_skill_and_a_hook_by_name_fails_before_any_write_in_team_bundle() {
-    let f = Fixture::new();
-    f.add(&["alpha", "release-notes", "--claude"])
-        .code(1)
-        .stderr(predicate::str::contains(HOOK_ERROR));
-    assert!(!f.consumer.join(".claude").exists());
-    assert!(!f.consumer.join(".upskill-lock.json").exists());
-}
-
-#[test]
-fn add_of_a_hook_item_directory_as_source_is_an_error_that_names_pack_in_team_bundle() {
-    let f = Fixture::new();
-    let source = f.registry.join("skills").join("release-notes");
-    f.command("add")
-        .arg(&source)
-        .arg("--claude")
-        .assert()
-        .code(1)
-        .stderr(predicate::str::contains(format!(
-            "source {} is a hook item directory (it holds HOOK.md)",
-            source.display()
-        )))
-        .stderr(predicate::str::contains("upskill pack"));
-    assert!(!f.consumer.join(".upskill-lock.json").exists());
-}
-
 /// A directory that holds `HOOK.md` and also `RULE.md` is refused as an
 /// ordinary item directory source, not as a hook item directory.
 #[test]
@@ -351,20 +314,6 @@ fn add_of_a_whole_source_ignores_hook_directories() {
         &f,
         &["release-notes", "standup", "guard", "edit-checks", "checks"],
     );
-}
-
-#[test]
-fn update_reports_the_skipped_hook_items_of_a_recorded_bundle_in_team_bundle() {
-    let f = Fixture::new();
-    f.add(&["team", "--claude"]).success();
-    for args in [vec![], vec!["--dry-run"]] {
-        f.command("update")
-            .args(args)
-            .assert()
-            .success()
-            .stderr(predicate::str::contains(LINE));
-        assert_not_installed(&f, &["release-notes", "standup"]);
-    }
 }
 
 #[test]
@@ -439,15 +388,6 @@ fn add_of_a_named_lsp_server_keeps_the_unknown_name_error() {
         .code(1)
         .stderr(predicate::str::contains("no matching items or bundles"))
         .stderr(predicate::str::contains("is a hook item").not());
-    assert!(!f.consumer.join(".upskill-lock.json").exists());
-}
-
-#[test]
-fn add_exclude_hook_is_a_usage_error_in_team_bundle() {
-    let f = Fixture::new();
-    f.add(&["team", "--claude", "--exclude", "release-notes"])
-        .code(2)
-        .stderr(predicate::str::contains("--exclude matches no item"));
     assert!(!f.consumer.join(".upskill-lock.json").exists());
 }
 
@@ -535,14 +475,16 @@ fn add_of_a_skill_and_a_hook_by_name_fails_before_any_write() {
 #[test]
 fn add_of_a_hook_item_directory_as_source_is_an_error_that_names_pack() {
     let f = Fixture::new();
+    let source = f.registry.join("skills/guard");
     f.command("add")
-        .arg(f.registry.join("skills/guard"))
+        .arg(&source)
         .arg("--claude")
         .assert()
         .code(1)
-        .stderr(predicate::str::contains(
-            "is a hook item directory (it holds HOOK.md)",
-        ))
+        .stderr(predicate::str::contains(format!(
+            "source {} is a hook item directory (it holds HOOK.md)",
+            source.display()
+        )))
         .stderr(predicate::str::contains("upskill pack"));
     assert!(!f.consumer.join(".upskill-lock.json").exists());
 }
@@ -603,40 +545,6 @@ fn update_removes_a_recorded_skill_replaced_by_a_hook() {
     assert!(!skill_path.exists());
     let lock = fs::read_to_string(f.consumer.join(".upskill-lock.json")).unwrap();
     assert!(!lock.contains("\"name\": \"alpha\""), "{lock}");
-}
-
-#[test]
-fn update_counts_a_hook_that_two_sources_list_once_in_team_bundle() {
-    let f = Fixture::new();
-    let other = f.registry.parent().unwrap().join("other");
-    for (name, entry) in [("beta", "SKILL.md"), ("standup", "HOOK.md")] {
-        let dir = other.join("skills").join(name);
-        fs::create_dir_all(&dir).unwrap();
-        if entry == "HOOK.md" {
-            fs::copy(f.registry.join("skills/standup/HOOK.md"), dir.join(entry)).unwrap();
-            continue;
-        }
-        fs::write(
-            dir.join(entry),
-            format!("---\nschema: 1\nname: {name}\ndescription: Test item\n---\n\nTest body.\n"),
-        )
-        .unwrap();
-    }
-    fs::write(
-        other.join("skills/second.bundle.yaml"),
-        "schema: 1\nname: second\ndescription: Test bundle\nitems:\n  skills: [beta]\n  hooks: [standup]\n",
-    )
-    .unwrap();
-    f.add(&["team", "--claude"]).success();
-    f.command("add")
-        .arg(&other)
-        .args(["second", "--claude"])
-        .assert()
-        .success();
-    f.command("update")
-        .assert()
-        .success()
-        .stderr(predicate::str::contains(LINE));
 }
 
 #[test]
@@ -818,6 +726,11 @@ fn add_exclude_hook_is_a_usage_error() {
     assert!(!f.consumer.join(".upskill-lock.json").exists());
 }
 
+/// The old command kind has no message (AD-0051, Decision 5).
+fn names_the_old_kind() -> impl Predicate<str> {
+    predicate::str::contains("COMMAND.md").or(predicate::str::contains("command item"))
+}
+
 #[test]
 fn command_md_alone_is_ignored_by_lint_and_add() {
     let f = Fixture::new();
@@ -829,8 +742,35 @@ fn command_md_alone_is_ignored_by_lint_and_add() {
         .args(["lint", "skills/old"])
         .assert()
         .success()
-        .stdout(predicate::str::contains("0 file(s) checked"));
+        .stdout(predicate::str::contains("0 file(s) checked"))
+        .stdout(names_the_old_kind().not())
+        .stderr(names_the_old_kind().not());
     f.add(&["old", "--claude"])
         .code(1)
-        .stderr(predicate::str::contains("no matching items or bundles"));
+        .stderr(predicate::str::contains("no matching items or bundles"))
+        .stderr(names_the_old_kind().not());
+    f.command("add")
+        .arg(&dir)
+        .arg("--claude")
+        .assert()
+        .stdout(names_the_old_kind().not())
+        .stderr(names_the_old_kind().not());
+    assert!(!f.consumer.join(".claude").exists());
+}
+
+#[test]
+fn a_bundle_that_lists_commands_loads_and_ignores_them() {
+    let f = Fixture::new();
+    f.bundle("legacy", "  skills: [alpha]\n  commands: [missing]\n", "");
+    common::upskill_cmd(&f.home)
+        .current_dir(&f.registry)
+        .args(["lint", "--strict", "skills/legacy.bundle.yaml"])
+        .assert()
+        .success();
+    f.add(&["legacy", "--claude"])
+        .success()
+        .stdout(predicate::str::contains("missing").not())
+        .stderr(predicate::str::contains("missing").not())
+        .stderr(names_the_old_kind().not());
+    assert!(f.consumer.join(".claude/skills/alpha/SKILL.md").is_file());
 }

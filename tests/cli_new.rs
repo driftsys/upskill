@@ -28,6 +28,8 @@ fn new_skill_creates_skill_md_with_minimum_frontmatter() {
     assert!(body.contains("\nschema: 1\n"), "{body}");
     assert!(body.contains("\nname: code-review\n"), "{body}");
     assert!(body.contains("description:"), "{body}");
+    // Both the user and the model can call a new skill (AD-0051, Decision 2).
+    assert!(!body.contains("disable-model-invocation"), "{body}");
 }
 
 #[test]
@@ -258,4 +260,19 @@ fn new_hook_refuses_the_reserved_name_context() {
         .failure()
         .stderr(predicates::str::contains("hook name `context` is reserved"));
     assert!(!tmp.path().join("context").exists());
+}
+
+#[test]
+fn new_refuses_a_directory_that_holds_only_command_md() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(tmp.path().join("x")).unwrap();
+    fs::write(tmp.path().join("x/COMMAND.md"), "Text.\n").unwrap();
+    common::upskill_cmd(&home)
+        .current_dir(tmp.path())
+        .args(["new", "skill", "x"])
+        .assert()
+        .failure();
+    assert!(!tmp.path().join("x/SKILL.md").exists());
 }

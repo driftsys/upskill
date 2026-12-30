@@ -100,6 +100,7 @@ reference rather than this compatibility page.
 
 - [3.8 Frontmatter canonicalisation](../topics/0001-content-format.md#38-frontmatter-canonicalisation)
 
+<a id="39-command-specific-fields"></a>
 <a id="39-skills-that-a-user-calls-by-name"></a>
 
 - [3.9 Skills that a user calls by name][called-skills]

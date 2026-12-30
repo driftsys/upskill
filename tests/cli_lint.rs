@@ -496,6 +496,8 @@ fn lint_flags_a_skill_name_mismatch_through_a_parent_path() {
     }
 }
 
+/// A symbolic link to a skill directory is compared by the name that the
+/// path has as written, not by the name of the link target.
 #[cfg(unix)]
 #[test]
 fn lint_compares_a_skill_through_a_symlinked_directory_by_the_link_name() {
@@ -1304,4 +1306,21 @@ fn lint_uses_the_registry_root_of_add_for_a_bundle_file_in_a_hidden_directory() 
         .stdout(predicates::str::contains(
             "[bundle-item] bundle 'b' lists skill 'alpha'",
         ));
+}
+
+#[test]
+fn lint_strict_accepts_a_skill_with_argument_hint_and_arguments() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    write(
+        &tmp.path().join("release-notes/SKILL.md"),
+        "---\nschema: 1\nname: release-notes\ndescription: Write the notes\nargument-hint: \"[version]\"\ndisable-model-invocation: true\n---\n\nWrite the notes for $ARGUMENTS.\n",
+    );
+    common::upskill_cmd(&home)
+        .current_dir(tmp.path())
+        .args(["lint", "--strict"])
+        .assert()
+        .success()
+        .stdout(predicates::str::contains("1 file(s) checked, 0 findings"));
 }

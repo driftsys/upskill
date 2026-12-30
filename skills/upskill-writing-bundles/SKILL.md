@@ -237,8 +237,6 @@ requires:
 - Missing requirements are a hard error
 - Item conflicts (two bundles declaring same `(kind, name)`) are a hard error
 - Same name in different kinds is allowed (rule `shared` + skill `shared`)
-- A command and a skill with the same name in one closure are a hard error for
-  `pack`: both would be written to `skills/<name>/SKILL.md`
 
 ## Validation Workflow
 
@@ -265,8 +263,7 @@ Common findings:
    registry
 2. **Create the file** — `skills/<name>.bundle.yaml`
 3. **Fill required fields** — `schema: 1`, `name`, `description`, `items`
-4. **Add items** — list skill/rule/agent/command/hook names that exist in the
-   registry
+4. **Add items** — list skill/rule/agent/hook names that exist in the registry
 5. **Add plugins** (if any) — declare per-client plugin dependencies
 6. **Add requires** (if any) — declare bundle dependencies
 7. **Lint** — `upskill lint <dir> --strict`

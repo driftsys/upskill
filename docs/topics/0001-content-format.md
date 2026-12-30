@@ -127,7 +127,6 @@ Constraints:
   - A **skill** `name:` is optional. When present it MUST equal the directory
     name (the Agent Skills standard mandate). When absent, the skill's effective
     name is the directory name.
-  - A **command** MUST declare `name:`, and it MUST equal the directory name.
   - A **hook** `name:` is optional and MAY differ from the directory name. When
     absent, the effective name is the directory name.
   - A **rule** or **agent** `name:` comes from frontmatter and MAY differ from
@@ -334,8 +333,7 @@ Field semantics:
 - `name`: the effective name (§2.1) is used as the `/slash-command` name in
   clients that support it and as the identifier in bundle manifests. When `name`
   is omitted on a rule, skill, agent, or hook, the directory name is the
-  effective name; a rule, agent, or hook `name` MAY differ from its directory. A
-  command MUST declare `name`, equal to its directory name.
+  effective name; a rule, agent, or hook `name` MAY differ from its directory.
 - `description`: for skills, this is the activation hint — the model reads it
   during discovery and decides whether to load the full body. For rules and
   agents, it serves as documentation. Front-load the key use case. Convention:
@@ -1056,14 +1054,13 @@ linter MAY report a `body-format` finding when a body is not canonical.
 emit keys in the following order (unlisted keys appear at the end in their
 original relative order):
 
-| Kind    | Key order                                                                                                                                                                       |
-| ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Rule    | `schema`, `name`, `description`, `audience`, `license`, `scope`, `metadata`, `requires`, `ignore`, `claude`, `copilot`, `opencode`, `extras`                                    |
-| Skill   | `schema`, `name`, `description`, `audience`, `license`, `tools`, `preload-skills`, `metadata`, `requires`, `ignore`, `claude`, `copilot`, `opencode`, `extras`                  |
-| Agent   | `schema`, `name`, `description`, `audience`, `license`, `mode`, `model`, `tools`, `preload-skills`, `metadata`, `requires`, `ignore`, `claude`, `copilot`, `opencode`, `extras` |
-| Command | `schema`, `name`, `description`, `argument-hint`, `license`, `metadata`, `ignore`                                                                                               |
-| Hook    | `schema`, `name`, `description`, `events`, `license`, `metadata`, `ignore`                                                                                                      |
-| Bundle  | `schema`, `name`, `description`, `license`, `items`, `requires`, `plugins`, `mcps`, `lsps`, `metadata`, `extras`                                                                |
+| Kind   | Key order                                                                                                                                                                       |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Rule   | `schema`, `name`, `description`, `audience`, `license`, `scope`, `metadata`, `requires`, `ignore`, `claude`, `copilot`, `opencode`, `extras`                                    |
+| Skill  | `schema`, `name`, `description`, `audience`, `license`, `tools`, `preload-skills`, `metadata`, `requires`, `ignore`, `claude`, `copilot`, `opencode`, `extras`                  |
+| Agent  | `schema`, `name`, `description`, `audience`, `license`, `mode`, `model`, `tools`, `preload-skills`, `metadata`, `requires`, `ignore`, `claude`, `copilot`, `opencode`, `extras` |
+| Hook   | `schema`, `name`, `description`, `events`, `license`, `metadata`, `ignore`                                                                                                      |
+| Bundle | `schema`, `name`, `description`, `license`, `items`, `requires`, `plugins`, `mcps`, `lsps`, `metadata`, `extras`                                                                |
 
 **Comment preservation.** Canonicalisation:
 
@@ -1082,6 +1079,8 @@ resulting data structures.
 
 **Idempotency.** Running canonicalisation twice on the same input MUST produce
 identical output.
+
+<a id="39-command-specific-fields"></a>
 
 ### 3.9 Skills that a user calls by name
 

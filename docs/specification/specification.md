@@ -1352,7 +1352,6 @@ upskill pack --all --out dist
 | Directory            | `<out>/<bundle>-claude/`           | `<out>/<bundle>-copilot/`          |
 | Manifest             | `.claude-plugin/plugin.json`       | `plugin.json`                      |
 | Skills               | `skills/<name>/SKILL.md`           | `skills/<name>/SKILL.md`           |
-| Commands             | `skills/<name>/SKILL.md`           | `skills/<name>/SKILL.md`           |
 | Agents               | `agents/<name>.md`                 | `agents/<name>.agent.md`           |
 | MCP servers          | `.mcp.json`                        | `.mcp.json`                        |
 | LSP servers          | `.lsp.json`                        | `lsp.json`                         |
