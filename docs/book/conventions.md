@@ -89,16 +89,27 @@ of these two sub-layouts the registry uses.
 
 ## Item naming
 
-Item names are **namespace-prefixed** so they stay globally unique within each
-per-client flat directory (`.claude/skills/<name>/`, `.claude/rules/<name>.md`,
-etc.). Two items with the same `(kind, name)` would otherwise collide on disk
-when co-installed from different sources.
+The name of a skill or an agent does not repeat the name of its bundle
+([AD-0051](https://github.com/driftsys/upskill/blob/main/docs/adr/0051-commands-are-skills.md)).
+`upskill pack` names the plugin after the bundle, and Claude Code and Copilot
+CLI show a plugin skill as `/<plugin>:<name>`. The skill `writing-rules` of the
+bundle `upskill` is therefore called as `/upskill:writing-rules`.
 
-Default to **repo/org scope** (`<org>-<descriptor>`); switch to **bundle scope**
-(`<bundle>-<descriptor>`) when one org ships multiple bundles that could reuse
-generic descriptors. This repo uses the `upskill-` prefix — e.g.
-`upskill-writing-rules`, `upskill-prompt-design`. See the
-`upskill-writing-bundles` skill for the full decision rule.
+- **State the action**, as in `writing-rules` or `reviewing-a-pull-request`.
+  Avoid a single general noun such as `rules`.
+- **Use a family prefix only for a group inside a bundle**, as in
+  `tech-diagramming-d2` and `tech-diagramming-plantuml`. It names the subject,
+  not the bundle.
+- **Keep the bundle name short and stable**, because the user types it in each
+  call.
+- **Name rules and hooks freely.** No user calls them by name.
+
+This is a recommendation; `lint` does not check it.
+
+`upskill add` writes an item under its own name, without a plugin prefix. Two
+sources can therefore supply the same `(kind, name)`. `add` refuses to replace
+an item of another source; install one of the two under another name with
+`--as <alias>`. See the `writing-bundles` skill for the same rules.
 
 ## Scaffolding under the convention
 

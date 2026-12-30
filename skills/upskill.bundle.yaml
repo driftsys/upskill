@@ -11,13 +11,13 @@ license: MIT
 # registry the bundle lives in.
 items:
   skills:
-    - upskill-prompt-design # umbrella entry point
-    - upskill-prompt-distilling # placement: intent → layer
-    - upskill-writing-rules # authoring: always-loaded invariants
-    - upskill-writing-subagents # authoring: bounded sub-task delegation
-    - upskill-evaluating-prompts # eval: RED-GREEN-REFACTOR
-    - upskill-managing-content # ops: add / update / audit
-    - upskill-writing-bundles # authoring: .bundle.yaml manifests + plugins
+    - prompt-design # umbrella entry point
+    - prompt-distilling # placement: intent → layer
+    - writing-rules # authoring: always-loaded invariants
+    - writing-subagents # authoring: bounded sub-task delegation
+    - evaluating-prompts # eval: RED-GREEN-REFACTOR
+    - managing-content # ops: add / update / audit
+    - writing-bundles # authoring: .bundle.yaml manifests + plugins
   hooks:
     - upskill-setup # session start: install offer and update notice
 

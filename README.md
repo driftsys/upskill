@@ -27,25 +27,19 @@ copilot plugin marketplace add driftsys/metapowers
 copilot plugin install upskill@metapowers
 ```
 
-If you installed the upskill skills before with `upskill add driftsys/upskill`,
-the plugin now provides them, and the old install keeps the old names. Run
-`upskill remove` on the seven old skills (add `--global` for a global install)
-before your next `upskill update`:
+The upskill skills no longer have the prefix `upskill-` in their names. If you
+installed them before with `upskill add driftsys/upskill`, `upskill update`
+removes the old names, because the source no longer holds them, and does not
+install the new ones. The plugin provides the skills instead. An install of the
+bundle `upskill` is different: `update` replaces the old names with the new
+ones, so each skill exists twice. Remove the skills after that `update`:
 
 ```bash
-upskill remove --global upskill-cli upskill-prompt-design upskill-prompt-distilling upskill-writing-rules upskill-writing-subagents upskill-evaluating-prompts upskill-writing-bundles
+upskill remove --global prompt-design prompt-distilling writing-rules writing-subagents writing-bundles evaluating-prompts managing-content
 ```
 
-`update` no longer stops for a lockfile that records the bundle
-`prompt-engineering`: it drops the bundle record and removes the bundle's items.
-A lockfile written by an earlier upskill does not record which items you added
-by name (the `direct` field), so `update` removes every item of that bundle,
-also an item that you added by name. To keep such an item, run
-`upskill add <source> <item>` again. For an install by item name, `update`
-removes the old `upskill-cli` and keeps the other six old skills beside the
-plugin's copies. If you already ran `update`, run `upskill list` and give
-`upskill remove` only the old names that it still lists: `remove` fails for a
-name that is not in the lockfile. See
+Leave out `--global` for a project install. `upskill list` shows what is
+installed. See
 [Getting started](docs/book/getting-started.md#set-up-the-upskill-plugin).
 
 For opencode, or when you want no plugin, install the CLI and add the skills

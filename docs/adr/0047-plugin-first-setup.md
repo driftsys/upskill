@@ -42,6 +42,8 @@ the name of a second program.
    does not include it.
 5. **Skill rename.** The skill `upskill-cli` is renamed
    `upskill-managing-content`. No alias and no migration exist (pre-1.0).
+   [AD-0051](0051-commands-are-skills.md) later removed the prefix: the skill is
+   now `managing-content`.
 6. **Installer.** `install.sh` prints on stderr, after the version line, the
    commands that install the plugin for each client, and the `upskill add`
    command for opencode. It runs nothing.
@@ -52,7 +54,9 @@ the name of a second program.
    `upskill add driftsys/upskill` gets each skill twice. The documentation tells
    the user to run `upskill remove` on those skills, with `--global` for a
    global install, before the next `upskill update`. No code or `doctor` check
-   handles it.
+   handles it. Since the rename of [AD-0051](0051-commands-are-skills.md),
+   `update` removes the old names itself, and only an install of the bundle
+   `upskill` needs `upskill remove`.
 
 ## Amendments to AD-0044
 

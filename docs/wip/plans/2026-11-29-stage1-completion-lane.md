@@ -87,7 +87,7 @@ az account (`COPILOT_GITHUB_TOKEN`).
 The driver may split slice 9 or slice 10 when review pass 1 returns many
 findings. Each issue's latest triage comment (#624) is authoritative over its
 body. In #476 and #485, `skills/upskill-cli/SKILL.md` is now
-`skills/upskill-managing-content/SKILL.md`.
+`skills/managing-content/SKILL.md`.
 
 ## Decisions delegated to the driver
 

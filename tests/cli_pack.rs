@@ -2375,16 +2375,12 @@ fn pack_of_the_upskill_bundle_writes_skills_and_setup_hook() {
         .collect();
     skills.sort();
     assert_eq!(skills.len(), 8, "{skills:?}");
-    assert!(skills.contains(&"upskill-managing-content".to_string()));
+    assert!(skills.contains(&"managing-content".to_string()));
     // The bundle declares a third-party plugin.
     assert!(skills.contains(&"upskill-plugins".to_string()));
     // It declares none for Copilot CLI.
     let copilot = out.join("upskill-copilot");
-    assert!(
-        copilot
-            .join("skills/upskill-managing-content/SKILL.md")
-            .is_file()
-    );
+    assert!(copilot.join("skills/managing-content/SKILL.md").is_file());
     assert!(!copilot.join("skills/upskill-plugins").exists());
 
     let hooks: serde_json::Value =

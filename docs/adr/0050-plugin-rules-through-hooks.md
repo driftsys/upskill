@@ -212,8 +212,8 @@ writes.
 
 The implementation ([#765](https://github.com/driftsys/upskill/issues/765))
 changed [the roadmap](../roadmap.md), the specification, the book and the skill
-`upskill-managing-content`, which stated that no hook delivers rule text and
-that rules need `init`.
+`upskill-managing-content` (now `managing-content`), which stated that no hook
+delivers rule text and that rules need `init`.
 
 ## Changes at implementation (#765)
 
