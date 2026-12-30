@@ -92,10 +92,9 @@ pub fn render_rule(rule: &Rule, name: &str, body: &str, client: Client) -> Resul
 /// - Copilot: `name`, `description`, `model`, `tools` (per §4 mapping
 ///   where defined, else passthrough). `mode` not emitted.
 ///   `preload-skills` rendered as a prose `## Skills` section in the body.
-/// - opencode: `description`, `mode` (defaults to `subagent`), `model`,
-///   `tools` (lowercase). `name` is in filename per Appendix B and not
-///   emitted. `preload-skills` rendered as a prose `## Skills` section in
-///   the body.
+/// - opencode: `name`, `description`, `mode` (defaults to `subagent`),
+///   `model`, `permission` map. `preload-skills` rendered as a prose
+///   `## Skills` section in the body.
 pub fn render_agent(agent: &Agent, name: &str, body: &str, client: Client) -> Result<String> {
     let processed_body = directives::process(body, client)?;
     let processed_body = match client {

@@ -201,6 +201,122 @@ fn add_with_alias_installs_under_alternate_name() {
     );
 }
 
+/// The generated `name:` is the alias, not the name in the source: a client
+/// lists only one of two items that declare the same name (AD-0051).
+#[test]
+fn add_with_alias_writes_the_alias_as_the_generated_name() {
+    let tmp = TempDir::new().unwrap();
+    let home = tmp.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(tmp.path().join(".git")).unwrap();
+    let source = tmp.path().join("source");
+    let write_items = |body: &str| {
+        for (name, entry) in [
+            ("my-skill", "SKILL.md"),
+            ("my-rule", "RULE.md"),
+            ("my-agent", "AGENT.md"),
+        ] {
+            let dir = source.join(name);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(
+                dir.join(entry),
+                format!(
+                    "---\nschema: 1\nname: {name}\ndescription: Test\nclaude: {{name: {name}, color: teal}}\ncopilot: {{name: {name}, color: teal}}\nopencode: {{name: {name}, color: teal}}\n---\n\n{body}\n"
+                ),
+            )
+            .unwrap();
+        }
+    };
+    let check = |body: &str| {
+        for (path, name) in [
+            (".claude/skills/s2/SKILL.md", "s2"),
+            (".github/skills/s2/SKILL.md", "s2"),
+            (".agents/skills/s2/SKILL.md", "s2"),
+            (".claude/rules/r2.md", "r2"),
+            (".github/instructions/r2.instructions.md", "r2"),
+            (".agents/rules/r2/RULE.md", "r2"),
+            (".claude/agents/a2.md", "a2"),
+            (".github/agents/a2.agent.md", "a2"),
+            (".opencode/agents/a2.md", "a2"),
+        ] {
+            let text = fs::read_to_string(tmp.path().join(path))
+                .unwrap_or_else(|error| panic!("{path}: {error}"));
+            assert!(
+                text.contains(&format!("\nname: {name}\n")),
+                "{path}: {text}"
+            );
+            // The other keys of a client block stay.
+            assert!(text.contains("\ncolor: teal\n"), "{path}: {text}");
+            assert!(text.contains(body), "{path}: {text}");
+        }
+    };
+
+    write_items("First text.");
+    common::upskill_cmd(&home)
+        .current_dir(tmp.path())
+        .args(["add", "./source", "--as", "my-skill=s2"])
+        .args(["--as", "my-rule=r2", "--as", "my-agent=a2"])
+        .assert()
+        .success();
+    check("First text.");
+
+    write_items("Second text.");
+    common::upskill_cmd(&home)
+        .current_dir(tmp.path())
+        .args(["update", "--yes"])
+        .assert()
+        .success();
+    check("Second text.");
+}
+
+fn sha256_hex(text: &str) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(text.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// The bare form names the only item, and `update` repairs a generated name
+/// that an earlier version wrote, also when the source did not change.
+#[test]
+fn a_bare_alias_is_the_generated_name_and_update_repairs_an_old_one() {
+    let tmp = TempDir::new().unwrap();
+    let home = tmp.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(tmp.path().join(".git")).unwrap();
+    let dir = tmp.path().join("source/notes");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("SKILL.md"),
+        "---\nname: notes\ndescription: Test\nclaude: {name: notes}\n---\n\nText.\n",
+    )
+    .unwrap();
+    common::upskill_cmd(&home)
+        .current_dir(tmp.path())
+        .args(["add", "./source", "--claude", "--as", "notes2"])
+        .assert()
+        .success();
+    let path = tmp.path().join(".claude/skills/notes2/SKILL.md");
+    let new = fs::read_to_string(&path).unwrap();
+    assert!(new.contains("\nname: notes2\n"), "{new}");
+
+    // The state that upskill 0.11.0 left: the old name, recorded as its own.
+    let old = new.replace("name: notes2", "name: notes");
+    fs::write(&path, &old).unwrap();
+    let lock_path = tmp.path().join(".upskill-lock.json");
+    let lock = fs::read_to_string(&lock_path).unwrap();
+    let (new_hash, old_hash) = (sha256_hex(&new), sha256_hex(&old));
+    assert!(lock.contains(&new_hash), "{lock}");
+    fs::write(&lock_path, lock.replace(&new_hash, &old_hash)).unwrap();
+    common::upskill_cmd(&home)
+        .current_dir(tmp.path())
+        .args(["update", "--yes"])
+        .assert()
+        .success();
+    assert_eq!(fs::read_to_string(&path).unwrap(), new);
+}
+
 #[test]
 fn update_handles_aliased_items() {
     let tmp = TempDir::new().unwrap();
@@ -296,4 +412,74 @@ fn update_dry_run_handles_aliased_items() {
         .args(["update", "--dry-run"])
         .assert()
         .success();
+}
+
+/// Without an alias, a client block still sets the generated `name`.
+#[test]
+fn a_client_block_name_applies_to_an_item_without_an_alias() {
+    let tmp = TempDir::new().unwrap();
+    let home = tmp.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(tmp.path().join(".git")).unwrap();
+    for (name, entry) in [
+        ("my-skill", "SKILL.md"),
+        ("my-rule", "RULE.md"),
+        ("my-agent", "AGENT.md"),
+    ] {
+        let dir = tmp.path().join("source").join(name);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join(entry),
+            format!(
+                "---\nname: {name}\ndescription: Test\nclaude: {{name: shown}}\n---\n\nText.\n"
+            ),
+        )
+        .unwrap();
+    }
+    common::upskill_cmd(&home)
+        .current_dir(tmp.path())
+        .args(["add", "./source", "--claude"])
+        .assert()
+        .success();
+    for path in [
+        ".claude/skills/my-skill/SKILL.md",
+        ".claude/rules/my-rule.md",
+        ".claude/agents/my-agent.md",
+    ] {
+        let text = fs::read_to_string(tmp.path().join(path)).unwrap();
+        assert!(text.contains("\nname: shown\n"), "{path}: {text}");
+    }
+}
+
+/// An alias does not change references to the original name (debt #776).
+#[test]
+fn an_alias_does_not_change_the_references_of_other_items() {
+    let tmp = TempDir::new().unwrap();
+    let home = tmp.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(tmp.path().join(".git")).unwrap();
+    for (path, text) in [
+        (
+            "scanner/SKILL.md",
+            "---\nname: scanner\ndescription: Test\n---\n\nText.\n",
+        ),
+        (
+            "reviewer/AGENT.md",
+            "---\nname: reviewer\ndescription: Test\npreload-skills: [scanner]\n---\n\nUse the scanner skill.\n",
+        ),
+    ] {
+        let path = tmp.path().join("source").join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+    common::upskill_cmd(&home)
+        .current_dir(tmp.path())
+        .args(["add", "./source", "--claude", "--as", "scanner=scan2"])
+        .assert()
+        .success();
+    let skill = fs::read_to_string(tmp.path().join(".claude/skills/scan2/SKILL.md")).unwrap();
+    assert!(skill.contains("\nname: scan2\n"), "{skill}");
+    let agent = fs::read_to_string(tmp.path().join(".claude/agents/reviewer.md")).unwrap();
+    assert!(agent.contains("\n- scanner\n"), "{agent}");
+    assert!(agent.contains("Use the scanner skill."), "{agent}");
 }
