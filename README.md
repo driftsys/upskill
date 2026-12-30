@@ -30,14 +30,17 @@ copilot plugin install upskill@metapowers
 The upskill skills no longer have the prefix `upskill-` in their names. What
 `upskill update` does with an earlier install depends on how you installed them:
 
-- **By name, or with the earlier bundle `prompt-engineering`:** `update` removes
-  the old names and does not install the new ones. With the plugin, nothing more
-  is needed. Without it, for example for opencode, run
-  `upskill add driftsys/upskill` again with the flags that you used before.
-- **With the bundle `upskill`:** `update` replaces the old names with the new
-  ones. A skill that you excluded under its old name is installed under its new
-  name. Without the plugin, nothing more is needed. With the plugin, each skill
-  exists twice, so remove the copies after that `update`:
+- **With `upskill add driftsys/upskill`, with or without skill names, or with
+  the earlier bundle `prompt-engineering`:** `update` removes the old names and
+  does not install the new ones. With the plugin, nothing more is needed.
+  Without it, for example for opencode, run `upskill add driftsys/upskill` again
+  with the same client and scope flags. To select or exclude skills, give their
+  new names.
+- **With the bundle `upskill`, for example
+  `upskill add driftsys/upskill upskill`:** `update` replaces the old names with
+  the new ones. A skill that you excluded under its old name is installed under
+  its new name. Without the plugin, nothing more is needed. With the plugin,
+  each skill exists twice, so remove the copies after that `update`:
 
 ```bash
 upskill remove --global prompt-design prompt-distilling writing-rules writing-subagents writing-bundles evaluating-prompts managing-content

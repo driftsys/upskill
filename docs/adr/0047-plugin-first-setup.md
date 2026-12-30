@@ -7,7 +7,7 @@ Decision 2. Where Decision 2 refers to `plugins/` and to the notice hook files
 that `pack` embeds, it describes the behaviour before
 [#765](https://github.com/driftsys/upskill/issues/765). Also amended by
 [AD-0051](0051-commands-are-skills.md), which renames the skills (Decisions 5
-and 8). The design is
+and 8, and the consequences for existing installs). The design is
 [the plugin-first setup design](../archive/specs/2026-11-25-plugin-first-setup-design.md).
 
 ## Context
@@ -73,8 +73,8 @@ the name of a second program.
   of that bundle is removed, also an item that the user added by name, unless an
   installed item that the run did not evaluate requires it (issue #750); the
   user runs `upskill add <source> <item>` again to keep it, when the source
-  still holds the item. For an install by item name, `update` removes all seven
-  old skills as "no longer in source", since the rename of
+  still holds the item. For an install without a bundle, `update` removes the
+  installed old skills as "no longer in source", since the rename of
   [AD-0051](0051-commands-are-skills.md), and does not install the new names.
   For an install of the bundle `upskill`, `update` replaces the old names with
   the new names; a user who also has the plugin runs `upskill remove` on the new

@@ -94,7 +94,7 @@ excluded from this check, so a bundle may share its name with a hook.
 
 **Name collision prevention:** If your bundle is called `upskill`, don't have a
 skill directory also called `upskill/`. Use a distinct name for one of them
-(e.g., rename the skill to `using-upskill`).
+(e.g., rename the skill to `getting-started`).
 
 ### Naming the items
 
