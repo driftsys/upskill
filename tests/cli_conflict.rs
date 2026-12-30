@@ -221,7 +221,7 @@ fn add_with_alias_writes_the_alias_as_the_generated_name() {
             fs::write(
                 dir.join(entry),
                 format!(
-                    "---\nschema: 1\nname: {name}\ndescription: Test\nclaude: {{name: {name}}}\ncopilot: {{name: {name}}}\nopencode: {{name: {name}}}\n---\n\n{body}\n"
+                    "---\nschema: 1\nname: {name}\ndescription: Test\nclaude: {{name: {name}, color: teal}}\ncopilot: {{name: {name}, color: teal}}\nopencode: {{name: {name}, color: teal}}\n---\n\n{body}\n"
                 ),
             )
             .unwrap();
@@ -245,6 +245,8 @@ fn add_with_alias_writes_the_alias_as_the_generated_name() {
                 text.contains(&format!("\nname: {name}\n")),
                 "{path}: {text}"
             );
+            // The other keys of a client block stay.
+            assert!(text.contains("\ncolor: teal\n"), "{path}: {text}");
             assert!(text.contains(body), "{path}: {text}");
         }
     };
@@ -287,7 +289,7 @@ fn a_bare_alias_is_the_generated_name_and_update_repairs_an_old_one() {
     fs::create_dir_all(&dir).unwrap();
     fs::write(
         dir.join("SKILL.md"),
-        "---\nname: notes\ndescription: Test\n---\n\nText.\n",
+        "---\nname: notes\ndescription: Test\nclaude: {name: notes}\n---\n\nText.\n",
     )
     .unwrap();
     common::upskill_cmd(&home)
@@ -410,4 +412,74 @@ fn update_dry_run_handles_aliased_items() {
         .args(["update", "--dry-run"])
         .assert()
         .success();
+}
+
+/// Without an alias, a client block still sets the generated `name`.
+#[test]
+fn a_client_block_name_applies_to_an_item_without_an_alias() {
+    let tmp = TempDir::new().unwrap();
+    let home = tmp.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(tmp.path().join(".git")).unwrap();
+    for (name, entry) in [
+        ("my-skill", "SKILL.md"),
+        ("my-rule", "RULE.md"),
+        ("my-agent", "AGENT.md"),
+    ] {
+        let dir = tmp.path().join("source").join(name);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join(entry),
+            format!(
+                "---\nname: {name}\ndescription: Test\nclaude: {{name: shown}}\n---\n\nText.\n"
+            ),
+        )
+        .unwrap();
+    }
+    common::upskill_cmd(&home)
+        .current_dir(tmp.path())
+        .args(["add", "./source", "--claude"])
+        .assert()
+        .success();
+    for path in [
+        ".claude/skills/my-skill/SKILL.md",
+        ".claude/rules/my-rule.md",
+        ".claude/agents/my-agent.md",
+    ] {
+        let text = fs::read_to_string(tmp.path().join(path)).unwrap();
+        assert!(text.contains("\nname: shown\n"), "{path}: {text}");
+    }
+}
+
+/// An alias does not change references to the original name (debt #776).
+#[test]
+fn an_alias_does_not_change_the_references_of_other_items() {
+    let tmp = TempDir::new().unwrap();
+    let home = tmp.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(tmp.path().join(".git")).unwrap();
+    for (path, text) in [
+        (
+            "scanner/SKILL.md",
+            "---\nname: scanner\ndescription: Test\n---\n\nText.\n",
+        ),
+        (
+            "reviewer/AGENT.md",
+            "---\nname: reviewer\ndescription: Test\npreload-skills: [scanner]\n---\n\nUse the scanner skill.\n",
+        ),
+    ] {
+        let path = tmp.path().join("source").join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+    common::upskill_cmd(&home)
+        .current_dir(tmp.path())
+        .args(["add", "./source", "--claude", "--as", "scanner=scan2"])
+        .assert()
+        .success();
+    let skill = fs::read_to_string(tmp.path().join(".claude/skills/scan2/SKILL.md")).unwrap();
+    assert!(skill.contains("\nname: scan2\n"), "{skill}");
+    let agent = fs::read_to_string(tmp.path().join(".claude/agents/reviewer.md")).unwrap();
+    assert!(agent.contains("\n- scanner\n"), "{agent}");
+    assert!(agent.contains("Use the scanner skill."), "{agent}");
 }

@@ -494,6 +494,8 @@ Rules:
 
 - Implementations MUST merge these blocks into the client-specific output only
   for the matching client.
+- When the user installs an item under another name, implementations MUST NOT
+  merge the `name` key of a block, because the installed name replaces it.
 - Implementations MUST NOT emit passthrough blocks for non-matching clients.
 - Implementations MUST NOT validate the contents of passthrough blocks (they are
   opaque to the spec).
