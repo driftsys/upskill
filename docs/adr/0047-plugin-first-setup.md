@@ -5,7 +5,9 @@ Status: **accepted**. Date: 2026-11-26. Amends
 [AD-0050](0050-plugin-rules-through-hooks.md), which decides a change to
 Decision 2. Where Decision 2 refers to `plugins/` and to the notice hook files
 that `pack` embeds, it describes the behaviour before
-[#765](https://github.com/driftsys/upskill/issues/765). The design is
+[#765](https://github.com/driftsys/upskill/issues/765). Also amended by
+[AD-0051](0051-commands-are-skills.md), which renames the skills (Decisions 5
+and 8). The design is
 [the plugin-first setup design](../archive/specs/2026-11-25-plugin-first-setup-design.md).
 
 ## Context
@@ -50,13 +52,11 @@ the name of a second program.
 7. **Publishing.** The release step in `CONTRIBUTING.md` checks out the release
    tag and runs `pack` into a checkout of `driftsys/metapowers` with `--force`.
    The step is manual.
-8. **Existing installs.** A user who installed the skills with
-   `upskill add driftsys/upskill` gets each skill twice. The documentation tells
-   the user to run `upskill remove` on those skills, with `--global` for a
-   global install, before the next `upskill update`. No code or `doctor` check
-   handles it. Since the rename of [AD-0051](0051-commands-are-skills.md),
-   `update` removes the old names itself, and only an install of the bundle
-   `upskill` needs `upskill remove`.
+8. **Existing installs.** A user who has both the plugin and an install by
+   `upskill add` can have each skill twice. The documentation tells the user
+   when to run `upskill remove`. No code or `doctor` check handles it. Since the
+   rename of [AD-0051](0051-commands-are-skills.md), only an install of the
+   bundle `upskill` needs this step, after the next `upskill update`.
 
 ## Amendments to AD-0044
 
@@ -72,12 +72,13 @@ the name of a second program.
   by an earlier upskill has no `direct` field, so for the old install every item
   of that bundle is removed, also an item that the user added by name, unless an
   installed item that the run did not evaluate requires it (issue #750); the
-  user runs `upskill add <source> <item>` again to keep it. For an install by
-  item name, `update` removes the old `upskill-cli` as "no longer in source" and
-  keeps the other six old skills beside the plugin's copies. A user with the old
-  install runs `upskill remove` on the old names that stay, so that each skill
-  exists once. `remove` fails for a name that is not in the lockfile, so after
-  `update` the user gives it only the old names that `upskill list` still shows.
+  user runs `upskill add <source> <item>` again to keep it, when the source
+  still holds the item. For an install by item name, `update` removes all seven
+  old skills as "no longer in source", since the rename of
+  [AD-0051](0051-commands-are-skills.md), and does not install the new names.
+  For an install of the bundle `upskill`, `update` replaces the old names with
+  the new names; a user who also has the plugin runs `upskill remove` on the new
+  names, so that each skill exists once.
 - Publishing to `driftsys/metapowers` is a manual step of each release. A
   release can ship before the plugin is regenerated.
 - A tag exists a few minutes before its release binaries finish uploading, so

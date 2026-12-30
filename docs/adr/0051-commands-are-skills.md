@@ -2,7 +2,8 @@
 
 Status: **accepted**. Date: 2026-12-30. Amends
 [AD-0046](0046-plugin-mvp-components.md), Decisions 1, 8 and 11 and its other
-statements about the command kind, and one sentence of
+statements about the command kind, [AD-0047](0047-plugin-first-setup.md),
+Decisions 5 and 8, and one sentence of
 [AD-0002](0002-portable-content-format.md) (Decision 4). The direction is in
 [the synthesis of the ecosystem studies](../technotes/ecosystem/synthesis.md#decisions-of-2026-12-22).
 

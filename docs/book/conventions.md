@@ -108,8 +108,9 @@ This is a recommendation; `lint` does not check it.
 
 `upskill add` writes an item under its own name, without a plugin prefix. Two
 sources can therefore supply the same `(kind, name)`. `add` refuses to replace
-an item of another source; install one of the two under another name with
-`--as <alias>`. See the `writing-bundles` skill for the same rules.
+an item of another source unless `--force` is given; install one of the two
+under another name with `--as <alias>`. See the `writing-bundles` skill for the
+same rules.
 
 ## Scaffolding under the convention
 

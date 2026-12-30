@@ -26,12 +26,17 @@ recommendations visible.
 For opencode, or when you want no plugin, install the CLI (next section) and run
 `upskill add driftsys/upskill --global --opencode`.
 
-The upskill skills no longer have the prefix `upskill-` in their names. If you
-installed them before with `upskill add driftsys/upskill`, `upskill update`
-removes the old names, because the source no longer holds them, and does not
-install the new ones. The plugin provides the skills instead. An install of the
-bundle `upskill` is different: `update` replaces the old names with the new
-ones, so each skill exists twice. Remove the skills after that `update`:
+The upskill skills no longer have the prefix `upskill-` in their names. What
+`upskill update` does with an earlier install depends on how you installed them:
+
+- **By name, or with the earlier bundle `prompt-engineering`:** `update` removes
+  the old names and does not install the new ones. With the plugin, nothing more
+  is needed. Without it, for example for opencode, run
+  `upskill add driftsys/upskill` again with the flags that you used before.
+- **With the bundle `upskill`:** `update` replaces the old names with the new
+  ones. A skill that you excluded under its old name is installed under its new
+  name. Without the plugin, nothing more is needed. With the plugin, each skill
+  exists twice, so remove the copies after that `update`:
 
 ```bash
 upskill remove --global prompt-design prompt-distilling writing-rules writing-subagents writing-bundles evaluating-prompts managing-content
@@ -39,11 +44,6 @@ upskill remove --global prompt-design prompt-distilling writing-rules writing-su
 
 Leave out `--global` for a project install. `upskill list` shows what is
 installed.
-
-For opencode, run `upskill add driftsys/upskill --global --opencode` again after
-that `update`, unless you installed the bundle `upskill`. The bundle
-`prompt-engineering` was the earlier name of the bundle `upskill`: `update`
-drops its record and removes its items.
 
 ## Install
 

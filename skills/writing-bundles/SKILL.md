@@ -94,7 +94,7 @@ excluded from this check, so a bundle may share its name with a hook.
 
 **Name collision prevention:** If your bundle is called `upskill`, don't have a
 skill directory also called `upskill/`. Use a distinct name for one of them
-(e.g., rename the skill to `managing-content`).
+(e.g., rename the skill to `using-upskill`).
 
 ### Naming the items
 
@@ -113,7 +113,8 @@ in the bundle `upskill` is called as `/upskill:writing-rules`.
 - This is a recommendation. `upskill lint` does not check it.
 - `upskill add` writes an item under its own name, without a plugin prefix. Two
   sources can supply the same `(kind, name)`; `add` refuses to replace an item
-  of another source. The consumer then installs one of them with `--as <alias>`.
+  of another source unless `--force` is given. The consumer then installs one of
+  them with `--as <alias>`.
 - Co-located entrypoints keep one base name and differ only by kind
   (`writing-rules` skill + rule) — the resolver allows the same `name` across
   different kinds.
