@@ -134,6 +134,8 @@ For portability across clients:
   client-specific internal forms (`mcp__server__tool`) stay out of SSOT.
 - **No client-specific constructs.** No `$ARGUMENTS`, no `` !`cmd` ``, no
   `@path` imports, no `#tool:` references.
+  [AD-0051](0051-commands-are-skills.md), Decision 4, permits `$ARGUMENTS` in
+  the body of a skill.
 - **File references via standard markdown links** with relative paths.
 - **Fenced code blocks require language hints.** Use `text` when no specific
   language applies.

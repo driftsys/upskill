@@ -1,8 +1,9 @@
 # AD-0051 — Commands are skills, and the plugin gives the name prefix
 
 Status: **accepted**. Date: 2026-12-30. Amends
-[AD-0046](0046-plugin-mvp-components.md), Decisions 1, 8 and 11. The direction
-is in
+[AD-0046](0046-plugin-mvp-components.md), Decisions 1, 8 and 11 and its other
+statements about the command kind, and one sentence of
+[AD-0002](0002-portable-content-format.md) (Decision 4). The direction is in
 [the synthesis of the ecosystem studies](../technotes/ecosystem/synthesis.md#decisions-of-2026-12-22).
 
 Epic: [#291](https://github.com/driftsys/upskill/issues/291).
@@ -22,7 +23,7 @@ the user can call, and `add` and `update` skip it. The kind has these problems:
   command.
 - The kind always blocks the model from calling the item. In most cases the
   author wants both the user and the model to be able to call it.
-- The clients treat a command as a form of skill (see the
+- Three clients state that a command is a skill (see the
   [client study](../technotes/ecosystem/synthesis.md#findings-of-the-client-study)).
 
 No `COMMAND.md` exists in `driftsys/metapowers`. In this repository only two
@@ -49,37 +50,47 @@ no prefix in its item names: `/superpowers:writing-plans`.
    skill that only the user should start, for example one that publishes or
    deletes something. `argument-hint` is documented beside it. Both fields
    already pass through unchanged, so no code is added.
-4. **No migration.** A directory that holds only `COMMAND.md` is no longer an
+4. **A skill body may hold `$ARGUMENTS`.** Section 5.5 of the content format
+   prohibits this variable in text that reaches every client, except in the body
+   of a command. That exception moves to skills, and the renderer keeps the
+   variable unchanged. The ban on `$ARGUMENTS` in AD-0002 no longer applies to
+   skills.
+5. **No migration.** A directory that holds only `COMMAND.md` is no longer an
    item, and no message names the old kind. The change is breaking and is marked
    as such in the changelog.
-5. **The two fixtures become skills** with `disable-model-invocation: true`, so
+6. **The two fixtures become skills** with `disable-model-invocation: true`, so
    the tests continue to cover a user-only skill in `pack` output.
 
 ### Names
 
-6. **The plugin name is the prefix.** `pack` names the plugin after the bundle,
+7. **The plugin name is the prefix.** `pack` names the plugin after the bundle,
    and the client adds that name. The name of a skill or an agent does not
    repeat the bundle name: `writing-rules` in the bundle `upskill` is called as
-   `/upskill:writing-rules`.
-7. **A name states the action,** as in `writing-rules` or
+   `/upskill:writing-rules`. The generated skill `<bundle>-plugins` of
+   [AD-0050](0050-plugin-rules-through-hooks.md) keeps its name.
+8. **A name states the action,** as in `writing-rules` or
    `reviewing-a-pull-request`. A single general noun such as `rules` is avoided.
-8. **A family prefix is used only for a group inside a bundle,** as in
+9. **A family prefix is used only for a group inside a bundle,** as in
    `tech-diagramming-d2` and `tech-diagramming-plantuml`. It names the subject
    and not the bundle.
-9. **A bundle name is short and stable,** because the user types it in each
-   call.
-10. **Rules and hooks keep a free choice.** No user calls them by name.
-11. **The convention is a recommendation.** `lint` does not check it.
+10. **A bundle name is short and stable,** because the user types it in each
+    call.
+11. **Rules and hooks keep a free choice.** No user calls them by name.
+12. **The convention is a recommendation.** `lint` does not check it.
 
-The skills of the bundle `upskill` are renamed to follow Decision 6 in a
+The skills of the bundle `upskill` are renamed to follow Decision 7 in a
 separate change, together with the references to them.
 
 ## Consequences
 
 - `add` writes a skill under its own name, without a plugin prefix. Two sources
   can therefore supply the same name more often. `add` already refuses to
-  replace an item of another source, and `--as <alias>` installs it under a
-  different name.
+  replace an item of another source.
+- `--as <alias>` does not fully solve such a conflict today. It changes the
+  directory and the recorded name, but the generated `SKILL.md` keeps the
+  original `name`, and Copilot CLI 1.0.129 then lists only one of the two
+  skills. The generated `name` must follow the alias before the skills of the
+  bundle `upskill` are renamed.
 - opencode receives content only through `add`, so its users see the name
   without a prefix.
 - A plugin holds the items of its whole `requires` closure. An item of a
@@ -91,6 +102,8 @@ separate change, together with the references to them.
 
 - Whether opencode obeys `disable-model-invocation`. If it does not, its model
   can start a skill that is meant only for the user.
+- Whether opencode and Copilot replace `$ARGUMENTS` in the body of a skill that
+  `add` installed.
 
 ## Alternatives considered
 

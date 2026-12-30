@@ -94,8 +94,8 @@ is fixed in that change or before it.
 Status on 2026-11-29: the K1 debt, the K2 triage, the `docs/wip/` triage and the
 harness deletion are done. Stage 1 is complete when the K2 issues that the
 triage kept open, and the debt filed by the stage 2 reviews, are fixed or
-closed. Stage 2 is complete, so stage 1 is now the only stage that blocks stage
-3.
+closed. Stage 2 is complete, so stage 1 is now the only stage that blocks
+stage 3.
 
 - Fix the K1 debt (#570, #613). Done.
 - Triage the K2 debt filed against #283: fix the items that change behavior,
@@ -226,9 +226,10 @@ regression and migration tests. Refactoring does not expand product scope.
 
 ## Stage 4 — Codex adapter
 
-Add Codex as a client for rules, skills and agents, then hooks and commands,
-with its own short design. Codex starts as experimental and becomes supported
-when its smoke run passes.
+Add Codex as a client for rules, skills and agents, then hooks, with its own
+short design. A command is a skill
+([AD-0051](https://github.com/driftsys/upskill/blob/main/docs/adr/0051-commands-are-skills.md)).
+Codex starts as experimental and becomes supported when its smoke run passes.
 
 ## Stage 5 — Extra capabilities
 
