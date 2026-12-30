@@ -85,7 +85,9 @@ jobs:
         run: |
           results="${{ join(needs.*.result, ' ') }}"
           for r in $results; do
-            if [ "$r" = "failure" ] || [ "$r" = "cancelled" ]; then
+            # A job that got no runner ends as "abandoned", not as "failure".
+            if [ "$r" != "success" ]; then
+              echo "a job ended with the result: $r"
               exit 1
             fi
           done
