@@ -1554,7 +1554,8 @@ struct ParsedItem {
 /// to `report.planned` and one [`InstalledItem`] per client to
 /// `report.items`. Writes nothing. An item whose source name is in
 /// `names.excludes` is skipped. `names.aliases` gives the installed name,
-/// which drives the output paths and the resource link rewrite.
+/// which drives the generated `name:`, the output paths and the resource
+/// link rewrite.
 fn install_items_of_kind(
     kind: ItemKind,
     source: &Path,
@@ -1616,6 +1617,7 @@ fn plan_item_dirs(
                     .with_context(|| format!("parse {}", entry_path.display()))?;
                 let name = super::discovery::effective_name(kind, skill.name.as_deref(), &folder);
                 let selection = selection_for(&name);
+                let installed = names.alias_for(&name).unwrap_or(&name);
                 let aud = skill.audience.clone();
                 let ignore = skill.ignore.clone();
                 let mut out = Vec::new();
@@ -1623,7 +1625,7 @@ fn plan_item_dirs(
                     if !targets(client, aud.as_deref()) || !selection.targets_generation(client) {
                         continue;
                     }
-                    let rendered = generate::render_skill(&skill, &name, body, client)
+                    let rendered = generate::render_skill(&skill, installed, body, client)
                         .with_context(|| format!("render skill {} for {:?}", name, client))?;
                     out.push((client, rendered));
                 }
@@ -1638,6 +1640,7 @@ fn plan_item_dirs(
                     .with_context(|| format!("parse {}", entry_path.display()))?;
                 let name = super::discovery::effective_name(kind, rule.name.as_deref(), &folder);
                 let selection = selection_for(&name);
+                let installed = names.alias_for(&name).unwrap_or(&name);
                 let aud = rule.audience.clone();
                 let ignore = rule.ignore.clone();
                 let mut out = Vec::new();
@@ -1645,7 +1648,7 @@ fn plan_item_dirs(
                     if !targets(client, aud.as_deref()) || !selection.targets_generation(client) {
                         continue;
                     }
-                    let rendered = generate::render_rule(&rule, &name, body, client)
+                    let rendered = generate::render_rule(&rule, installed, body, client)
                         .with_context(|| format!("render rule {} for {:?}", name, client))?;
                     out.push((client, rendered));
                 }
@@ -1660,6 +1663,7 @@ fn plan_item_dirs(
                     .with_context(|| format!("parse {}", entry_path.display()))?;
                 let name = super::discovery::effective_name(kind, agent.name.as_deref(), &folder);
                 let selection = selection_for(&name);
+                let installed = names.alias_for(&name).unwrap_or(&name);
                 let aud = agent.audience.clone();
                 let ignore = agent.ignore.clone();
                 let mut out = Vec::new();
@@ -1667,7 +1671,7 @@ fn plan_item_dirs(
                     if !targets(client, aud.as_deref()) || !selection.targets_generation(client) {
                         continue;
                     }
-                    let rendered = generate::render_agent(&agent, &name, body, client)
+                    let rendered = generate::render_agent(&agent, installed, body, client)
                         .with_context(|| format!("render agent {} for {:?}", name, client))?;
                     out.push((client, rendered));
                 }

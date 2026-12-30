@@ -87,12 +87,12 @@ separate change, together with the references to them.
 - `add` writes a skill under its own name, without a plugin prefix. Two sources
   can therefore supply the same name more often. `add` already refuses to
   replace an item of another source.
-- `--as <alias>` does not fully solve such a conflict today. It changes the
-  directory and the recorded name, but the generated `SKILL.md` keeps the
-  original `name`, and Copilot CLI then lists only one of the two skills
-  (observed on 2026-12-30 with Copilot CLI 1.0.129 and upskill 0.10.2, in the
-  review of this record). The generated `name` must follow the alias before the
-  skills of the bundle `upskill` are renamed.
+- `--as <alias>` solves such a conflict only if the generated `name` follows the
+  alias. Up to upskill 0.11.0 it changed the directory and the recorded name,
+  but the generated `SKILL.md` kept the original `name`, and Copilot CLI then
+  listed only one of the two skills (observed on 2026-12-30 with Copilot CLI
+  1.0.129 and upskill 0.10.2, in the review of this record). This is corrected
+  before the skills of the bundle `upskill` are renamed.
 - opencode receives content only through `add`, so its users see the name
   without a prefix.
 - A plugin holds the items of its whole `requires` closure. An item of a

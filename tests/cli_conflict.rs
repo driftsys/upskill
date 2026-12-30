@@ -201,6 +201,69 @@ fn add_with_alias_installs_under_alternate_name() {
     );
 }
 
+/// The generated `name:` is the alias, not the name in the source: a client
+/// lists only one of two items that declare the same name (AD-0051).
+#[test]
+fn add_with_alias_writes_the_alias_as_the_generated_name() {
+    let tmp = TempDir::new().unwrap();
+    let home = tmp.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(tmp.path().join(".git")).unwrap();
+    let source = tmp.path().join("source");
+    let write_items = |body: &str| {
+        for (name, entry) in [
+            ("my-skill", "SKILL.md"),
+            ("my-rule", "RULE.md"),
+            ("my-agent", "AGENT.md"),
+        ] {
+            let dir = source.join(name);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(
+                dir.join(entry),
+                format!("---\nschema: 1\nname: {name}\ndescription: Test\n---\n\n{body}\n"),
+            )
+            .unwrap();
+        }
+    };
+    // opencode agents have no `name:` field, and opencode reads the file name.
+    let check = |body: &str| {
+        for (path, name) in [
+            (".claude/skills/s2/SKILL.md", "s2"),
+            (".github/skills/s2/SKILL.md", "s2"),
+            (".agents/skills/s2/SKILL.md", "s2"),
+            (".claude/rules/r2.md", "r2"),
+            (".github/instructions/r2.instructions.md", "r2"),
+            (".claude/agents/a2.md", "a2"),
+            (".github/agents/a2.agent.md", "a2"),
+        ] {
+            let text = fs::read_to_string(tmp.path().join(path))
+                .unwrap_or_else(|error| panic!("{path}: {error}"));
+            assert!(
+                text.contains(&format!("\nname: {name}\n")),
+                "{path}: {text}"
+            );
+            assert!(text.contains(body), "{path}: {text}");
+        }
+    };
+
+    write_items("First text.");
+    common::upskill_cmd(&home)
+        .current_dir(tmp.path())
+        .args(["add", "./source", "--as", "my-skill=s2"])
+        .args(["--as", "my-rule=r2", "--as", "my-agent=a2"])
+        .assert()
+        .success();
+    check("First text.");
+
+    write_items("Second text.");
+    common::upskill_cmd(&home)
+        .current_dir(tmp.path())
+        .args(["update", "--yes"])
+        .assert()
+        .success();
+    check("Second text.");
+}
+
 #[test]
 fn update_handles_aliased_items() {
     let tmp = TempDir::new().unwrap();
