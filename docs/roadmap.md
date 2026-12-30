@@ -226,9 +226,10 @@ regression and migration tests. Refactoring does not expand product scope.
 
 ## Stage 4 — Codex adapter
 
-Add Codex as a client for rules, skills and agents, then hooks and commands,
-with its own short design. Codex starts as experimental and becomes supported
-when its smoke run passes.
+Add Codex as a client for rules, skills and agents, then hooks, with its own
+short design. A command is a skill
+([AD-0051](https://github.com/driftsys/upskill/blob/main/docs/adr/0051-commands-are-skills.md)).
+Codex starts as experimental and becomes supported when its smoke run passes.
 
 ## Stage 5 — Extra capabilities
 

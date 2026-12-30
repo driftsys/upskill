@@ -6,7 +6,11 @@ Status: **accepted**. Date: 2026-11-24. Resolves
 [AD-0050](0050-plugin-rules-through-hooks.md), which decides changes to
 Decisions 2, 4, 5 and 8. Where the decisions below refer to `init`, `--source`,
 the notice hook or the delivery of rules, they describe the behaviour before
-[#765](https://github.com/driftsys/upskill/issues/765). The design is
+[#765](https://github.com/driftsys/upskill/issues/765). Also amended by
+[AD-0051](0051-commands-are-skills.md), which decides the removal of the command
+item kind (Decisions 1, 8 and 11). The other statements about command items in
+this record, and the rejected alternative "No command kind", describe the state
+before AD-0051. The design is
 [the plugin MVP design](../wip/specs/2026-11-24-plugin-mvp-design.md); the
 evidence is [technote T4](../technotes/t4-copilot-plugin-component-trials.md).
 
