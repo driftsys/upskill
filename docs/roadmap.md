@@ -17,13 +17,15 @@ and MCP servers, and `pack` releases it in the plugin formats that the clients
 install by themselves. `add` and `update` stay for the content that no plugin
 carries, such as a rule with a path scope and all content for OpenCode, and for
 teams that commit the installed files. Investment in them is limited: they
-receive fixes and what the Codex adapter needs. A restore from the lockfile and
-a check mode for CI are added if a user asks. Other new work goes to the author
-and release commands. Governance (a policy file, a scanner, the approval of
-executables) is postponed. These are the
+receive fixes. A restore from the lockfile and a check mode for CI are added if
+a user asks. Other new work goes to the author and release commands. Governance
+(a policy file, a scanner, the approval of executables) is postponed. These are
+the
 [decisions of 2026-12-22](https://github.com/driftsys/upskill/blob/main/docs/technotes/ecosystem/synthesis.md#decisions-of-2026-12-22),
 taken after the
 [study of comparable tools](https://github.com/driftsys/upskill/blob/main/docs/technotes/ecosystem/README.md).
+
+The Codex adapter also needs changes to `add` and `update` (AD-0049).
 
 Claude Code and Copilot CLI are supported; OpenCode is experimental; Codex is
 the next client. **`driftsys/metapowers` is the marketplace repository.**
@@ -265,10 +267,10 @@ read it and keeps its own output.
    [AD-0050](https://github.com/driftsys/upskill/blob/main/docs/adr/0050-plugin-rules-through-hooks.md).
 2. **Trial on Copilot CLI.** The same output replaces the present Copilot CLI
    output if skills, agents, hooks, MCP servers and LSP servers still work
-   there. Agents and hooks are the main risks: the format does not define
-   agents, and it defines portable hooks only since version 1.1, which Codex
-   0.179.0 refuses. The two clients may therefore need a different hook file in
-   one layout.
+   there. Agents, LSP servers and hooks are the main risks: the format does not
+   define agents or LSP servers, and it defines portable hooks only since
+   version 1.1, which Codex 0.179.0 refuses. The two clients may therefore need
+   a different hook file in one layout.
    [AD-0046](https://github.com/driftsys/upskill/blob/main/docs/adr/0046-plugin-mvp-components.md)
    rejected the format for Copilot CLI because it loads no rules. Rules now
    arrive through hooks, so a passed trial leads to an amendment of that record.
