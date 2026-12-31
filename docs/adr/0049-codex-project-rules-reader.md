@@ -10,7 +10,7 @@ evidence is [the Codex client research](../technotes/codex-client-research.md)
 and [the Codex rule trials](../technotes/codex-rule-adapter-trial.md).
 
 Epic: [#291](https://github.com/driftsys/upskill/issues/291), stage 4 of the
-[roadmap](../roadmap.md#stage-4--codex-adapter).
+[roadmap](../roadmap.md#stage-4--agent-plugins-output-and-codex-adapter).
 
 This record decides planned work. When it is accepted, no change that it decides
 is implemented.
