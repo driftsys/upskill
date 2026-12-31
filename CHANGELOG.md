@@ -1,5 +1,45 @@
 # Changelog
 
+## [0.12.0] (2026-12-31)
+
+### Features
+
+- **skills:** remove the upskill- prefix from the seven skill names ([#778])
+  ([9b729bb])
+- remove the COMMAND.md item kind ([#774]) ([1541033])
+
+### Bug Fixes
+
+- **ci:** fail the summary job unless every job succeeded ([#777]) ([8fd0276])
+- **add:** write the alias of --as as the generated name ([#775]) ([86d26af])
+
+### Documentation
+
+- **adr:** commands are skills, and the plugin gives the name prefix (AD-0051)
+  ([#772]) ([d7cb257])
+
+### BREAKING CHANGES
+
+- the skills of the bundle upskill have new names without the prefix upskill-.
+  `upskill update` removes the old names. It installs the new names only for an
+  install of the bundle upskill.
+- `COMMAND.md` is no longer an item, `upskill new command` is an error, and
+  `items.commands` in a bundle is ignored as any other unknown key. Rename
+  `COMMAND.md` to `SKILL.md` and list it under `items.skills`. Add
+  `disable-model-invocation: true` if only the user should start it.
+
+[0.12.0]: https://github.com/driftsys/upskill/compare/v0.11.0...v0.12.0
+[9b729bb]: https://github.com/driftsys/upskill/commit/9b729bb
+[#778]: https://github.com/driftsys/upskill/issues/778
+[1541033]: https://github.com/driftsys/upskill/commit/1541033
+[#774]: https://github.com/driftsys/upskill/issues/774
+[8fd0276]: https://github.com/driftsys/upskill/commit/8fd0276
+[#777]: https://github.com/driftsys/upskill/issues/777
+[86d26af]: https://github.com/driftsys/upskill/commit/86d26af
+[#775]: https://github.com/driftsys/upskill/issues/775
+[d7cb257]: https://github.com/driftsys/upskill/commit/d7cb257
+[#772]: https://github.com/driftsys/upskill/issues/772
+
 ## [0.11.0] (2026-12-24)
 
 ### Documentation
