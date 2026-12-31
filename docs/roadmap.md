@@ -1,8 +1,8 @@
 # Upskill roadmap
 
-Updated: **2026-11-29**. Status: **planned delivery scope**. The MVP is released
-(0.9.0 to 0.9.3), and stage 2 is released (0.9.4 to 0.9.8). The other stages are
-listed in delivery order and are not implemented unless a stage says so. Release
+Updated: **2026-12-31**. Status: **planned delivery scope**. The MVP and the
+plugin distribution are released (0.9.0 to 0.12.0). The other stages are listed
+in delivery order and are not implemented unless a stage says so. Release
 numbers and dates of these stages will be assigned separately.
 
 ## Direction
@@ -12,12 +12,18 @@ choosing native conventions/configuration or active plugin behavior for each
 feature. Decisions prioritize **reliability and performance**, then
 **maintainability as clients evolve**.
 
-The plugin MVP is completed, and the shipped features are stabilized in
-parallel, before a new client is added. Claude Code and Copilot CLI are
-supported; OpenCode is experimental; Codex is the next client. Each client can
-receive a thin upskill plugin integration backed by shared Rust CLI logic.
-Client-specific packages can share one source repository.
-**`driftsys/metapowers` is the marketplace repository.**
+**Plugins come first.** upskill keeps one source of rules, skills, agents, hooks
+and MCP servers, and `pack` releases it in the plugin formats that the clients
+install by themselves. `add` and `update` deploy only what no plugin carries,
+such as a rule with a path scope and all content for OpenCode. They receive
+fixes, and new work goes to the author and release commands. Governance (a
+policy file, a scanner, the approval of executables) is postponed. These are the
+[decisions of 2026-12-22](https://github.com/driftsys/upskill/blob/main/docs/technotes/ecosystem/synthesis.md#decisions-of-2026-12-22),
+taken after the
+[study of comparable tools](https://github.com/driftsys/upskill/blob/main/docs/technotes/ecosystem/README.md).
+
+Claude Code and Copilot CLI are supported; OpenCode is experimental; Codex is
+the next client. **`driftsys/metapowers` is the marketplace repository.**
 
 Plugin packaging and runtime loading are separate decisions: a plugin can
 distribute or update content that the client loads through native conventions.
@@ -33,18 +39,29 @@ client receives a support level instead of passing release gates.
 
 ## Delivery order
 
-| Stage | Content                                                                | Tracking   |
-| ----- | ---------------------------------------------------------------------- | ---------- |
-| MVP   | Install, update, removal and notices for Claude Code and Copilot CLI.  | #283       |
-| 1     | Stabilize the shipped features: review debt and old working documents. | #283, #291 |
-| 2     | Plugin MVP: hooks, commands, MCP and LSP servers, catalog, smoke test. | #291       |
-| 3     | Refactor where the Codex adapter needs it.                             | #291       |
-| 4     | Codex adapter.                                                         | #291       |
-| 5     | Extra capabilities: tools, permissions, hooks outside a plugin, MCP.   | #291       |
+| Stage | Content                                                                | State                                       | Tracking   |
+| ----- | ---------------------------------------------------------------------- | ------------------------------------------- | ---------- |
+| MVP   | Install, update, removal and notices for Claude Code and Copilot CLI.  | Released                                    | #283       |
+| 1     | Stabilize the shipped features: review debt and old working documents. | Complete; K2 debt remains                   | #283, #291 |
+| 2     | Plugin distribution: hooks, MCP and LSP servers, catalog, rules.       | Released; one smoke test and one fix remain | #291       |
+| 3     | Refactor where the Codex adapter needs it.                             | Part of stage 4                             | #291       |
+| 4     | Agent Plugins output and Codex adapter.                                | Next                                        | #291       |
+| 5     | Extra capabilities: tools, permissions, hooks outside a plugin, MCP.   | Not started                                 | #291       |
 
-Stages 1 and 2 run in parallel. Stabilizing the shipped features does not block
-the design and development of the plugin MVP; both must be complete before stage
-3 starts.
+The next work, in this order:
+
+1. **A warning for dropped agent tools** (stage 2). The Copilot output of an
+   agent keeps only the tools `bash`, `web-fetch` and `web-search`, and drops
+   the others without a message.
+2. **The hosted-marketplace smoke test of the rule hooks** (stage 2).
+3. **The Agent Plugins output of `pack`, for Codex** (stage 4).
+4. **A trial of the same output on Copilot CLI** (stage 4).
+5. **The rest of the Codex adapter** (stage 4).
+
+In parallel, a first team outside this project tries the plugins. The
+[demand study](https://github.com/driftsys/upskill/blob/main/docs/technotes/ecosystem/demand.md)
+names this as the most useful next evidence. No K0 or K1 issue is open. A K2
+debt issue is fixed when other work touches the same code.
 
 ## MVP — Released
 
@@ -87,20 +104,16 @@ After 0.9.0:
 
 ## Stage 1 — Stabilize the shipped features
 
-Fix or close the review debt that the MVP and `pack` left open. This work runs
-in parallel with stage 2. A debt item that touches the code of a stage 2 change
-is fixed in that change or before it.
+Fix or close the review debt that the MVP and `pack` left open. This work ran in
+parallel with stage 2. A debt item that touches the code of a stage 2 change was
+fixed in that change or before it.
 
-Status on 2026-11-29: the K1 debt, the K2 triage, the `docs/wip/` triage and the
-harness deletion are done. Stage 1 is complete when the K2 issues that the
-triage kept open, and the debt filed by the stage 2 reviews, are fixed or
-closed. Stage 2 is complete, so stage 1 is now the only stage that blocks
-stage 3.
+The planned work of this stage was completed on 2026-12-07. The K2 debt that is
+still open does not block another stage.
 
 - Fix the K1 debt (#570, #613). Done.
 - Triage the K2 debt filed against #283: fix the items that change behavior,
-  close or merge the others. The triage (#624) is done; the issues it kept open
-  remain.
+  close or merge the others. Done (#624).
 - Triage the working documents in `docs/wip/` (#536). Done on 2026-11-23: only
   the hook item kind design stayed there, and the
   [archive](https://github.com/driftsys/upskill/blob/main/docs/archive/README.md#triage-of-2026-11-23)
@@ -204,39 +217,63 @@ Implemented in #765 for Claude Code and Copilot CLI:
 - `pack` writes the skill `<bundle>-plugins`, which lists the third-party
   plugins that the bundle declares for the client.
 
-Not implemented:
+Remaining work of this stage:
 
-- The Codex output of `pack` and the changes to the Codex reader of
-  [ADR-0049](https://github.com/driftsys/upskill/blob/main/docs/adr/0049-codex-project-rules-reader.md).
-- The hosted-marketplace smoke test of the rule hooks. Plugin rules are
-  experimental until it passes in each client.
+- **A warning for dropped agent tools.** `map_tool` in the Copilot output has no
+  name for `read`, `write`, `edit`, `grep` and `glob`, so these tools are
+  dropped without a message. When all tools of an agent are dropped, the output
+  has no `tools` key. Whether Copilot CLI then gives the agent every tool was
+  not determined; the
+  [audit of upskill](https://github.com/driftsys/upskill/blob/main/docs/technotes/ecosystem/upskill.md)
+  has the details.
+- **The hosted-marketplace smoke test of the rule hooks.** Plugin rules are
+  experimental until it passes in each client (AD-0050, Decision 15).
 
 ## Stage 3 — Refactor where the Codex adapter needs it
 
-Consolidate the implementation where adding a fourth client would otherwise
-duplicate code.
+This is not a separate stage before stage 4. The refactoring is done inside the
+stage 4 changes, only where a fourth client would otherwise duplicate code.
 
-- Remove dead code and obsolete adapter paths proven unused by supported
-  installations.
 - Replace duplicated generation, configuration and lifecycle logic with shared
   code where the client contracts actually match.
-- Simplify module boundaries using the working adapters as evidence, rather than
-  designing abstractions ahead of their use.
+- Remove dead code and obsolete adapter paths that these changes make unused.
 - Update tests and documentation to describe the resulting architecture.
 
-The exit gate is unchanged behavior for the supported matrix, verified by its
-regression and migration tests. Refactoring does not expand product scope.
+Each change keeps the behavior of the supported clients, verified by their
+regression tests.
 
-## Stage 4 — Codex adapter
+## Stage 4 — Agent Plugins output and Codex adapter
 
-Add Codex as a client for rules, skills and agents, then hooks, with its own
-short design. A command is a skill
+Add Codex as a client for rules, skills and agents, then hooks. A command is a
+skill
 ([AD-0051](https://github.com/driftsys/upskill/blob/main/docs/adr/0051-commands-are-skills.md)).
 Codex starts as experimental and becomes supported when its smoke run passes.
 
+[Agent Plugins](https://github.com/driftsys/upskill/blob/main/docs/technotes/ecosystem/standards.md)
+is a plugin format that Codex, Copilot and Cursor read. Claude Code does not
+read it and keeps its own output.
+
+1. **Agent Plugins output of `pack`, for Codex.** The Codex output uses the
+   Agent Plugins 1.0 root manifest
+   ([AD-0049](https://github.com/driftsys/upskill/blob/main/docs/adr/0049-codex-project-rules-reader.md),
+   Decision 7) and the rule hooks of
+   [AD-0050](https://github.com/driftsys/upskill/blob/main/docs/adr/0050-plugin-rules-through-hooks.md).
+2. **Trial on Copilot CLI.** The same output replaces the present Copilot CLI
+   output if skills, agents, hooks and MCP servers still work there. Agents are
+   the main risk, because the format does not define them.
+   [AD-0046](https://github.com/driftsys/upskill/blob/main/docs/adr/0046-plugin-mvp-components.md)
+   rejected the format for Copilot CLI because it loads no rules. Rules now
+   arrive through hooks, so a passed trial leads to an amendment of that record.
+   If the trial fails, the present Copilot CLI output stays.
+3. **Project rules for Codex.** `add` writes the committed index file, and the
+   setup plugin holds its reader (AD-0049, amended by AD-0050).
+4. **Agent files for Codex.** Agents are outside the Agent Plugins format.
+
 ## Stage 5 — Extra capabilities
 
-Extend the client adapters with these managed capabilities:
+Extend the client adapters with these managed capabilities. The scope of this
+stage is reviewed before it starts, because the clients now manage more of these
+capabilities for plugins, and `add` and `update` receive limited investment:
 
 | Capability     | Scope                                                                                                      |
 | -------------- | ---------------------------------------------------------------------------------------------------------- |
