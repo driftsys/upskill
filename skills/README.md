@@ -14,19 +14,19 @@ skills/
 ├── README.md                       (this file)
 ├── NOTICE                          attribution for vendored methodology
 ├── upskill.bundle.yaml             one-shot install of the discipline
-├── upskill-prompt-design/          umbrella / orientation
+├── prompt-design/                  umbrella / orientation
 │   └── SKILL.md
-├── upskill-prompt-distilling/      decompose authoring intent + place across layers
+├── prompt-distilling/              decompose authoring intent + place across layers
 │   └── SKILL.md
-├── upskill-writing-rules/          per-layer authoring methodology
+├── writing-rules/                  per-layer authoring methodology
 │   └── SKILL.md
-├── upskill-writing-subagents/      per-layer authoring methodology
+├── writing-subagents/              per-layer authoring methodology
 │   └── SKILL.md
-├── upskill-evaluating-prompts/     RED-GREEN-REFACTOR cycle + scenario batteries
+├── evaluating-prompts/             RED-GREEN-REFACTOR cycle + scenario batteries
 │   └── SKILL.md
-├── upskill-writing-bundles/        .bundle.yaml authoring + plugin declarations
+├── writing-bundles/                .bundle.yaml authoring + plugin declarations
 │   └── SKILL.md
-├── upskill-managing-content/       lifecycle operations
+├── managing-content/               lifecycle operations
 │   └── SKILL.md
 └── upskill-setup/                  session-start hook
     ├── HOOK.md
@@ -35,10 +35,10 @@ skills/
 
 ## Status
 
-All skills are v0.1.0 except `upskill-prompt-distilling` (v0.3.0, renamed from
-`picking-the-layer`) and `upskill-managing-content` (v0.2.0, rewritten against
-the real CLI surface). None have yet been through their own RED-GREEN-REFACTOR
-cycle. Each carries an "Honest caveats" section flagging this.
+All skills are v0.1.0 except `prompt-distilling` (v0.3.0, renamed from
+`picking-the-layer`) and `managing-content` (v0.2.0, rewritten against the real
+CLI surface). None have yet been through their own RED-GREEN-REFACTOR cycle.
+Each carries an "Honest caveats" section flagging this.
 
 ## Not yet present
 
@@ -95,17 +95,16 @@ To install one item without the rest of the bundle, point at the registry
 directory and pass the item name as a filter:
 
 ```bash
-upskill add ./skills upskill-prompt-design   # just the umbrella skill
+upskill add ./skills prompt-design   # just the umbrella skill
 ```
 
-See `upskill-managing-content/SKILL.md` for the full lifecycle.
+See `managing-content/SKILL.md` for the full lifecycle.
 
 ## Recommended adoption sequence
 
 1. Vendor `writing-skills` from superpowers.
-2. Run `upskill-evaluating-prompts`' methodology against
-   `upskill-prompt-distilling` (most-activated skill) to validate the meta-skill
-   methodology.
+2. Run `evaluating-prompts`' methodology against `prompt-distilling`
+   (most-activated skill) to validate the meta-skill methodology.
 3. Iterate based on findings.
 4. Roll out to pilot team(s).
 5. Iterate based on real authoring use.

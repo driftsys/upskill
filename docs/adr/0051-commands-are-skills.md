@@ -2,14 +2,15 @@
 
 Status: **accepted**. Date: 2026-12-30. Amends
 [AD-0046](0046-plugin-mvp-components.md), Decisions 1, 8 and 11 and its other
-statements about the command kind, and one sentence of
-[AD-0002](0002-portable-content-format.md) (Decision 4). The direction is in
+statements about the command kind, [AD-0047](0047-plugin-first-setup.md),
+Decisions 5 and 8 and its consequences for existing installs, and one sentence
+of [AD-0002](0002-portable-content-format.md) (Decision 4). The direction is in
 [the synthesis of the ecosystem studies](../technotes/ecosystem/synthesis.md#decisions-of-2026-12-22).
 
 Epic: [#291](https://github.com/driftsys/upskill/issues/291).
 
-Decisions 1 to 6 are implemented. The names of this repository do not follow
-Decisions 7 to 12 yet.
+All decisions are implemented. The seven skills of the bundle `upskill` follow
+Decision 7: they no longer have the prefix `upskill-`.
 
 ## Context
 
@@ -34,9 +35,10 @@ A command is called by its name, so the name matters more than the kind. Claude
 Code and Copilot CLI show a plugin skill as `/<plugin>:<name>`
 ([technote T4](../technotes/t4-copilot-plugin-component-trials.md), trial 1, and
 [technote T5](../technotes/t5-hosted-marketplace-smoke.md), checks C9 and P9).
-The current convention also puts a prefix in the item name, so the user sees the
-prefix two times: `/upskill:upskill-writing-rules`. The `superpowers` plugin has
-no prefix in its item names: `/superpowers:writing-plans`.
+The convention before this record also put a prefix in the item name, so the
+user saw the prefix two times: `/upskill:upskill-writing-rules`. The
+`superpowers` plugin has no prefix in its item names:
+`/superpowers:writing-plans`.
 
 ## Decision
 
@@ -79,8 +81,10 @@ no prefix in its item names: `/superpowers:writing-plans`.
 11. **Rules and hooks keep a free choice.** No user calls them by name.
 12. **The convention is a recommendation.** `lint` does not check it.
 
-The skills of the bundle `upskill` are renamed to follow Decision 7 in a
-separate change, together with the references to them.
+The skills of the bundle `upskill` are renamed to follow Decision 7:
+`upskill-writing-rules` becomes `writing-rules`, and the other six lose the same
+prefix. The hook `upskill-setup` keeps its name (Decision 11). As in Decision 5,
+no alias and no migration exist.
 
 ## Consequences
 

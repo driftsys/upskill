@@ -2368,24 +2368,38 @@ fn pack_of_the_upskill_bundle_writes_skills_and_setup_hook() {
         .assert()
         .success();
 
+    // Lint reports a `name` that differs from its directory.
+    common::upskill_cmd(&home)
+        .current_dir(&registry)
+        .args(["lint", "."])
+        .assert()
+        .success();
+
     let claude = out.join("upskill-claude");
-    let mut skills: Vec<String> = fs::read_dir(claude.join("skills"))
-        .unwrap()
-        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-        .collect();
-    skills.sort();
-    assert_eq!(skills.len(), 8, "{skills:?}");
-    assert!(skills.contains(&"upskill-managing-content".to_string()));
-    // The bundle declares a third-party plugin.
-    assert!(skills.contains(&"upskill-plugins".to_string()));
-    // It declares none for Copilot CLI.
+    let skills = |plugin: &Path| {
+        let mut names: Vec<String> = fs::read_dir(plugin.join("skills"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    };
+    // `upskill-plugins` is generated, because the bundle declares a third-party
+    // plugin for Claude Code. It declares none for Copilot CLI.
+    let mut expected = vec![
+        "evaluating-prompts",
+        "managing-content",
+        "prompt-design",
+        "prompt-distilling",
+        "upskill-plugins",
+        "writing-bundles",
+        "writing-rules",
+        "writing-subagents",
+    ];
+    assert_eq!(skills(&claude), expected);
     let copilot = out.join("upskill-copilot");
-    assert!(
-        copilot
-            .join("skills/upskill-managing-content/SKILL.md")
-            .is_file()
-    );
-    assert!(!copilot.join("skills/upskill-plugins").exists());
+    expected.retain(|name| *name != "upskill-plugins");
+    assert_eq!(skills(&copilot), expected);
 
     let hooks: serde_json::Value =
         serde_json::from_slice(&fs::read(claude.join("hooks/hooks.json")).unwrap()).unwrap();

@@ -1,6 +1,6 @@
 ---
 schema: 1
-name: upskill-writing-bundles
+name: writing-bundles
 description: Use when authoring or editing upskill .bundle.yaml manifests — declaring items, plugins, requires dependencies, naming conventions, or troubleshooting bundle resolution errors. Also use when adding plugin install declarations for client CLIs (Claude Code, Copilot, VS Code, opencode).
 metadata:
   version: 0.1.0
@@ -22,9 +22,9 @@ related skills, rules, and agents together with their plugin dependencies.
 ## When NOT to Use
 
 - Authoring individual skill content → `writing-skills`
-- Authoring rules → `upskill-writing-rules`
-- Authoring subagents → `upskill-writing-subagents`
-- Lifecycle operations (add/update/remove) → `upskill-managing-content`
+- Authoring rules → `writing-rules`
+- Authoring subagents → `writing-subagents`
+- Lifecycle operations (add/update/remove) → `managing-content`
 
 ## Bundle YAML Schema
 
@@ -94,31 +94,31 @@ excluded from this check, so a bundle may share its name with a hook.
 
 **Name collision prevention:** If your bundle is called `upskill`, don't have a
 skill directory also called `upskill/`. Use a distinct name for one of them
-(e.g., rename the skill to `upskill-prompt-design`).
+(e.g., rename the skill to `getting-started`).
 
-### Choosing the namespace prefix
+### Naming the items
 
-Every item name (skill, rule, agent) shares one flat per-client directory per
-kind, so two items with the same `(kind, name)` collide on disk when
-co-installed from different sources. Prefix every item name with a **namespace**
-to keep it globally unique. Pick the scope by how the content is distributed:
+The plugin name is the prefix. `upskill pack` names the plugin after the bundle,
+and Claude Code and Copilot CLI show a plugin skill as `/<plugin>:<name>`. Do
+not repeat the bundle name in the name of a skill or an agent: `writing-rules`
+in the bundle `upskill` is called as `/upskill:writing-rules`.
 
-| Scope        | Prefix form             | Use when                                                                                                                                                      |
-| ------------ | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Repo/org** | `<org>-<descriptor>`    | The repo ships one cohesive suite of first-party content. Shortest; reads as provenance.                                                                      |
-| **Bundle**   | `<bundle>-<descriptor>` | One repo/org ships **multiple** bundles that could reuse generic descriptors (`using`, `evaluating`). The bundle is the collision unit — strongest guarantee. |
+| Item         | Name                                                                                                                                     |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| Skill, agent | States the action: `writing-rules`, `reviewing-a-pull-request`. Not a single general noun such as `rules`.                               |
+| Family       | A shared prefix only for a group inside a bundle: `tech-diagramming-d2`, `tech-diagramming-plantuml`. Names the subject, not the bundle. |
+| Bundle       | Short and stable, because the user types it in each call.                                                                                |
+| Rule, hook   | Free choice. No user calls it by name.                                                                                                   |
 
-Rules of thumb:
-
-- **Default to repo/org scope** — it is shorter and signals who ships the
-  content. This repo uses the `upskill-` prefix (e.g. `upskill-writing-rules`).
-- The namespace token SHOULD be short (≤ 10 characters) and stable. Prefer the
-  project name over a long topic name (`upskill-`, not `prompt-design-`).
-- Co-located entrypoints keep one prefixed base name and differ only by kind
-  (`upskill-writing-rules` skill + rule) — the resolver allows same `name`
-  across different kinds.
-- Pre-1.0, if a second bundle later collides on a descriptor, just rename one.
-  No migration path needed.
+- This is a recommendation. `upskill lint` does not check it.
+- `upskill add` writes an item under its own name, without a plugin prefix. Two
+  sources can supply the same `(kind, name)`; `add` refuses to replace an item
+  of another source unless `--force` is given. The consumer then installs one of
+  them with `--as <alias>`.
+- Co-located entrypoints keep one base name and differ only by kind
+  (`writing-rules` skill + rule) — the resolver allows the same `name` across
+  different kinds.
+- Before 1.0, rename an item without a migration path.
 
 ## Plugin Declarations
 

@@ -59,8 +59,8 @@ APM, Rulesync, Ruler and the skill installers have no evaluation.
 
 ## State of upskill
 
-- The skill `upskill-evaluating-prompts` describes a test cycle for rules,
-  skills and subagents: a failing test first, then the content, then refinement.
+- The skill `evaluating-prompts` describes a test cycle for rules, skills and
+  subagents: a failing test first, then the content, then refinement.
 - `just smoke` lists test cells, and `just smoke --run` makes paid model calls.
 - upskill has no command that evaluates a skill for an author.
 
