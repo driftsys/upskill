@@ -24,9 +24,10 @@ published chapter URLs and historical specification anchors remain available.
 
 See [Contributing](../CONTRIBUTING.md#documentation-lifecycle) for maintenance
 and verification. Current planning remains in the [Upskill roadmap](roadmap.md),
-with the released MVP for Claude Code and Copilot CLI, then stabilization and
-the plugin MVP, the Codex adapter, and additional customization management
-afterward. Planned scope remains separate from implemented contracts.
+with the released MVP and plugin distribution for Claude Code and Copilot CLI,
+then the remaining plugin work, the Agent Plugins output with the Codex adapter,
+and additional customization management afterward. Planned scope remains
+separate from implemented contracts.
 
 The [compatibility inventory](compatibility.json) preserves historical section
 anchors and schema file hashes from the consolidation baseline. Documentation
