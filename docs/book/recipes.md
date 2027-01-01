@@ -308,7 +308,8 @@ applies. The client marketplace manages plugin content, including the rules;
 `upskill update` updates only what `upskill add` installed.
 
 A smoke test with a hosted git marketplace passed in both clients on 2026-11-28,
-and one of the rule hooks on 2027-01-01. Check for duplicate skills from an
-existing `add` install and check that Copilot does not also load the Claude
-directory. See [pack](commands.md#upskill-pack-bundle---out-dir) for the output
-layout and limits.
+and a separate smoke test of the rule hooks passed on 2027-01-01. Check for
+duplicate skills from an existing `add` install and check that Copilot does not
+also load the Claude directory. See
+[pack](commands.md#upskill-pack-bundle---out-dir) for the output layout and
+limits.

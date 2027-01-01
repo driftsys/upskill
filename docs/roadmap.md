@@ -1,6 +1,6 @@
 # Upskill roadmap
 
-Updated: **2026-12-31**. Status: **planned delivery scope**. The MVP and the
+Updated: **2027-01-01**. Status: **planned delivery scope**. The MVP and the
 plugin distribution are released (0.9.0 to 0.12.0). The other stages are listed
 in delivery order and are not implemented unless a stage says so. Release
 numbers and dates of these stages will be assigned separately.

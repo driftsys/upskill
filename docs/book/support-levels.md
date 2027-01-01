@@ -216,4 +216,6 @@ generated context hook and command hooks in both clients.
 these hooks with a hosted git marketplace passed in both clients on 2027-01-01
 (Claude Code 2.1.358, Copilot CLI 1.0.129, macOS)
 ([technote](https://github.com/driftsys/upskill/blob/main/docs/technotes/t6-plugin-rules-smoke.md)).
-This part of the output has no row in the support table or in `doctor`.
+On Claude Code, the model sessions loaded the installed plugin directories with
+`--plugin-dir`; the technote states what the installed plugins themselves
+showed. This part of the output has no row in the support table or in `doctor`.

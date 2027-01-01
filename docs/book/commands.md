@@ -2160,8 +2160,8 @@ selected marketplace files below `--catalog` when given. It does not install,
 register or publish the plugin. The bundle schema adds the optional `lsps` map
 without changing its version. Build the outputs in a marketplace repository and
 install through the client. A smoke test with a hosted git marketplace passed in
-both clients on 2026-11-28, and one of the rule hooks on 2027-01-01. `doctor`
-gains no row.
+both clients on 2026-11-28, and a separate smoke test of the rule hooks passed
+on 2027-01-01. `doctor` gains no row.
 
 Known limits: a skill with `disable-model-invocation: true` (such as
 `<bundle>-plugins`) cannot be started in Copilot CLI prompt mode (`-p`), which

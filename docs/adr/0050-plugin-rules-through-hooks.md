@@ -180,8 +180,9 @@ writes.
     Claude Code 2.1.358 and Copilot CLI 1.0.129
     ([technote T6](../technotes/t6-plugin-rules-smoke.md)), so plugin rules are
     no longer experimental in these two clients. On Claude Code this accepts two
-    checks together: the hook output of the installed plugins, and model
-    sessions that loaded the installed directories with `--plugin-dir`.
+    checks together: the hook output of the installed plugins at the start of a
+    session and after a clear, and model sessions that loaded the installed
+    directories with `--plugin-dir`.
 
 ## Amendments
 
@@ -351,7 +352,8 @@ at the start of a subagent.
   two trials and [technote T6](../technotes/t6-plugin-rules-smoke.md)).
 - A Claude Code model session with the plugins in the installed state. In T6 the
   model sessions loaded the installed directories with `--plugin-dir`, and the
-  installed state was checked by the hook output.
+  installed state was checked by the hook output, at the start of a session and
+  after a clear only.
 - With the packed output on both clients: a compaction.
 - The tried script had no agent identifier and no hash of the text in the name
   of the marker, and no check of the marker directory. The implemented script

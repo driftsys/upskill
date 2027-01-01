@@ -39,9 +39,10 @@ and the answer of the model agree. For Claude Code, the hook events of the
 stream-json output are a third source.
 
 - **Copilot CLI.** The plugins were installed from the hosted marketplace into a
-  separate `COPILOT_HOME`. Three sessions used prompt mode. `/clear` does not
-  work in prompt mode, so that session was interactive, and a script controlled
-  it through a pseudo-terminal.
+  separate `COPILOT_HOME`. This install records a content hash and no commit.
+  Three sessions used prompt mode. `/clear` does not work in prompt mode, so
+  that session was interactive, and a script controlled it through a
+  pseudo-terminal.
 - **Claude Code, hooks.** The plugins were installed from the hosted marketplace
   into a separate `CLAUDE_CONFIG_DIR`. Claude Code is not signed in there, so
   these runs used `/context` and `/clear`, which make no model call.
@@ -85,7 +86,9 @@ total cost of about 0.32 USD.
 ## Limits
 
 - On Claude Code, no model session used plugins in the installed state. The
-  installed state was checked by the hook output only.
+  installed state was checked by the hook output only, at the start of a session
+  and after `/clear`. The subagent, the project rule and the reading of the
+  resource were not checked in the installed state.
 - One run for each case, one model, macOS only.
 - A model's statement about its own context is weak evidence. The marker files
   show what the hooks printed, not what the model received.

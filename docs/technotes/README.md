@@ -115,8 +115,8 @@ snapshot; a stable name does not imply that external research remains current.
 - [Smoke test of `upskill pack` output with a marketplace install](t3-pack-marketplace-smoke.md):
   Claude Code 2.1.308 and Copilot CLI 1.0.112, 2026-11-19; every check passed.
 - [Smoke test of plugin output with a hosted git marketplace](t5-hosted-marketplace-smoke.md):
-  T5, prepared for issue #637; fixture, run checklist and result placeholders;
-  not run yet.
+  T5, Claude Code 2.1.308 and Copilot CLI 1.0.116, 2026-11-28; every required
+  check passed in both clients.
 - [Smoke test of plugin rules with a hosted git marketplace](t6-plugin-rules-smoke.md):
   T6, Claude Code 2.1.358 and Copilot CLI 1.0.129, 2027-01-01; shared rules, a
   rule with a resource, a subagent, `/clear` and a rule that the project also
