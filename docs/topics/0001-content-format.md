@@ -1273,7 +1273,8 @@ generated output.
 An alias can grant more than the listed capability: `write` and `edit` both
 become `edit`, `grep` and `glob` both become `search`, and `web-fetch` and
 `web-search` both become `web`. Each alias is written once. Copilot documents
-`web` as not applicable to its cloud agent.
+`web` as not applicable to its cloud agent. In a trial with Copilot CLI 1.0.129,
+`web` gave an agent URL fetching but no web search tool.
 
 **opencode caveat.** opencode does not consume a `tools:` array; it consumes a
 `permission:` map, with capabilities mapped per a permission model where `write`
