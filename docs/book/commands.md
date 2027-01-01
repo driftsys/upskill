@@ -36,6 +36,14 @@ These work on every subcommand:
 
 Install content from any source.
 
+For each installed Copilot agent, `add` warns on stderr when neutral tools are
+dropped because Copilot has no documented mapping for them. The warning uses the
+installed name, including an alias, and lists each dropped tool once. If all
+tools are dropped, it also warns that the missing `tools` key may allow Copilot
+to use every tool. A `tools` key in the agent's `copilot:` block replaces the
+generated list and suppresses this warning. The warning also appears with
+`--quiet`.
+
 ```bash
 upskill add owner/repo                              # GitHub shorthand
 upskill add owner/repo:path/to/items                # subfolder
@@ -420,6 +428,11 @@ include a hook item, the error occurs before any write. `--kind hook` and an
 ### `upskill update [name...]`
 
 Pull latest sources and regenerate changed items.
+
+`update` reports dropped Copilot agent tools only when it creates or changes the
+Copilot agent entry file. The dry-run and interactive previews list the same
+warnings for files that would change. `update --check` and `update --notice`
+print no such warnings.
 
 ```bash
 upskill update                       # update everything
@@ -1814,6 +1827,9 @@ current directory; a `requires` entry with a `source` is fetched from that
 source. `--out` is required. With no client flag, both outputs are written for
 each bundle; `--claude` or `--copilot` selects one client, and both flags select
 both. `--quiet` suppresses the result lines.
+
+For the Copilot output, `pack` warns about dropped neutral agent tools on
+stderr, naming the bundle and agent, also with `--quiet`.
 
 `--all` in a registry without bundles fails with exit code 1. `--all` together
 with a bundle name is a usage error (exit code 2). Two bundle files that declare

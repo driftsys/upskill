@@ -3195,3 +3195,19 @@ fn add_preserves_user_only_skill_arguments_for_all_clients() {
         assert!(body.contains("$ARGUMENTS"));
     }
 }
+
+#[test]
+fn pack_warns_about_dropped_tools_only_for_copilot() {
+    for client in ["--claude", "--copilot"] {
+        let f = Fixture::new();
+        fs::write(
+            f.registry.join("items/helper/AGENT.md"),
+            "---\ndescription: Help\ntools: [read, bash]\n---\nHelp.\n",
+        )
+        .unwrap();
+        let result = f.pack(&["demo", client]).assert().code(0);
+        let stderr = String::from_utf8_lossy(&result.get_output().stderr);
+        let warning = "warning: bundle `demo` for Copilot CLI: agent helper: the Copilot output drops the tool read";
+        assert_eq!(stderr.contains(warning), client == "--copilot", "{stderr}");
+    }
+}

@@ -1571,6 +1571,7 @@ mod tests {
             kind: ItemKind::Skill,
             name: name.to_string(),
             source_name: None,
+            dropped_tools: None,
             files: files
                 .iter()
                 .map(|(rel, bytes)| PlannedFile {
@@ -1923,6 +1924,7 @@ mod pre_check_tests {
             kind: ItemKind::Skill,
             name: name.to_string(),
             source_name: None,
+            dropped_tools: None,
             files: vec![PlannedFile {
                 client: Client::Claude,
                 rel: PathBuf::from(rel),
@@ -2177,6 +2179,7 @@ mod conflict_tests {
             kind: ItemKind::Skill,
             name: name.to_string(),
             source_name: None,
+            dropped_tools: None,
             files: files
                 .iter()
                 .map(|(rel, bytes)| PlannedFile {
@@ -2672,6 +2675,7 @@ mod repeatable_tests {
             kind: ItemKind::Skill,
             name: "s".to_string(),
             source_name: None,
+            dropped_tools: None,
             files: files
                 .iter()
                 .map(|(rel, bytes)| PlannedFile {
@@ -3522,6 +3526,7 @@ mod pending_stale_tests {
             kind: ItemKind::Skill,
             name: "s".to_string(),
             source_name: None,
+            dropped_tools: None,
             files: files
                 .iter()
                 .map(|(rel, bytes)| PlannedFile {
@@ -3625,6 +3630,7 @@ mod disposition_tests {
             kind: ItemKind::Skill,
             name: "s".to_string(),
             source_name: None,
+            dropped_tools: None,
             files: files
                 .iter()
                 .map(|(rel, bytes)| PlannedFile {

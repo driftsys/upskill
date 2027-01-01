@@ -1266,3 +1266,30 @@ fn no_keeps_the_record_of_a_vanished_bundle_that_is_the_only_change() {
         lock_before
     );
 }
+
+#[test]
+fn terminal_update_previews_dropped_tools_once_before_the_prompt() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let agent = tmp.path().join("source/helper/AGENT.md");
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(agent.parent().unwrap()).unwrap();
+    let original = "---\ndescription: Help\ntools: [read, bash]\n---\nHelp.\n";
+    fs::write(&agent, original).unwrap();
+    common::upskill_cmd(&home)
+        .current_dir(tmp.path())
+        .args(["add", "./source", "--copilot", "--project"])
+        .assert()
+        .code(0);
+    fs::write(&agent, format!("{original}\nMore help.\n")).unwrap();
+    let result = common::update_in_terminal_merged(tmp.path(), &home, &["--project"], "y\n");
+    assert_eq!(result["returncode"], 0, "{result}");
+    let out = stdout(&result);
+    let warning = "  warning: agent helper: the Copilot output drops the tool read";
+    assert_eq!(out.matches(warning).count(), 1, "{out}");
+    assert!(
+        out.find(warning).unwrap() < out.find(QUESTION).unwrap(),
+        "{out}"
+    );
+    assert_eq!(out.matches("the Copilot output drops").count(), 1, "{out}");
+}

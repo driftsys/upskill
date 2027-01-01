@@ -7,6 +7,7 @@
 
 mod common;
 
+use predicates::prelude::PredicateBooleanExt;
 use std::fs;
 use std::path::Path;
 
@@ -2689,4 +2690,51 @@ fn update_fails_when_a_directory_source_resolves_to_nothing() {
         fs::read(target.join(".claude/skills/old-name/SKILL.md")).unwrap(),
         output_before
     );
+}
+
+#[test]
+fn update_warns_only_for_changed_copilot_agent_entries() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let source = tmp.path().join("source");
+    let target = tmp.path().join("target");
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(source.join("helper")).unwrap();
+    fs::create_dir_all(target.join(".git")).unwrap();
+    let agent = source.join("helper/AGENT.md");
+    let original = "---\ndescription: Help\ntools: [read, bash]\n---\nHelp.\n";
+    fs::write(&agent, original).unwrap();
+    install(&target, &source, &home);
+    let warning = "warning: agent helper: the Copilot output drops the tool read";
+    let update = |flags: &[&str]| {
+        common::upskill_cmd(&home)
+            .current_dir(&target)
+            .arg("update")
+            .args(flags)
+            .assert()
+            .code(0)
+    };
+    update(&[]).stderr(predicates::str::contains(warning).not());
+    // Changing only the dropped capabilities leaves the Copilot entry intact.
+    fs::write(&agent, original.replace("read, bash", "grep, bash")).unwrap();
+    let result = update(&[]);
+    assert!(
+        !String::from_utf8_lossy(&result.get_output().stderr).contains("the Copilot output drops")
+    );
+    fs::write(&agent, format!("{original}\nMore help.\n")).unwrap();
+    for flag in ["--check", "--notice"] {
+        let result = common::upskill_cmd(&home)
+            .current_dir(&target)
+            .env("UPSKILL_NO_UPDATE_CHECK", "1")
+            .args(["update", flag])
+            .assert()
+            .code(0);
+        let output = result.get_output();
+        for stream in [&output.stdout, &output.stderr] {
+            assert!(!String::from_utf8_lossy(stream).contains("the Copilot output drops"));
+        }
+    }
+    update(&["--dry-run"]).stdout(predicates::str::contains(format!("  {warning}")));
+    update(&[]).stderr(predicates::str::contains(warning));
+    update(&[]).stderr(predicates::str::contains(warning).not());
 }

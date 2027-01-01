@@ -459,6 +459,7 @@ fn run_add(args: AddArgs) -> i32 {
             print_pack_only_skipped(&report.pack_only_skipped);
             print_adoption_notice(report.adopted.as_deref());
             print_selection_skipped(&report.selection_skipped);
+            print_agent_tool_warnings(&report.agent_tool_warnings);
             print_plugin_results(&report);
             print_mcp_results(&report);
             print_kept_modified(&report.kept_modified);
@@ -864,6 +865,38 @@ fn print_selection_skipped(names: &[String]) {
             "{} skipped {} — its audience shares no client with the selected client(s)",
             style::warn("warning:"),
             style::name(name)
+        );
+    }
+}
+
+fn agent_tool_warning(warning: &upskill::pipeline::AgentToolWarning, name: &str) -> String {
+    let names = warning
+        .dropped
+        .tools
+        .iter()
+        .map(|tool| {
+            let value = serde_json::to_value(tool).expect("serialize tool capability");
+            value.as_str().expect("tool capability name").to_string()
+        })
+        .collect::<Vec<_>>();
+    let noun = if names.len() == 1 { "tool" } else { "tools" };
+    let suffix = if warning.dropped.all_dropped {
+        "; no tools key is written, so Copilot may allow every tool"
+    } else {
+        ""
+    };
+    format!(
+        "agent {name}: the Copilot output drops the {noun} {}{suffix}",
+        names.join(", ")
+    )
+}
+
+fn print_agent_tool_warnings(warnings: &[upskill::pipeline::AgentToolWarning]) {
+    for warning in warnings {
+        eprintln!(
+            "{} {}",
+            style::warn("warning:"),
+            agent_tool_warning(warning, &style::name(&warning.name).to_string())
         );
     }
 }
@@ -1333,6 +1366,13 @@ fn run_update(args: UpdateArgs) -> i32 {
             print_excluded_items(&report.excluded);
             print_pack_only_skipped(&report.pack_only_skipped);
             print_selection_skipped(&report.details.selection_skipped);
+            if !dry_run {
+                for warning in &report.details.agent_tool_warnings {
+                    if !ask.previewed_tool_warnings.contains(warning) {
+                        print_agent_tool_warnings(std::slice::from_ref(warning));
+                    }
+                }
+            }
             // The plugin results of the run, with any outcome: the plugin step
             // of each applied source and the plugin repair (issue #229).
             print_plugin_result_list(&report.plugin_results);
@@ -1791,10 +1831,12 @@ impl UpdateObserver for DryRunObserver {
 ///
 /// With `--quiet`, the blocks and the result lines are not printed, and the
 /// question names the source: `Apply changes from <source>? [y/N/q]`. The
-/// adoption notice is printed in both cases.
+/// adoption notice and dropped tool warnings are printed in both cases.
 #[derive(Default)]
 struct TerminalObserver {
     blocks: usize,
+    /// Warnings already shown before a prompt.
+    previewed_tool_warnings: Vec<upskill::pipeline::AgentToolWarning>,
     /// True after the adoption notice was printed.
     notice_printed: bool,
     /// True after the skipped-source lines were printed.
@@ -1820,6 +1862,8 @@ impl UpdateObserver for TerminalObserver {
             self.notice_printed = true;
         }
         print_block(preview, &mut self.blocks);
+        self.previewed_tool_warnings
+            .extend(preview.details.agent_tool_warnings.iter().cloned());
         if !preview.has_changes() {
             return SourceDecision::Skip;
         }
@@ -1884,9 +1928,11 @@ fn parse_answer(line: Option<&str>) -> SourceDecision {
 }
 
 /// Print the block of one source to stdout, after an empty line when it is
-/// not the first block. Nothing is printed with `--quiet`.
+/// not the first block. With `--quiet`, only dropped tool warnings are
+/// printed, on stderr.
 fn print_block(preview: &SourcePreview, blocks: &mut usize) {
     if style::is_quiet() {
+        print_agent_tool_warnings(&preview.details.agent_tool_warnings);
         return;
     }
     if *blocks > 0 {
@@ -1896,7 +1942,7 @@ fn print_block(preview: &SourcePreview, blocks: &mut usize) {
     for (i, line) in render_block(preview).iter().enumerate() {
         if i == 0 {
             println!("{}", style::name(line));
-        } else if line.starts_with("  skip ") {
+        } else if line.starts_with("  skip ") || line.starts_with("  warning: ") {
             println!("{}", style::warn(line));
         } else if line == "  up to date" {
             println!("{}", style::dim(line));
@@ -1907,9 +1953,9 @@ fn print_block(preview: &SourcePreview, blocks: &mut usize) {
 }
 
 /// The block of one source, without colour. The source label comes first,
-/// followed by item lines and removal hints, audience skips, removed and
-/// updated bundle records, plugin and MCP server lines, and hand-shake file
-/// lines. The block says `up to date` when there are none of these lines.
+/// followed by item lines and removal hints, dropped tool warnings, audience
+/// skips, removed and updated bundle records, plugin and MCP server lines, and
+/// hand-shake file lines. The block says `up to date` when there are none of these lines.
 /// The block ends with one `kept modified file` line per note.
 ///
 /// An item line names each modified file that is kept, each file that
@@ -1961,6 +2007,12 @@ fn render_block(preview: &SourcePreview) -> Vec<String> {
                     .map(render_removal_hint),
             );
         }
+    }
+    for warning in &preview.details.agent_tool_warnings {
+        lines.push(format!(
+            "  warning: {}",
+            agent_tool_warning(warning, &warning.name)
+        ));
     }
     for name in &preview.details.selection_skipped {
         lines.push(format!(
@@ -3379,6 +3431,15 @@ fn run_pack(args: &PackArgs) -> i32 {
                 PackClient::Copilot => "Copilot CLI",
             };
             for (client, directory) in &built {
+                for warning in &directory.agent_tool_warnings {
+                    eprintln!(
+                        "{} bundle `{}` for {}: {}",
+                        style::warn("warning:"),
+                        bundle.name,
+                        client_name(*client),
+                        agent_tool_warning(warning, &style::name(&warning.name).to_string())
+                    );
+                }
                 let scoped = &directory.scoped_rules;
                 if scoped.is_empty() {
                     continue;

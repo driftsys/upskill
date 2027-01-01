@@ -1747,6 +1747,16 @@ Per-client frontmatter mapping is defined in
 [format-spec §7](https://github.com/driftsys/upskill/blob/main/docs/topics/0001-content-format.md#7-generation-client-specific-output)
 and Appendix B.
 
+For Copilot agents with unmapped neutral tools, `add` warns on stderr for each
+installed agent using its installed name. The warning lists dropped tools in
+source order, each once, and warns that Copilot may allow every tool when the
+output omits the `tools` key because all tools were dropped. A `tools` key in
+the agent's `copilot:` block suppresses the warning. `update` warns only when
+the Copilot entry file is created or changed, and its previews show the warnings
+for planned changes. `update --check` and `update --notice` do not warn about
+dropped tools. `pack` warns for each Copilot agent in the bundle output and
+names the bundle. Warnings are visible with `--quiet`.
+
 ### 3.2 Copy, not symlink
 
 All installation is file copy or generated output. No symlinks anywhere. One
