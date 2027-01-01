@@ -88,12 +88,13 @@ fn map_tool(t: ToolCap) -> &'static str {
 mod tests {
     use super::*;
 
-    fn generated_tools(fields: &str) -> Value {
+    /// The generated `tools` value, or `None` when the key is absent.
+    fn generated_tools(fields: &str) -> Option<Value> {
         let agent: Agent =
             serde_yaml_ng::from_str(&format!("description: Test\n{fields}")).unwrap();
         let yaml = agent_frontmatter(&agent, "test").unwrap();
         let map: Value = serde_yaml_ng::from_str(&yaml).unwrap();
-        map.get("tools").cloned().unwrap_or(Value::Null)
+        map.get("tools").cloned()
     }
 
     #[test]
@@ -111,11 +112,14 @@ mod tests {
                 "tools: [glob, bash, write, grep, web-search, edit, read, web-fetch]",
                 "[search, execute, edit, web, read]",
             ),
+            ("tools: [read]\ncopilot:\n  model: x", "[read]"),
             ("tools: [read]\ncopilot:\n  tools: [view]", "[view]"),
-            ("", "null"),
+            ("tools: [read]\ncopilot:\n  tools: []", "[]"),
+            ("tools: [read]\ncopilot:\n  tools: null", "null"),
         ] {
             let expected: Value = serde_yaml_ng::from_str(expected).unwrap();
-            assert_eq!(generated_tools(fields), expected, "{fields}");
+            assert_eq!(generated_tools(fields), Some(expected), "{fields}");
         }
+        assert_eq!(generated_tools(""), None);
     }
 }

@@ -60,7 +60,8 @@ not loaded by upskill at runtime.
    [Cursor](cursor.md).
 2. **Tool restrictions cannot disappear during translation.** Copilot
    distinguishes omitted, empty, and populated tool lists. Existing upskill
-   drops some mapped capabilities and can emit an unrestricted agent. See
+   drops some mapped capabilities and can emit an unrestricted agent. (Closed on
+   2027-01-01: every agent tool now has a Copilot name.) See
    [Copilot](copilot.md).
 3. **Scope changes paths and semantics.** Replacing the output root with `$HOME`
    does not establish user-scope discovery. Local state does not automatically

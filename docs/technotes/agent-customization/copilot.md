@@ -83,7 +83,9 @@ without `skill` and `sql`, which were present in every run:
 | `fetch`                                    | none                                                                                                 |
 
 `fetch` and `web_search` are not aliases and gave no tool. No run offered a web
-search tool, also not with `web`. VS Code and the cloud agent were not tested.
+search tool, also not with `web`. No control run of an agent without `tools` was
+made, so the cause can also be the CLI version, the account or the model. VS
+Code and the cloud agent were not tested.
 
 CLI personal agents in `~/.copilot/agents` precede project agents by ID;
 `.claude/agents` is another project source. CLI offers `models`, `modelPolicy`,

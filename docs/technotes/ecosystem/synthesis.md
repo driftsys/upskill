@@ -369,7 +369,8 @@ practitioner accounts and the repositories of upskill.
 4. A restore of a project from the lockfile, and the growth of `upskill.toml`
    toward a manifest, if a user asks.
 5. One location per skill.
-6. A check mode for CI and a `lint` warning for a lost agent tool list.
+6. A check mode for CI and a `lint` warning for a lost agent tool list. (The
+   warning is not needed since 2027-01-01: Copilot output keeps every tool.)
 7. A first outside user, in parallel with all of the above.
 
 Left out unless a user asks: a policy file, a scanner, import, evaluations, and

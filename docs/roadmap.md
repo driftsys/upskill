@@ -222,8 +222,9 @@ Implemented in #765 for Claude Code and Copilot CLI:
   plugins that the bundle declares for the client.
 
 The Copilot output of an agent writes every neutral tool with the name that
-Copilot documents. One gap remains in Copilot CLI: in a trial with 1.0.129, the
-name for `web-search` gave the agent URL fetching but no web search tool.
+Copilot documents. In a trial with Copilot CLI 1.0.129, the name for
+`web-search` gave the agent URL fetching but no web search tool. The cause is
+not known.
 
 Remaining work of this stage:
 
