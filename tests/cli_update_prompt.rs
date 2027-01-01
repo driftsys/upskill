@@ -1281,15 +1281,24 @@ fn terminal_update_previews_dropped_tools_once_before_the_prompt() {
         .args(["add", "./source", "--copilot", "--project"])
         .assert()
         .code(0);
-    fs::write(&agent, format!("{original}\nMore help.\n")).unwrap();
-    let result = common::update_in_terminal_merged(tmp.path(), &home, &["--project"], "y\n");
-    assert_eq!(result["returncode"], 0, "{result}");
-    let out = stdout(&result);
-    let warning = "  warning: agent helper: the Copilot output drops the tool read";
-    assert_eq!(out.matches(warning).count(), 1, "{out}");
-    assert!(
-        out.find(warning).unwrap() < out.find(QUESTION).unwrap(),
-        "{out}"
-    );
-    assert_eq!(out.matches("the Copilot output drops").count(), 1, "{out}");
+    for (flags, more) in [
+        (vec!["--project"], "More help."),
+        (vec!["--project", "--quiet"], "Even more help."),
+    ] {
+        fs::write(&agent, format!("{original}\n{more}\n")).unwrap();
+        let result = common::update_in_terminal_merged(tmp.path(), &home, &flags, "y\n");
+        assert_eq!(result["returncode"], 0, "{result}");
+        let out = stdout(&result);
+        let warning = "warning: agent helper: the Copilot output drops the tool read";
+        let lines: Vec<_> = out
+            .lines()
+            .filter(|line| line.contains("the Copilot output drops"))
+            .map(str::trim)
+            .collect();
+        assert_eq!(lines, [warning], "{flags:?}: {out}");
+        assert!(
+            out.find(warning).unwrap() < out.find("[y/N/q]").unwrap(),
+            "{flags:?}: {out}"
+        );
+    }
 }

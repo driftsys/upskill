@@ -432,7 +432,7 @@ Pull latest sources and regenerate changed items.
 `update` reports dropped Copilot agent tools only when it creates or changes the
 Copilot agent entry file. The dry-run and interactive previews list the same
 warnings for files that would change. `update --check` and `update --notice`
-print no such warnings.
+print no such warnings. The warnings also appear with `--quiet`, on stderr.
 
 ```bash
 upskill update                       # update everything
@@ -617,10 +617,11 @@ An item line counts the files that are written or deleted (`1 file`,
 `<n> files`). It names each modified file that is kept (`keeps modified <path>`)
 and, with `--force`, each modified or unmanaged file that is replaced or
 deleted. A cross-source dependency that the reinstall of the source writes has a
-line in the block of that source. The block lists new and changed bundle records
-as `update   bundle <name>   lockfile record`. It shows
-`install plugin <name> (<client>)` for each declared plugin client that the
-plugin selection selects and `add MCP server <name> (<client>)` for each
+line in the block of that source. A `warning:` line after the item lines names
+the tools that the Copilot output of a changed agent drops. The block lists new
+and changed bundle records as `update   bundle <name>   lockfile record`. It
+shows `install plugin <name> (<client>)` for each declared plugin client that
+the plugin selection selects and `add MCP server <name> (<client>)` for each
 selected MCP client when there is no lockfile record for the same client and
 name. It has one `write <path>` line for each hand-shake file (`CLAUDE.md`,
 `opencode.json`, `.vscode/settings.json`) that applying the source creates or
@@ -691,11 +692,11 @@ With `--quiet`, a terminal run does not print the blocks, the result lines or
 the closing summary; it prints each `kept modified file` note on stderr, as
 `update --yes --quiet` does. The question names the source
 (`Apply changes from <source>? [y/N/q]`). The `skipped` lines of the skipped
-items that cause exit code 1, `Use --force to replace.` and the adoption notice
-of a `schema: 1` lockfile are printed on stderr; without `--quiet`, a terminal
-run prints no `skipped` line, because the blocks name these files.
-`update --dry-run --quiet` prints nothing on stdout, also no
-`kept modified file` note; to see in CI what an update would change, run
+items that cause exit code 1, `Use --force to replace.`, the adoption notice of
+a `schema: 1` lockfile and the warnings for dropped agent tools are printed on
+stderr; without `--quiet`, a terminal run prints no `skipped` line, because the
+blocks name these files. `update --dry-run --quiet` prints nothing on stdout,
+also no `kept modified file` note; to see in CI what an update would change, run
 `update --dry-run` without `--quiet`, or `update --check`. A terminal run prints
 the adoption notice before the block of the source that adopted the lockfile.
 

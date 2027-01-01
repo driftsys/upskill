@@ -7,7 +7,6 @@
 
 mod common;
 
-use predicates::prelude::PredicateBooleanExt;
 use std::fs;
 use std::path::Path;
 
@@ -2692,6 +2691,15 @@ fn update_fails_when_a_directory_source_resolves_to_nothing() {
     );
 }
 
+/// The lines of `bytes` that report dropped agent tools.
+fn dropped_tool_lines(bytes: &[u8]) -> Vec<String> {
+    String::from_utf8_lossy(bytes)
+        .lines()
+        .filter(|line| line.contains("the Copilot output drops"))
+        .map(str::to_string)
+        .collect()
+}
+
 #[test]
 fn update_warns_only_for_changed_copilot_agent_entries() {
     let tmp = tempfile::tempdir().unwrap();
@@ -2699,42 +2707,59 @@ fn update_warns_only_for_changed_copilot_agent_entries() {
     let source = tmp.path().join("source");
     let target = tmp.path().join("target");
     fs::create_dir_all(&home).unwrap();
-    fs::create_dir_all(source.join("helper")).unwrap();
     fs::create_dir_all(target.join(".git")).unwrap();
-    let agent = source.join("helper/AGENT.md");
+    let agents = ["helper", "second"].map(|name| source.join(name).join("AGENT.md"));
     let original = "---\ndescription: Help\ntools: [read, bash]\n---\nHelp.\n";
-    fs::write(&agent, original).unwrap();
-    install(&target, &source, &home);
-    let warning = "warning: agent helper: the Copilot output drops the tool read";
-    let update = |flags: &[&str]| {
-        common::upskill_cmd(&home)
-            .current_dir(&target)
-            .arg("update")
-            .args(flags)
-            .assert()
-            .code(0)
+    let write_all = |text: &str| {
+        for agent in &agents {
+            fs::create_dir_all(agent.parent().unwrap()).unwrap();
+            fs::write(agent, text).unwrap();
+        }
     };
-    update(&[]).stderr(predicates::str::contains(warning).not());
-    // Changing only the dropped capabilities leaves the Copilot entry intact.
-    fs::write(&agent, original.replace("read, bash", "grep, bash")).unwrap();
-    let result = update(&[]);
-    assert!(
-        !String::from_utf8_lossy(&result.get_output().stderr).contains("the Copilot output drops")
-    );
-    fs::write(&agent, format!("{original}\nMore help.\n")).unwrap();
-    for flag in ["--check", "--notice"] {
+    write_all(original);
+    install(&target, &source, &home);
+    // The dropped-tool lines of stdout and stderr.
+    let update = |flags: &[&str]| {
         let result = common::upskill_cmd(&home)
             .current_dir(&target)
             .env("UPSKILL_NO_UPDATE_CHECK", "1")
-            .args(["update", flag])
+            .arg("update")
+            .args(flags)
             .assert()
             .code(0);
         let output = result.get_output();
-        for stream in [&output.stdout, &output.stderr] {
-            assert!(!String::from_utf8_lossy(stream).contains("the Copilot output drops"));
-        }
-    }
-    update(&["--dry-run"]).stdout(predicates::str::contains(format!("  {warning}")));
-    update(&[]).stderr(predicates::str::contains(warning));
-    update(&[]).stderr(predicates::str::contains(warning).not());
+        (
+            dropped_tool_lines(&output.stdout),
+            dropped_tool_lines(&output.stderr),
+        )
+    };
+    let none = || (Vec::<String>::new(), Vec::<String>::new());
+    // The whole lines: a partial drop has no text about a missing key.
+    let warnings = vec![
+        "warning: agent helper: the Copilot output drops the tool read".to_string(),
+        "warning: agent second: the Copilot output drops the tool read".to_string(),
+    ];
+
+    assert_eq!(update(&["--dry-run"]), none());
+    assert_eq!(update(&[]), none());
+
+    // Changing only the dropped tools leaves the Copilot entry file intact.
+    write_all(&original.replace("read, bash", "grep, bash"));
+    assert_eq!(update(&["--dry-run"]), none());
+    assert_eq!(update(&[]), none());
+
+    write_all(&format!("{original}\nMore help.\n"));
+    assert_eq!(update(&["--check"]), none());
+    assert_eq!(update(&["--notice"]), none());
+    let indented = warnings.iter().map(|line| format!("  {line}")).collect();
+    assert_eq!(update(&["--dry-run"]), (indented, vec![]));
+    assert_eq!(
+        update(&["--dry-run", "--quiet"]),
+        (vec![], warnings.clone())
+    );
+    assert_eq!(update(&[]), (vec![], warnings.clone()));
+    assert_eq!(update(&[]), none());
+
+    write_all(&format!("{original}\nEven more help.\n"));
+    assert_eq!(update(&["--quiet"]), (vec![], warnings));
 }

@@ -113,6 +113,22 @@ mod tests {
     }
 
     #[test]
+    fn merges_copies_that_differ_only_in_their_dropped_tools() {
+        let mut with_warning = item("a", None, b"a");
+        with_warning.dropped_tools = Some(super::super::AgentToolWarning {
+            name: "a".to_string(),
+            dropped: crate::generate::copilot::DroppedTools {
+                tools: vec![crate::model::ToolCap::Read],
+                all_dropped: true,
+            },
+            entry_path: PathBuf::from(".github/agents/a.agent.md"),
+        });
+        let mut planned = vec![with_warning, item("a", None, b"a")];
+        merge_duplicates(&mut planned);
+        assert_eq!(planned.len(), 1);
+    }
+
+    #[test]
     fn keeps_two_items_that_differ_only_in_their_files() {
         let mut planned = vec![item("a", None, b"one"), item("a", None, b"two")];
         merge_duplicates(&mut planned);

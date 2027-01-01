@@ -3198,16 +3198,33 @@ fn add_preserves_user_only_skill_arguments_for_all_clients() {
 
 #[test]
 fn pack_warns_about_dropped_tools_only_for_copilot() {
-    for client in ["--claude", "--copilot"] {
+    for (flags, expected) in [
+        (vec!["--claude"], 0),
+        (vec!["--copilot"], 1),
+        (vec!["--copilot", "--quiet"], 1),
+        (vec!["--claude", "--copilot"], 1),
+    ] {
         let f = Fixture::new();
         fs::write(
             f.registry.join("items/helper/AGENT.md"),
             "---\ndescription: Help\ntools: [read, bash]\n---\nHelp.\n",
         )
         .unwrap();
-        let result = f.pack(&["demo", client]).assert().code(0);
+        let mut args = vec!["demo"];
+        args.extend(&flags);
+        let result = f.pack(&args).assert().code(0);
         let stderr = String::from_utf8_lossy(&result.get_output().stderr);
-        let warning = "warning: bundle `demo` for Copilot CLI: agent helper: the Copilot output drops the tool read";
-        assert_eq!(stderr.contains(warning), client == "--copilot", "{stderr}");
+        let warnings: Vec<_> = stderr
+            .lines()
+            .filter(|line| line.contains("the Copilot output drops"))
+            .collect();
+        assert_eq!(warnings.len(), expected, "{flags:?}: {stderr}");
+        // The whole line: a partial drop has no text about a missing key.
+        for line in warnings {
+            assert_eq!(
+                line,
+                "warning: bundle `demo` for Copilot CLI: agent helper: the Copilot output drops the tool read"
+            );
+        }
     }
 }

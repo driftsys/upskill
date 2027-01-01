@@ -2184,6 +2184,7 @@ fn add_warns_about_dropped_agent_tools() {
             true,
         ),
         (vec!["--copilot", "helper", "demo"], "helper", true),
+        (vec!["--copilot", "override"], "override", false),
     ] {
         let tmp = tempfile::tempdir().unwrap();
         let home = tmp.path().join("home");
@@ -2197,6 +2198,10 @@ fn add_warns_about_dropped_agent_tools() {
                 (
                     "helper/AGENT.md",
                     "---\ndescription: Help\ntools: [read, grep, glob, read]\n---\nHelp.\n",
+                ),
+                (
+                    "override/AGENT.md",
+                    "---\ndescription: Help\ntools: [read]\ncopilot:\n  tools: [read]\n---\nHelp.\n",
                 ),
                 (
                     "other/SKILL.md",

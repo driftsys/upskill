@@ -434,55 +434,56 @@ has the matching read bit (owner, group, other). A `skip` item and a
 
 - **Terminal, no `--yes`.** `update` starts each block with the source label. It
   prints one line per item that applying the source changes or skips, with the
-  action `update`, `complete`, `remove` or `skip` and any removal hints. Next
-  come `skipped <name>` lines for items whose audience shares no selected
-  client, `remove   bundle <name>   no longer in source (<source>)` lines for
-  vanished bundle records, and `update   bundle <name>   lockfile record` lines
-  for new or changed bundle records. Then the block prints
-  `install plugin <name> (<client>)` and `add MCP server <name> (<client>)`
-  lines for declarations without a lockfile record for the same client and name.
-  The plugin preview covers only the declared clients that the plugin selection
-  selects (§2.6). The MCP preview covers only the selected clients. A source
-  under a kind restriction omits the plugin and MCP lines. Finally, the block
-  prints one `write <path>` line per hand-shake file. With none of these lines
-  the block says `up to date`. The block ends with one
-  `kept modified file: <path>` line per note. An item line counts the files that
-  are written or deleted (`1 file`, `<n> files`) and names each kept modified
-  file (`keeps modified <path>`), each file that `--force` replaces or deletes,
-  and for `skip` each file that causes the skip. An `update` line whose item
-  changes only in its lockfile record ends with `record only`. A `remove` line
-  says `no longer in source`. A cross-source dependency that the reinstall
-  writes has a line in the block of the source that requires it. When the
-  preview changes something, `update` asks `Apply? [y/N/q]` on stderr: `y` or
-  `yes` (any letter case) applies the source; `n`, `no`, an empty line or any
-  other text does not apply it and continues; `q` or `quit` (any letter case),
-  end of input or a read error does not apply it and stops the run, and earlier
-  sources stay applied. Ctrl-C at the question exits with code 130 at once and
-  omits the closing summary. Earlier sources stay applied. Ctrl-C during the
-  apply of a source stops the run before the next source, with code 130. A
-  source whose preview changes nothing is not applied and asks nothing. The
-  apply decides again from the disk. After an applied source, `update` prints a
-  result line with the non-zero counts of `<n> updated`,
-  `<n> moved to the current layout`, `<n> completed`, `<n> removed`,
-  `<n> skipped`, `<n> modified file(s) kept` and `<n> file(s) changed`, or
-  `applied`; the counts include a dependency from another source that the apply
-  updated, moved, completed or skipped. After the last source it prints
-  `Updated <n> of <m> item(s) from <a> of <s> source(s).`: `<n>` is the number
-  of items that the run updated, moved, completed or removed, also as a
-  dependency of another source, and `<m>` is the number of items that the run
-  covers (the lockfile entries that the run selects, which are all entries or
-  with names only the named entries, also of skipped sources and of sources not
-  examined after `q`, and the items that the plans of the sources that were
-  fetched and not skipped install). Each item, by kind and installed name, is
-  counted once in `<n>` and in `<m>`, and `<m>` does not depend on where the run
-  stops. The line is followed by `<k> source(s) not applied.` when a source with
-  changes was not applied, by `<u> source(s) skipped.` when sources were
-  skipped, for either cause, and by `Stopped; <r> source(s) not examined.` or
-  `Stopped.` when a preview stops the run. This happens after `q`, end of input
-  or a read error, or when a preview detects an interrupt, including one during
-  the preceding apply. The summary is followed by
-  `Changed <n> file(s) written or deleted` when no item was updated, moved,
-  completed or removed but files were written or deleted, followed by the
+  action `update`, `complete`, `remove` or `skip` and any removal hints. Then
+  come the `warning:` lines for agent tools that the Copilot output drops
+  (§3.1). Next come `skipped <name>` lines for items whose audience shares no
+  selected client, `remove   bundle <name>   no longer in source (<source>)`
+  lines for vanished bundle records, and
+  `update   bundle <name>   lockfile record` lines for new or changed bundle
+  records. Then the block prints `install plugin <name> (<client>)` and
+  `add MCP server <name> (<client>)` lines for declarations without a lockfile
+  record for the same client and name. The plugin preview covers only the
+  declared clients that the plugin selection selects (§2.6). The MCP preview
+  covers only the selected clients. A source under a kind restriction omits the
+  plugin and MCP lines. Finally, the block prints one `write <path>` line per
+  hand-shake file. With none of these lines the block says `up to date`. The
+  block ends with one `kept modified file: <path>` line per note. An item line
+  counts the files that are written or deleted (`1 file`, `<n> files`) and names
+  each kept modified file (`keeps modified <path>`), each file that `--force`
+  replaces or deletes, and for `skip` each file that causes the skip. An
+  `update` line whose item changes only in its lockfile record ends with
+  `record only`. A `remove` line says `no longer in source`. A cross-source
+  dependency that the reinstall writes has a line in the block of the source
+  that requires it. When the preview changes something, `update` asks
+  `Apply? [y/N/q]` on stderr: `y` or `yes` (any letter case) applies the source;
+  `n`, `no`, an empty line or any other text does not apply it and continues;
+  `q` or `quit` (any letter case), end of input or a read error does not apply
+  it and stops the run, and earlier sources stay applied. Ctrl-C at the question
+  exits with code 130 at once and omits the closing summary. Earlier sources
+  stay applied. Ctrl-C during the apply of a source stops the run before the
+  next source, with code 130. A source whose preview changes nothing is not
+  applied and asks nothing. The apply decides again from the disk. After an
+  applied source, `update` prints a result line with the non-zero counts of
+  `<n> updated`, `<n> moved to the current layout`, `<n> completed`,
+  `<n> removed`, `<n> skipped`, `<n> modified file(s) kept` and
+  `<n> file(s) changed`, or `applied`; the counts include a dependency from
+  another source that the apply updated, moved, completed or skipped. After the
+  last source it prints `Updated <n> of <m> item(s) from <a> of <s> source(s).`:
+  `<n>` is the number of items that the run updated, moved, completed or
+  removed, also as a dependency of another source, and `<m>` is the number of
+  items that the run covers (the lockfile entries that the run selects, which
+  are all entries or with names only the named entries, also of skipped sources
+  and of sources not examined after `q`, and the items that the plans of the
+  sources that were fetched and not skipped install). Each item, by kind and
+  installed name, is counted once in `<n>` and in `<m>`, and `<m>` does not
+  depend on where the run stops. The line is followed by
+  `<k> source(s) not applied.` when a source with changes was not applied, by
+  `<u> source(s) skipped.` when sources were skipped, for either cause, and by
+  `Stopped; <r> source(s) not examined.` or `Stopped.` when a preview stops the
+  run. This happens after `q`, end of input or a read error, or when a preview
+  detects an interrupt, including one during the preceding apply. The summary is
+  followed by `Changed <n> file(s) written or deleted` when no item was updated,
+  moved, completed or removed but files were written or deleted, followed by the
   affected paths, one indented path per line. It prints
   `everything is up to date — nothing to do` instead when no source was applied,
   no source with changes was declined, no file was kept with a note, no item was
@@ -496,8 +497,9 @@ has the matching read bit (owner, group, other). A `skip` item and a
   printed, and each `kept modified file` note is printed on stderr, as with
   `--yes`; the question is `Apply changes from <source>? [y/N/q]`, and the
   `skipped` lines of the skipped items that cause exit code 1,
-  `Use --force to replace.` and the adoption notice are printed on stderr.
-  Without `--quiet`, a terminal run prints no `skipped` line.
+  `Use --force to replace.`, the adoption notice and the warnings for dropped
+  agent tools (§3.1) are printed on stderr. Without `--quiet`, a terminal run
+  prints no `skipped` line.
 - **`--yes`, or stdin is not a terminal.** Every source is applied without a
   question, also a source whose preview changes nothing, so its plugin and MCP
   steps run unless the source has a kind restriction, which skips both steps. An

@@ -36,6 +36,7 @@ pub struct PluginDir {
     pub files: Vec<PackFile>,
     /// Rules with a path scope, which the plugin does not hold.
     pub scoped_rules: Vec<String>,
+    /// Agents whose Copilot output drops tools. Empty for Claude Code.
     pub agent_tool_warnings: Vec<crate::pipeline::AgentToolWarning>,
 }
 

@@ -104,6 +104,7 @@ pub struct BundleOutput {
     _source_guards: Vec<TemporaryClone>,
     /// Rules that generate output for the client, sorted by name.
     pub rules: Vec<BundleRule>,
+    /// Agents whose Copilot output drops tools. Empty for other clients.
     pub agent_tool_warnings: Vec<super::AgentToolWarning>,
 }
 

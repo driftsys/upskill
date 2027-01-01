@@ -76,6 +76,9 @@ pub struct DroppedTools {
     pub all_dropped: bool,
 }
 
+/// The tools of `agent` that the Copilot output drops, in source order and each
+/// once. `None` when no tool is dropped, or when the `copilot:` block has a
+/// `tools` key, because that value replaces the generated one.
 pub fn dropped_tools(agent: &Agent) -> Option<DroppedTools> {
     if matches!(&agent.copilot, Some(Value::Mapping(map)) if map.contains_key("tools")) {
         return None;
