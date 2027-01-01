@@ -16,7 +16,7 @@ Epic: [#291](https://github.com/driftsys/upskill/issues/291). Related:
 [#765](https://github.com/driftsys/upskill/issues/765) implements this record
 for the Claude Code and Copilot CLI outputs of `pack`. Three parts wait: the
 Codex output of `pack` (Decision 4 for Codex), the reader of AD-0049
-(Decision 13) and the smoke test (Decision 15). The section
+(Decision 13) and the smoke test on Codex (Decision 15). The section
 [Changes at implementation](#changes-at-implementation-765) lists what the
 implementation changed in the text of the decisions.
 
@@ -176,7 +176,13 @@ writes.
     client with a hosted marketplace: two installed plugins that share a rule, a
     subagent, a clear where the client has one, a rule with a resource, and a
     rule that the project also holds. The Codex part waits for the Codex output
-    of `pack` (AD-0049, Decision 7).
+    of `pack` (AD-0049, Decision 7). The smoke test passed on 2027-01-01 in
+    Claude Code 2.1.358 and Copilot CLI 1.0.129
+    ([technote T6](../technotes/t6-plugin-rules-smoke.md)), so plugin rules are
+    no longer experimental in these two clients. On Claude Code this accepts two
+    checks together: the hook output of the installed plugins at the start of a
+    session and after a clear, and model sessions that loaded the installed
+    directories with `--plugin-dir`.
 
 ## Amendments
 
@@ -342,15 +348,13 @@ at the start of a subagent.
 ## Not verified
 
 - The script on Codex. On Claude Code and on Copilot CLI, the implemented script
-  ran at the start of a session and of a subagent in one run for each case (see
-  the two trials).
-- With the packed output on Claude Code: two plugins that hold one rule, and a
-  rule that the project also holds. An earlier script was tried on Claude Code
-  for these cases, at the start of a session only. On Copilot CLI both cases had
-  one run with the packed output.
-- With the packed output on both clients: a clear and a compaction.
-- The home directory check with `CLAUDE_CONFIG_DIR` set on Claude Code. The
-  script has a test of it; no trial ran.
+  ran at the start of a session and of a subagent, and after a clear (see the
+  two trials and [technote T6](../technotes/t6-plugin-rules-smoke.md)).
+- A Claude Code model session with the plugins in the installed state. In T6 the
+  model sessions loaded the installed directories with `--plugin-dir`, and the
+  installed state was checked by the hook output, at the start of a session and
+  after a clear only.
+- With the packed output on both clients: a compaction.
 - The tried script had no agent identifier and no hash of the text in the name
   of the marker, and no check of the marker directory. The implemented script
   has tests of these points that ran with `sh` and `dash`. The trial of the
@@ -368,20 +372,21 @@ at the start of a subagent.
   repository.
 - The note of Decision 8 on Codex. On Claude Code, the note in its implemented
   form had one call, in which the model read a linked resource file (see the
-  trial of the packed output). On Copilot CLI the model quoted the note; it was
-  not asked to read a resource file. The execution of a resource script from the
-  plugin directory is not tried on any client.
-- A clear on Copilot CLI and Codex. Prompt mode offers none.
+  trial of the packed output). In T6 the model read the resource file in both
+  clients. The execution of a resource script from the plugin directory is not
+  tried on any client.
+- A clear on Codex.
 - Whether a client gives two events of the same kind and source with one session
-  identifier in 10 seconds, for example whether two `/clear` in one session of
-  Claude Code keep the session identifier.
+  identifier in 10 seconds. In T6, one `/clear` gave a new session identifier in
+  both clients; two `/clear` in 10 seconds were not tried.
 - The rule after a compaction with no new delivery. In every trial the hook ran
   again.
-- What a user sees in an interactive session. Every trial used prompt mode.
+- What a user sees in an interactive session. Every trial used prompt mode,
+  except the clear on Copilot CLI in T6, which a script controlled.
 - The start of a subagent with the reader of AD-0049.
 - The samples are small: 3 runs for each cell, one session for each long
-  session, and one run for each case of the trial of the packed output and of
-  the trial on Copilot CLI.
+  session, and one run for each case of the trial of the packed output, of the
+  trial on Copilot CLI and of T6.
 
 ## Alternatives considered
 

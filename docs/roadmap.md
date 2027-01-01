@@ -1,6 +1,6 @@
 # Upskill roadmap
 
-Updated: **2026-12-31**. Status: **planned delivery scope**. The MVP and the
+Updated: **2027-01-01**. Status: **planned delivery scope**. The MVP and the
 plugin distribution are released (0.9.0 to 0.12.0). The other stages are listed
 in delivery order and are not implemented unless a stage says so. Release
 numbers and dates of these stages will be assigned separately.
@@ -44,21 +44,20 @@ client receives a support level instead of passing release gates.
 
 ## Delivery order
 
-| Stage | Content                                                                | State                            | Tracking   |
-| ----- | ---------------------------------------------------------------------- | -------------------------------- | ---------- |
-| MVP   | Install, update, removal and notices for Claude Code and Copilot CLI.  | Released                         | #283       |
-| 1     | Stabilize the shipped features: review debt and old working documents. | Complete; K2 debt remains        | #283, #291 |
-| 2     | Plugin distribution: hooks, MCP and LSP servers, catalog, rules.       | Released; one smoke test remains | #291       |
-| 3     | Refactor where the Codex adapter needs it.                             | Part of stage 4                  | #291       |
-| 4     | Agent Plugins output and Codex adapter.                                | Next                             | #291       |
-| 5     | Extra capabilities: tools, permissions, hooks outside a plugin, MCP.   | Not started                      | #291       |
+| Stage | Content                                                                | State                     | Tracking   |
+| ----- | ---------------------------------------------------------------------- | ------------------------- | ---------- |
+| MVP   | Install, update, removal and notices for Claude Code and Copilot CLI.  | Released                  | #283       |
+| 1     | Stabilize the shipped features: review debt and old working documents. | Complete; K2 debt remains | #283, #291 |
+| 2     | Plugin distribution: hooks, MCP and LSP servers, catalog, rules.       | Released                  | #291       |
+| 3     | Refactor where the Codex adapter needs it.                             | Part of stage 4           | #291       |
+| 4     | Agent Plugins output and Codex adapter.                                | Next                      | #291       |
+| 5     | Extra capabilities: tools, permissions, hooks outside a plugin, MCP.   | Not started               | #291       |
 
 The next work, in this order:
 
-1. **The hosted-marketplace smoke test of the rule hooks** (stage 2).
-2. **The Agent Plugins output of `pack`, for Codex** (stage 4).
-3. **A trial of the same output on Copilot CLI** (stage 4).
-4. **The rest of the Codex adapter** (stage 4).
+1. **The Agent Plugins output of `pack`, for Codex** (stage 4).
+2. **A trial of the same output on Copilot CLI** (stage 4).
+3. **The rest of the Codex adapter** (stage 4).
 
 In parallel, a first team outside this project must be found to try the plugins.
 The
@@ -125,10 +124,9 @@ still open does not block another stage.
 
 ## Stage 2 — Finish plugin distribution
 
-Released in 0.9.4 to 0.9.8. Every item of the plugin MVP below is implemented;
-the end of this section lists the remaining work. The hosted-marketplace smoke
-test passed on 2026-11-28 with upskill 0.9.7 (#637), and 0.9.8 documents plugin
-output as no longer experimental.
+Released in 0.9.4 to 0.9.8. Every item of the plugin MVP below is implemented.
+The hosted-marketplace smoke test passed on 2026-11-28 with upskill 0.9.7
+(#637), and 0.9.8 documents plugin output as no longer experimental.
 
 This stage is the plugin MVP and ran in parallel with stage 1. A plugin cannot
 hold an always-loaded rule file, so a bundle needs hooks and commands to be
@@ -226,10 +224,12 @@ Copilot documents. In a trial with Copilot CLI 1.0.129, the name for
 `web-search` gave the agent URL fetching but no web search tool. The cause is
 not known.
 
-Remaining work of this stage:
-
-- **The hosted-marketplace smoke test of the rule hooks.** Plugin rules are
-  experimental until it passes in each client (AD-0050, Decision 15).
+The hosted-marketplace smoke test of the rule hooks passed on 2027-01-01 in
+Claude Code 2.1.358 and Copilot CLI 1.0.129
+([technote T6](https://github.com/driftsys/upskill/blob/main/docs/technotes/t6-plugin-rules-smoke.md)),
+so plugin rules are no longer experimental in these clients (AD-0050, Decision
+15). The Codex part of that test is work of stage 4, because it needs the Codex
+output of `pack`.
 
 ## Stage 3 — Refactor where the Codex adapter needs it
 

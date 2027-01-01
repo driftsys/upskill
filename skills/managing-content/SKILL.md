@@ -447,8 +447,7 @@ the client, the user-only skill `<bundle>-plugins` lists them; the plugin does
 not install them.
 
 The plugin delivers each rule without a path scope through hooks at the start of
-a session and of a subagent, with no step in the repository. This is
-experimental: no smoke test in a client has covered it. A rule file that
+a session and of a subagent, with no step in the repository. A rule file that
 `upskill add` wrote to the project or the home directory has priority: for a
 rule with the same name, the hook prints nothing (in Copilot CLI only at the
 start of a session). Remove that file with `upskill remove` to use the text of

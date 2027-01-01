@@ -290,11 +290,10 @@ the bundle closure that have no path scope: a hook gives their text to the agent
 at the start of a session and of a subagent. This needs `sh`, and no `upskill`
 binary and no step in the project. When the project or the home directory
 already holds a rule file with that name from `upskill add`, the hook prints
-nothing; in Copilot CLI this applies only at the start of a session. Rule
-delivery by a plugin is experimental: no smoke test in a client has covered it.
-`pack` leaves out a rule with a path scope and names it on stderr; install it in
-each project with `upskill add`. When the bundle needs third-party plugins for
-the client, call `/<plugin>:<bundle>-plugins` in an interactive session to list
+nothing; in Copilot CLI this applies only at the start of a session. `pack`
+leaves out a rule with a path scope and names it on stderr; install it in each
+project with `upskill add`. When the bundle needs third-party plugins for the
+client, call `/<plugin>:<bundle>-plugins` in an interactive session to list
 them, and install them separately. Call a skill of the plugin as
 `/<plugin>:<name>`. The plugin also holds the context hooks of the hook items in
 the bundle closure as static JSON files and entries that print them, plus
@@ -309,7 +308,8 @@ applies. The client marketplace manages plugin content, including the rules;
 `upskill update` updates only what `upskill add` installed.
 
 A smoke test with a hosted git marketplace passed in both clients on 2026-11-28,
-before `pack` wrote rules as hooks. Check for duplicate skills from an existing
-`add` install and check that Copilot does not also load the Claude directory.
-See [pack](commands.md#upskill-pack-bundle---out-dir) for the output layout and
+and a separate smoke test of the rule hooks passed on 2027-01-01. Check for
+duplicate skills from an existing `add` install and check that Copilot does not
+also load the Claude directory. See
+[pack](commands.md#upskill-pack-bundle---out-dir) for the output layout and
 limits.
