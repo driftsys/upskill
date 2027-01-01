@@ -3,7 +3,9 @@ name: security-reviewer
 description: Use when reviewing code for injection flaws, authentication issues, secret leaks, and insecure data handling
 model: sonnet
 tools:
-- shell
+- read
+- search
+- execute
 ---
 
 ## Security reviewer

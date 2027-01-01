@@ -57,14 +57,6 @@ pub struct InstalledItem {
     pub group: Option<String>,
 }
 
-/// Tools omitted from an agent's Copilot entry file.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AgentToolWarning {
-    pub name: String,
-    pub dropped: crate::generate::copilot::DroppedTools,
-    pub entry_path: PathBuf,
-}
-
 #[derive(Debug, Default, Clone)]
 pub struct InstallReport {
     /// Number of staged item files renamed into place.
@@ -95,8 +87,6 @@ pub struct InstallReport {
     /// (ADR-0012) left no client in common with the item's author `audience:`.
     /// Surfaced to the user by `main.rs`; never an error.
     pub selection_skipped: Vec<String>,
-    /// Warnings for agents recorded by this install.
-    pub agent_tool_warnings: Vec<AgentToolWarning>,
     /// Every output file of every item, computed before anything is
     /// written. `PreparedInstall::commit` writes it with one call.
     pub(crate) planned: Vec<super::plan::PlannedItem>,
@@ -817,8 +807,6 @@ pub struct RemovalHint {
 #[derive(Debug, Default, Clone)]
 pub struct UpdateDetails {
     pub selection_skipped: Vec<String>,
-    /// Warnings for Copilot agent entries changed by the apply or its preview.
-    pub agent_tool_warnings: Vec<AgentToolWarning>,
     pub renames: Vec<ItemRename>,
     pub hints: Vec<RemovalHint>,
 }

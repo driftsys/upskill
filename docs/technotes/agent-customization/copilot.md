@@ -70,6 +70,21 @@ aliases include `read`, `edit`/`Write`, `search`/`Grep`/`Glob`, and
 do not use profile `mcp-servers` or `metadata`. Cloud repository agents override
 organization and enterprise agents. [Agent reference][agents-shared]
 
+**Trial of the `tools` aliases, 2027-01-01, Copilot CLI 1.0.129**, one run per
+agent with the model `claude-haiku-5.5`. The tools are those in the debug log,
+without `skill` and `sql`, which were present in every run:
+
+| `tools` of the agent                       | Tools given to the model                                                                             |
+| ------------------------------------------ | ---------------------------------------------------------------------------------------------------- |
+| `read`, `edit`, `search`, `execute`, `web` | `view`, `create`, `edit`, `grep`, `glob`, `bash`, `read_bash`, `stop_bash`, `list_bash`, `web_fetch` |
+| `search`                                   | `grep`, `glob`                                                                                       |
+| `web`                                      | `web_fetch`                                                                                          |
+| `shell`, `fetch`, `web_search`             | `bash`, `read_bash`, `stop_bash`, `list_bash`                                                        |
+| `fetch`                                    | none                                                                                                 |
+
+`fetch` and `web_search` are not aliases and gave no tool. No run offered a web
+search tool, also not with `web`. VS Code and the cloud agent were not tested.
+
 CLI personal agents in `~/.copilot/agents` precede project agents by ID;
 `.claude/agents` is another project source. CLI offers `models`, `modelPolicy`,
 `reasoningEffort`, and `include-custom-instructions`; custom subagents do not
@@ -219,10 +234,11 @@ plugin-distributed; no portable workflow serialization schema was identified.
 An upskill bundle can distribute several native components, but its dependency
 graph is not an Agent Plugins manifest. Keep portable skills/MCP separate from
 client extension namespaces and policy. Source inspection found concrete drift:
-Copilot tool mapping drops file capabilities and can omit `tools` entirely;
-global output uses `~/.github/*` instead of native `~/.copilot/*`; ancillary
-documentation incorrectly claims CLI lacks project MCP configuration. New
-optional fields alone are not defects. Runtime smoke tests remain outstanding.
+Copilot tool mapping drops file capabilities and can omit `tools` entirely
+(closed on 2027-01-01); global output uses `~/.github/*` instead of native
+`~/.copilot/*`; ancillary documentation incorrectly claims CLI lacks project MCP
+configuration. New optional fields alone are not defects. Runtime smoke tests
+remain outstanding.
 
 ## Source and schema inventory
 

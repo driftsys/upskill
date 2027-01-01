@@ -186,11 +186,11 @@ changes four points of this note.
   changes when the Codex adapter writes rules into `AGENTS.md`, because Codex
   has no rules folder. The marked section belongs to the Codex adapter.
 - **The report of loss has one case with weight.** Agent tools are dropped for
-  Copilot without a report, and this can widen the permissions of an agent. A
-  rule with a path scope becomes always active on opencode, also without a
-  report, but almost no rule uses a path scope today. A `lint` warning covers
-  the second case. The report of loss is therefore a small addition and not a
-  work package.
+  Copilot without a report, and this can widen the permissions of an agent.
+  (Closed on 2027-01-01: every agent tool now has a Copilot name.) A rule with a
+  path scope becomes always active on opencode, also without a report, but
+  almost no rule uses a path scope today. A `lint` warning covers the second
+  case. The report of loss is therefore a small addition and not a work package.
 - **`add` installs no commands and no hooks.** Only a plugin carries them. A
   consumer who uses `add` gets a part of the mix. This is a gap against goal 1
   and goal 2. At v0.10.2, `add` reports the skipped items.

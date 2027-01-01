@@ -50,12 +50,13 @@ pub fn agent_frontmatter(agent: &Agent, name: &str) -> Result<String> {
         map.insert(Value::from("model"), Value::from(model.clone()));
     }
 
-    let tools: Vec<Value> = agent
-        .tools
-        .iter()
-        .filter_map(|t| map_tool(*t))
-        .map(Value::from)
-        .collect();
+    let mut tools: Vec<Value> = Vec::new();
+    for tool in &agent.tools {
+        let alias = Value::from(map_tool(*tool));
+        if !tools.contains(&alias) {
+            tools.push(alias);
+        }
+    }
     if !tools.is_empty() {
         map.insert(Value::from("tools"), Value::Sequence(tools));
     }
@@ -69,46 +70,17 @@ pub fn agent_frontmatter(agent: &Agent, name: &str) -> Result<String> {
     serde_yaml_ng::to_string(&map).context("serializing copilot agent frontmatter")
 }
 
-/// Neutral tools omitted from the generated Copilot frontmatter.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DroppedTools {
-    pub tools: Vec<ToolCap>,
-    pub all_dropped: bool,
-}
-
-/// The tools of `agent` that the Copilot output drops, in source order and each
-/// once. `None` when no tool is dropped, or when the `copilot:` block has a
-/// `tools` key, because that value replaces the generated one.
-pub fn dropped_tools(agent: &Agent) -> Option<DroppedTools> {
-    if matches!(&agent.copilot, Some(Value::Mapping(map)) if map.contains_key("tools")) {
-        return None;
-    }
-    let mut tools = Vec::new();
-    for &tool in &agent.tools {
-        if map_tool(tool).is_none() && !tools.contains(&tool) {
-            tools.push(tool);
-        }
-    }
-    (!tools.is_empty()).then(|| DroppedTools {
-        tools,
-        all_dropped: agent.tools.iter().all(|&tool| map_tool(tool).is_none()),
-    })
-}
-
-/// Map a capability-level tool name to Copilot's form.
+/// Map a capability-level tool name to Copilot's primary tool alias (spec §4).
 ///
-/// Per spec §4, Copilot only has documented mappings for `bash → shell`,
-/// `web-fetch → fetch`, and `web-search → web_search`. Capabilities
-/// without a documented mapping (`read`, `write`, `edit`, `grep`, `glob`)
-/// return `None` and are dropped — emitting them as kebab-case
-/// would produce fields Copilot does not consume. Authors needing
-/// Copilot-specific tool names can use the `copilot:` passthrough block.
-fn map_tool(t: ToolCap) -> Option<&'static str> {
+/// Some aliases cover more than one capability, so two capabilities can map to
+/// the same alias. Copilot ignores a name that it does not know.
+fn map_tool(t: ToolCap) -> &'static str {
     match t {
-        ToolCap::Bash => Some("shell"),
-        ToolCap::WebFetch => Some("fetch"),
-        ToolCap::WebSearch => Some("web_search"),
-        ToolCap::Read | ToolCap::Write | ToolCap::Edit | ToolCap::Grep | ToolCap::Glob => None,
+        ToolCap::Read => "read",
+        ToolCap::Write | ToolCap::Edit => "edit",
+        ToolCap::Bash => "execute",
+        ToolCap::Grep | ToolCap::Glob => "search",
+        ToolCap::WebFetch | ToolCap::WebSearch => "web",
     }
 }
 
@@ -116,40 +88,34 @@ fn map_tool(t: ToolCap) -> Option<&'static str> {
 mod tests {
     use super::*;
 
+    fn generated_tools(fields: &str) -> Value {
+        let agent: Agent =
+            serde_yaml_ng::from_str(&format!("description: Test\n{fields}")).unwrap();
+        let yaml = agent_frontmatter(&agent, "test").unwrap();
+        let map: Value = serde_yaml_ng::from_str(&yaml).unwrap();
+        map.get("tools").cloned().unwrap_or(Value::Null)
+    }
+
     #[test]
-    fn dropped_tools_follow_source_order_and_override() {
-        for (fields, expected, all_dropped) in [
+    fn agent_tools_use_the_copilot_aliases_and_each_alias_once() {
+        for (fields, expected) in [
+            ("tools: [read]", "[read]"),
+            ("tools: [write]", "[edit]"),
+            ("tools: [edit]", "[edit]"),
+            ("tools: [bash]", "[execute]"),
+            ("tools: [grep]", "[search]"),
+            ("tools: [glob]", "[search]"),
+            ("tools: [web-fetch]", "[web]"),
+            ("tools: [web-search]", "[web]"),
             (
-                "tools: [grep, bash, read, grep, glob]",
-                vec![ToolCap::Grep, ToolCap::Read, ToolCap::Glob],
-                false,
+                "tools: [glob, bash, write, grep, web-search, edit, read, web-fetch]",
+                "[search, execute, edit, web, read]",
             ),
-            (
-                "tools: [write, edit, read]",
-                vec![ToolCap::Write, ToolCap::Edit, ToolCap::Read],
-                true,
-            ),
-            (
-                "tools: [read]\ncopilot:\n  model: x",
-                vec![ToolCap::Read],
-                true,
-            ),
-            ("tools: [bash, web-fetch, web-search]", vec![], false),
-            ("tools: [read]\ncopilot:\n  tools: []", vec![], false),
-            ("tools: [read]\ncopilot:\n  tools: null", vec![], false),
-            ("", vec![], false),
+            ("tools: [read]\ncopilot:\n  tools: [view]", "[view]"),
+            ("", "null"),
         ] {
-            let agent: Agent =
-                serde_yaml_ng::from_str(&format!("description: Test\n{fields}")).unwrap();
-            let dropped = dropped_tools(&agent);
-            assert_eq!(
-                dropped
-                    .as_ref()
-                    .map(|d| d.tools.clone())
-                    .unwrap_or_default(),
-                expected
-            );
-            assert_eq!(dropped.is_some_and(|d| d.all_dropped), all_dropped);
+            let expected: Value = serde_yaml_ng::from_str(expected).unwrap();
+            assert_eq!(generated_tools(fields), expected, "{fields}");
         }
     }
 }

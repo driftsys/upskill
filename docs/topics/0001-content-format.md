@@ -469,7 +469,7 @@ Implementations map these fields to each client's agent definition format:
 - Claude Code: `.claude/agents/<name>.md` with `tools:` as capitalized names,
   `model:` as literal, `skills:` from `preload-skills`. `mode` is implicit by
   file location and not emitted.
-- GitHub Copilot: `.github/agents/<name>.agent.md` with `tools:` filtered per §4
+- GitHub Copilot: `.github/agents/<name>.agent.md` with `tools:` per the §4
   mapping; `mode` omitted; `preload-skills` rendered as a prose `## Skills`
   section in the body (no frontmatter field).
 - opencode: `.opencode/agents/<name>.md` with `mode:`, `permission:` map (per
@@ -1228,14 +1228,14 @@ client's naming conventions.
 
 | Capability   | Meaning                   | Claude Code | GitHub Copilot | opencode |
 | ------------ | ------------------------- | ----------- | -------------- | -------- |
-| `read`       | Read file contents        | `Read`      | —              | `read`   |
-| `write`      | Create or overwrite files | `Write`     | —              | `write`  |
-| `edit`       | Modify existing files     | `Edit`      | —              | `edit`   |
-| `bash`       | Execute shell commands    | `Bash`      | `shell`        | `bash`   |
-| `grep`       | Search file contents      | `Grep`      | —              | `grep`   |
-| `glob`       | Match file paths          | `Glob`      | —              | `glob`   |
-| `web-fetch`  | Retrieve URL content      | `WebFetch`  | `fetch`        | —        |
-| `web-search` | Search the web            | `WebSearch` | `web_search`   | —        |
+| `read`       | Read file contents        | `Read`      | `read`         | `read`   |
+| `write`      | Create or overwrite files | `Write`     | `edit`         | `write`  |
+| `edit`       | Modify existing files     | `Edit`      | `edit`         | `edit`   |
+| `bash`       | Execute shell commands    | `Bash`      | `execute`      | `bash`   |
+| `grep`       | Search file contents      | `Grep`      | `search`       | `grep`   |
+| `glob`       | Match file paths          | `Glob`      | `search`       | `glob`   |
+| `web-fetch`  | Retrieve URL content      | `WebFetch`  | `web`          | —        |
+| `web-search` | Search the web            | `WebSearch` | `web`          | —        |
 
 Implementations maintain the mapping from capability names to client-specific
 identifiers. The mapping table above is informational; clients may change their
@@ -1267,6 +1267,13 @@ Authors who need client-specific tool names beyond the documented mappings use
 that client's passthrough block (`claude:`, `copilot:`, `opencode:` per §3.5).
 The passthrough mechanism is the supported way to surface non-spec tooling in
 generated output.
+
+**GitHub Copilot caveat.** The Copilot names are the primary aliases of its
+[custom agent reference](https://docs.github.com/en/copilot/reference/custom-agents-configuration).
+An alias can grant more than the listed capability: `write` and `edit` both
+become `edit`, `grep` and `glob` both become `search`, and `web-fetch` and
+`web-search` both become `web`. Each alias is written once. Copilot documents
+`web` as not applicable to its cloud agent.
 
 **opencode caveat.** opencode does not consume a `tools:` array; it consumes a
 `permission:` map, with capabilities mapped per a permission model where `write`
@@ -1470,11 +1477,11 @@ implementing tool and intentionally out of this specification.
 
 ### 7.2 GitHub Copilot
 
-| Item kind | Output path                                   | Frontmatter mapping                                                                                                                                                                                                                         |
-| --------- | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Rule      | `.github/instructions/<name>.instructions.md` | `applyTo:` (comma-joined from `scope.paths`, default `"**"`), `name:`, `description:`. `copilot.excludeAgent` if present.                                                                                                                   |
-| Skill     | `.github/skills/<name>/SKILL.md`              | `name:`, `description:` pass through. Follows Agent Skills open standard.                                                                                                                                                                   |
-| Agent     | `.github/agents/<name>.agent.md`              | `name:`, `description:`, `model:`, `tools:` (only documented §4 mappings — `bash → shell`, `web-fetch → fetch`, `web-search → web_search` — survive; unmapped capabilities dropped). GitHub Copilot-specific fields from passthrough block. |
+| Item kind | Output path                                   | Frontmatter mapping                                                                                                                     |
+| --------- | --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| Rule      | `.github/instructions/<name>.instructions.md` | `applyTo:` (comma-joined from `scope.paths`, default `"**"`), `name:`, `description:`. `copilot.excludeAgent` if present.               |
+| Skill     | `.github/skills/<name>/SKILL.md`              | `name:`, `description:` pass through. Follows Agent Skills open standard.                                                               |
+| Agent     | `.github/agents/<name>.agent.md`              | `name:`, `description:`, `model:`, `tools:` (the §4 aliases, each written once). GitHub Copilot-specific fields from passthrough block. |
 
 In a user's personal scope, Copilot CLI reads skills from
 `~/.copilot/skills/<name>/SKILL.md`, agents from
@@ -1852,19 +1859,19 @@ This table summarizes how SSOT fields map to each client's frontmatter when
 generating output. This is informational and subject to change as clients
 evolve.
 
-| SSOT field       | Claude Code output          | GitHub Copilot output                       | opencode output                                                 |
-| ---------------- | --------------------------- | ------------------------------------------- | --------------------------------------------------------------- |
-| `name`           | `name:`                     | `name:`                                     | `name:`                                                         |
-| `description`    | `description:`              | `description:`                              | `description:`                                                  |
-| `scope.paths`    | `paths:` (array)            | `applyTo:` (comma-joined string)            | (not supported; always-on)                                      |
-| `mode`           | (implicit in file location) | (agent definition)                          | `mode:`                                                         |
-| `model`          | `model:` (alias)            | `model:` (full ID)                          | `model:` (provider/ID)                                          |
-| `tools` (agent)  | `tools:` capitalized names  | `tools:` mapped only (§4); unmapped dropped | `permission:` map (allow per capability; write rolls into edit) |
-| `preload-skills` | `skills:` in agent          | —                                           | —                                                               |
-| `copilot.*`      | (stripped)                  | Merged into frontmatter                     | (stripped)                                                      |
-| `opencode.*`     | (stripped)                  | (stripped)                                  | Merged into frontmatter                                         |
-| `claude.*`       | Merged into frontmatter     | (stripped)                                  | (stripped)                                                      |
-| `metadata.*`     | (stripped from output)      | (stripped from output)                      | (stripped from output)                                          |
+| SSOT field       | Claude Code output          | GitHub Copilot output            | opencode output                                                 |
+| ---------------- | --------------------------- | -------------------------------- | --------------------------------------------------------------- |
+| `name`           | `name:`                     | `name:`                          | `name:`                                                         |
+| `description`    | `description:`              | `description:`                   | `description:`                                                  |
+| `scope.paths`    | `paths:` (array)            | `applyTo:` (comma-joined string) | (not supported; always-on)                                      |
+| `mode`           | (implicit in file location) | (agent definition)               | `mode:`                                                         |
+| `model`          | `model:` (alias)            | `model:` (full ID)               | `model:` (provider/ID)                                          |
+| `tools` (agent)  | `tools:` capitalized names  | `tools:` aliases (§4), each once | `permission:` map (allow per capability; write rolls into edit) |
+| `preload-skills` | `skills:` in agent          | —                                | —                                                               |
+| `copilot.*`      | (stripped)                  | Merged into frontmatter          | (stripped)                                                      |
+| `opencode.*`     | (stripped)                  | (stripped)                       | Merged into frontmatter                                         |
+| `claude.*`       | Merged into frontmatter     | (stripped)                       | (stripped)                                                      |
+| `metadata.*`     | (stripped from output)      | (stripped from output)           | (stripped from output)                                          |
 
 ---
 

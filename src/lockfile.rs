@@ -945,7 +945,6 @@ mod tests {
             plugin_results: Vec::new(),
             mcp_results: Vec::new(),
             selection_skipped: Vec::new(),
-            agent_tool_warnings: Vec::new(),
             planned: Vec::new(),
             adopted: None,
             conflicts: Vec::new(),
