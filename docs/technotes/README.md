@@ -117,6 +117,10 @@ snapshot; a stable name does not imply that external research remains current.
 - [Smoke test of plugin output with a hosted git marketplace](t5-hosted-marketplace-smoke.md):
   T5, prepared for issue #637; fixture, run checklist and result placeholders;
   not run yet.
+- [Smoke test of plugin rules with a hosted git marketplace](t6-plugin-rules-smoke.md):
+  T6, Claude Code 2.1.358 and Copilot CLI 1.0.129, 2027-01-01; shared rules, a
+  rule with a resource, a subagent, `/clear` and a rule that the project also
+  holds; every case passed in both clients.
 - [Copilot visibility of duplicate installs](t1-copilot-duplicate-visibility.md):
   T1, Copilot 1.0.109; a rule installed for Claude and Copilot is listed twice
   (observed); that it is applied twice rests on the model's own statement; the

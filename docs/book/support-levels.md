@@ -212,6 +212,8 @@ Context hooks and command hooks of hook items are written only by `pack`. They
 have no row in the support table or in `doctor`. The T5 smoke test observed a
 generated context hook and command hooks in both clients.
 
-`pack` also writes the rules without a path scope as hooks. This part of the
-plugin output is experimental: the smoke tests above ran before `pack` wrote
-these hooks. It has no row in the support table or in `doctor`.
+`pack` also writes the rules without a path scope as hooks. A smoke test of
+these hooks with a hosted git marketplace passed in both clients on 2027-01-01
+(Claude Code 2.1.358, Copilot CLI 1.0.129, macOS)
+([technote](https://github.com/driftsys/upskill/blob/main/docs/technotes/t6-plugin-rules-smoke.md)).
+This part of the output has no row in the support table or in `doctor`.

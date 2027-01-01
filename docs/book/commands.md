@@ -1874,9 +1874,10 @@ install them. If a skill in the same output already has the name
 `pack` renders the always-on rules of the closure as hooks. Neither client loads
 a rule file from a plugin, so a hook prints the text of the rule at the start of
 a session and at the start of a subagent. The author writes no hook item for a
-rule. This part of the output is experimental: no smoke test in a client has
-covered it
-([AD-0050](https://github.com/driftsys/upskill/blob/main/docs/adr/0050-plugin-rules-through-hooks.md),
+rule. A smoke test of these hooks with a hosted git marketplace passed in both
+clients on 2027-01-01
+([technote](https://github.com/driftsys/upskill/blob/main/docs/technotes/t6-plugin-rules-smoke.md),
+[AD-0050](https://github.com/driftsys/upskill/blob/main/docs/adr/0050-plugin-rules-through-hooks.md),
 Decision 15).
 
 A rule with a path scope (`scope.paths`) is not in the plugin. `pack` prints one
@@ -2159,8 +2160,8 @@ selected marketplace files below `--catalog` when given. It does not install,
 register or publish the plugin. The bundle schema adds the optional `lsps` map
 without changing its version. Build the outputs in a marketplace repository and
 install through the client. A smoke test with a hosted git marketplace passed in
-both clients on 2026-11-28, before `pack` wrote rules as hooks. `doctor` gains
-no row.
+both clients on 2026-11-28, and one of the rule hooks on 2027-01-01. `doctor`
+gains no row.
 
 Known limits: a skill with `disable-model-invocation: true` (such as
 `<bundle>-plugins`) cannot be started in Copilot CLI prompt mode (`-p`), which
