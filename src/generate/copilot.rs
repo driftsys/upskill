@@ -114,6 +114,7 @@ mod tests {
             ),
             ("tools: [read]\ncopilot:\n  model: x", "[read]"),
             ("tools: [read]\ncopilot:\n  tools: [view]", "[view]"),
+            ("copilot:\n  tools: [view]", "[view]"),
             ("tools: [read]\ncopilot:\n  tools: []", "[]"),
             ("tools: [read]\ncopilot:\n  tools: null", "null"),
         ] {

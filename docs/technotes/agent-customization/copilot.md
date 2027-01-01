@@ -2,7 +2,8 @@
 
 Research date: **2026-10-11**. Evidence: opened official documentation,
 published schemas, and upskill source inspection. No Copilot runtime behavior
-was tested. These are rolling documentation contracts, not guarantees for older
+was tested at that date; the trial of the `tools` aliases in section 3 is from
+2027-01-01. These are rolling documentation contracts, not guarantees for older
 installed versions. “Not found” means no downloadable schema was identified in
 the sources inspected; it does not establish that none exists.
 
@@ -238,9 +239,10 @@ graph is not an Agent Plugins manifest. Keep portable skills/MCP separate from
 client extension namespaces and policy. Source inspection found concrete drift:
 Copilot tool mapping drops file capabilities and can omit `tools` entirely
 (closed on 2027-01-01); global output uses `~/.github/*` instead of native
-`~/.copilot/*`; ancillary documentation incorrectly claims CLI lacks project MCP
-configuration. New optional fields alone are not defects. Runtime smoke tests
-remain outstanding.
+`~/.copilot/*` (also closed: global output now uses `~/.copilot/*`); ancillary
+documentation incorrectly claims CLI lacks project MCP configuration. New
+optional fields alone are not defects. Runtime smoke tests remain outstanding,
+except for the trial in section 3.
 
 ## Source and schema inventory
 
