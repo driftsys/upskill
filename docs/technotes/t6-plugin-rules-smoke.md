@@ -69,6 +69,8 @@ stream-json output are a third source.
   subagent quoted each of the three sentences once.
 - **Clear.** Both clients gave a new session identifier after `/clear`. The
   source in the hook input was `clear` in Claude Code and `new` in Copilot CLI.
+  Five markers had the new session identifier. Asked after `/clear`, the model
+  quoted each of the three sentences once in both clients.
 - **Project rule.** The project held a file named as
   `sdd-working-memory-lifecycle`, with a code word. Four hooks printed a rule.
   The model found no note about the resource directory and gave the code word.

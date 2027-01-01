@@ -179,7 +179,9 @@ writes.
     of `pack` (AD-0049, Decision 7). The smoke test passed on 2027-01-01 in
     Claude Code 2.1.358 and Copilot CLI 1.0.129
     ([technote T6](../technotes/t6-plugin-rules-smoke.md)), so plugin rules are
-    no longer experimental in these two clients.
+    no longer experimental in these two clients. On Claude Code this accepts two
+    checks together: the hook output of the installed plugins, and model
+    sessions that loaded the installed directories with `--plugin-dir`.
 
 ## Amendments
 
