@@ -89,8 +89,8 @@ pub fn render_rule(rule: &Rule, name: &str, body: &str, client: Client) -> Resul
 /// - Claude: `name`, `description`, `model`, `tools` (capitalized),
 ///   `skills:` (renamed from `preload-skills`). `mode` is implicit by
 ///   file location and not emitted.
-/// - Copilot: `name`, `description`, `model`, `tools` (per §4 mapping
-///   where defined, else passthrough). `mode` not emitted.
+/// - Copilot: `name`, `description`, `model`, `tools` (the §4
+///   aliases, each once). `mode` not emitted.
 ///   `preload-skills` rendered as a prose `## Skills` section in the body.
 /// - opencode: `name`, `description`, `mode` (defaults to `subagent`),
 ///   `model`, `permission` map. `preload-skills` rendered as a prose

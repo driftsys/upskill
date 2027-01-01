@@ -124,6 +124,9 @@ wrote. It is comparable to APM.
 | `model`          | Copied as written            | Copied as written                                                                                                                                                                     | Copied as written                                      |
 | `preload-skills` | `skills:`                    | A `## Skills` text section                                                                                                                                                            | A `## Skills` text section                             |
 
+- **Update of 2027-01-01:** this gap is closed. Every tool now has a Copilot
+  name; see the [Copilot note](../agent-customization/copilot.md). The next two
+  points and the Copilot cell of `tools` describe the state at the audit.
 - **A dropped tool is not reported.** The fixture
   `tests/fixtures/expected/copilot/security-reviewer.AGENT.md` shows
   `tools: [read, grep, glob, bash]` written as `tools: [shell]`.
@@ -209,7 +212,7 @@ plugin into upskill items. `new` is the only command that creates source files.
 The list is in order of weight.
 
 1. Agent tools are dropped for Copilot without a report, and an agent can lose
-   its whole `tools` key. This concerns permissions.
+   its whole `tools` key. This concerns permissions. (Closed on 2027-01-01.)
 2. `add` installs no commands and no hooks. Only a plugin carries them, and only
    for Claude Code and Copilot CLI. At v0.10.2, `add` prints a line that names
    the skipped items.

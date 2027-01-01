@@ -221,9 +221,10 @@ Implemented in #765 for Claude Code and Copilot CLI:
 - `pack` writes the skill `<bundle>-plugins`, which lists the third-party
   plugins that the bundle declares for the client.
 
-`add`, `update` and `pack` warn when neutral agent tools are dropped from the
-Copilot output, including when all tools are dropped and the output has no
-`tools` key.
+The Copilot output of an agent writes every neutral tool with the name that
+Copilot documents. In a trial with Copilot CLI 1.0.129, the name for
+`web-search` gave the agent URL fetching but no web search tool. The cause is
+not known.
 
 Remaining work of this stage:
 

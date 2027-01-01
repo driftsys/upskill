@@ -88,7 +88,6 @@ struct RequiresProvenance {
 /// change on disk or in the lockfile.
 pub(super) struct InstallPreview {
     pub items: Vec<PreviewItem>,
-    pub agent_tool_warnings: Vec<super::AgentToolWarning>,
     /// Notes, not changes: the modified destinations of items with
     /// `Disposition::KeepEdits`, and the kept modified stale files of
     /// written items that have no other change.
@@ -1352,21 +1351,8 @@ impl PreparedInstall {
             &opencode_rules,
             &dropped,
         )?;
-        let agent_tool_warnings = self
-            .report
-            .planned
-            .iter()
-            .filter_map(|item| item.dropped_tools.as_ref())
-            .filter(|warning| {
-                items
-                    .iter()
-                    .any(|item| item.write.contains(&warning.entry_path))
-            })
-            .cloned()
-            .collect();
         Ok(InstallPreview {
             items,
-            agent_tool_warnings,
             kept_notes,
             handshake,
         })
@@ -1500,16 +1486,6 @@ impl PreparedInstall {
             Some(&new_items),
             &mut *commit.save_lock,
         )?;
-        report.agent_tool_warnings = report
-            .planned
-            .iter()
-            .filter(|item| {
-                outcome
-                    .recorded
-                    .contains_key(&(item.kind, item.name.clone()))
-            })
-            .filter_map(|item| item.dropped_tools.clone())
-            .collect();
         let mut recorded = outcome.recorded;
         report.kept_modified = outcome.kept;
         report
@@ -2309,7 +2285,6 @@ mod tests {
             kind: ItemKind::Skill,
             name: "s".to_string(),
             source_name: None,
-            dropped_tools: None,
             files: files
                 .iter()
                 .map(|(rel, bytes)| PlannedFile {

@@ -2,7 +2,8 @@
 
 Research date: **2026-10-11**. Evidence: opened official documentation,
 published schemas, and upskill source inspection. No Copilot runtime behavior
-was tested. These are rolling documentation contracts, not guarantees for older
+was tested at that date; the trial of the `tools` aliases in section 3 is from
+2027-01-01. These are rolling documentation contracts, not guarantees for older
 installed versions. “Not found” means no downloadable schema was identified in
 the sources inspected; it does not establish that none exists.
 
@@ -69,6 +70,23 @@ aliases include `read`, `edit`/`Write`, `search`/`Grep`/`Glob`, and
 `execute`/`shell`. Cloud ignores IDE `handoffs` and `argument-hint`; IDE agents
 do not use profile `mcp-servers` or `metadata`. Cloud repository agents override
 organization and enterprise agents. [Agent reference][agents-shared]
+
+**Trial of the `tools` aliases, 2027-01-01, Copilot CLI 1.0.129**, one run per
+agent with the model `claude-haiku-5.5`. The tools are those in the debug log,
+without `skill` and `sql`, which were present in every run:
+
+| `tools` of the agent                       | Tools given to the model                                                                             |
+| ------------------------------------------ | ---------------------------------------------------------------------------------------------------- |
+| `read`, `edit`, `search`, `execute`, `web` | `view`, `create`, `edit`, `grep`, `glob`, `bash`, `read_bash`, `stop_bash`, `list_bash`, `web_fetch` |
+| `search`                                   | `grep`, `glob`                                                                                       |
+| `web`                                      | `web_fetch`                                                                                          |
+| `shell`, `fetch`, `web_search`             | `bash`, `read_bash`, `stop_bash`, `list_bash`                                                        |
+| `fetch`                                    | none                                                                                                 |
+
+`fetch` and `web_search` are not aliases and gave no tool. No run offered a web
+search tool, also not with `web`. No control run of an agent without `tools` was
+made, so the cause can also be the CLI version, the account or the model. VS
+Code and the cloud agent were not tested.
 
 CLI personal agents in `~/.copilot/agents` precede project agents by ID;
 `.claude/agents` is another project source. CLI offers `models`, `modelPolicy`,
@@ -219,10 +237,12 @@ plugin-distributed; no portable workflow serialization schema was identified.
 An upskill bundle can distribute several native components, but its dependency
 graph is not an Agent Plugins manifest. Keep portable skills/MCP separate from
 client extension namespaces and policy. Source inspection found concrete drift:
-Copilot tool mapping drops file capabilities and can omit `tools` entirely;
-global output uses `~/.github/*` instead of native `~/.copilot/*`; ancillary
+Copilot tool mapping drops file capabilities and can omit `tools` entirely
+(closed on 2027-01-01); global output uses `~/.github/*` instead of native
+`~/.copilot/*` (also closed: global output now uses `~/.copilot/*`); ancillary
 documentation incorrectly claims CLI lacks project MCP configuration. New
-optional fields alone are not defects. Runtime smoke tests remain outstanding.
+optional fields alone are not defects. Runtime smoke tests remain outstanding,
+except for the trial in section 3.
 
 ## Source and schema inventory
 

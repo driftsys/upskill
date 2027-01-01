@@ -36,14 +36,6 @@ These work on every subcommand:
 
 Install content from any source.
 
-For each installed Copilot agent, `add` warns on stderr when neutral tools are
-dropped because Copilot has no documented mapping for them. The warning uses the
-installed name, including an alias, and lists each dropped tool once. If all
-tools are dropped, it also warns that the missing `tools` key may allow Copilot
-to use every tool. A `tools` key in the agent's `copilot:` block replaces the
-generated list and suppresses this warning. The warning also appears with
-`--quiet`.
-
 ```bash
 upskill add owner/repo                              # GitHub shorthand
 upskill add owner/repo:path/to/items                # subfolder
@@ -429,11 +421,6 @@ include a hook item, the error occurs before any write. `--kind hook` and an
 
 Pull latest sources and regenerate changed items.
 
-`update` reports dropped Copilot agent tools only when it creates or changes the
-Copilot agent entry file. The dry-run and interactive previews list the same
-warnings for files that would change. `update --check` and `update --notice`
-print no such warnings. The warnings also appear with `--quiet`, on stderr.
-
 ```bash
 upskill update                       # update everything
 upskill update code-review           # update one item
@@ -617,10 +604,8 @@ An item line counts the files that are written or deleted (`1 file`,
 `<n> files`). It names each modified file that is kept (`keeps modified <path>`)
 and, with `--force`, each modified or unmanaged file that is replaced or
 deleted. A cross-source dependency that the reinstall of the source writes has a
-line in the block of that source. For each agent whose Copilot entry file is
-created or changed, a `warning:` line after the item lines names the tools that
-the Copilot output drops. The block lists new and changed bundle records as
-`update   bundle <name>   lockfile record`. It shows
+line in the block of that source. The block lists new and changed bundle records
+as `update   bundle <name>   lockfile record`. It shows
 `install plugin <name> (<client>)` for each declared plugin client that the
 plugin selection selects and `add MCP server <name> (<client>)` for each
 selected MCP client when there is no lockfile record for the same client and
@@ -693,11 +678,11 @@ With `--quiet`, a terminal run does not print the blocks, the result lines or
 the closing summary; it prints each `kept modified file` note on stderr, as
 `update --yes --quiet` does. The question names the source
 (`Apply changes from <source>? [y/N/q]`). The `skipped` lines of the skipped
-items that cause exit code 1, `Use --force to replace.`, the adoption notice of
-a `schema: 1` lockfile and the warnings for dropped agent tools are printed on
-stderr; without `--quiet`, a terminal run prints no `skipped` line, because the
-blocks name these files. `update --dry-run --quiet` prints nothing on stdout,
-also no `kept modified file` note; to see in CI what an update would change, run
+items that cause exit code 1, `Use --force to replace.` and the adoption notice
+of a `schema: 1` lockfile are printed on stderr; without `--quiet`, a terminal
+run prints no `skipped` line, because the blocks name these files.
+`update --dry-run --quiet` prints nothing on stdout, also no
+`kept modified file` note; to see in CI what an update would change, run
 `update --dry-run` without `--quiet`, or `update --check`. A terminal run prints
 the adoption notice before the block of the source that adopted the lockfile.
 
@@ -1829,9 +1814,6 @@ current directory; a `requires` entry with a `source` is fetched from that
 source. `--out` is required. With no client flag, both outputs are written for
 each bundle; `--claude` or `--copilot` selects one client, and both flags select
 both. `--quiet` suppresses the result lines.
-
-For the Copilot output, `pack` warns about dropped neutral agent tools on
-stderr, naming the bundle and agent, also with `--quiet`.
 
 `--all` in a registry without bundles fails with exit code 1. `--all` together
 with a bundle name is a usage error (exit code 2). Two bundle files that declare
