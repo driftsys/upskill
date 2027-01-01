@@ -2170,3 +2170,103 @@ fn add_skips_a_copilot_plugin_whose_marketplace_name_has_another_source() {
     assert!(stderr.contains("someone/else"), "{stderr}");
     assert!(stderr.contains("example/plugins"), "{stderr}");
 }
+
+#[test]
+fn add_warns_about_dropped_agent_tools() {
+    for (flags, name, expected) in [
+        (vec!["--copilot"], "helper", true),
+        (vec!["--copilot", "-q"], "helper", true),
+        (vec!["--claude"], "helper", false),
+        (vec!["--copilot", "--exclude", "helper"], "helper", false),
+        (
+            vec!["--copilot", "--as", "helper=alias", "helper"],
+            "alias",
+            true,
+        ),
+        (vec!["--copilot", "helper", "demo"], "helper", true),
+        (vec!["--copilot", "override"], "override", false),
+        (
+            vec!["--claude", "--copilot", "claude-only"],
+            "claude-only",
+            false,
+        ),
+    ] {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        let target = tmp.path().join("target");
+        let source = tmp.path().join("source");
+        fs::create_dir_all(&home).unwrap();
+        fs::create_dir_all(target.join(".git")).unwrap();
+        write_files(
+            &source,
+            &[
+                (
+                    "helper/AGENT.md",
+                    "---\ndescription: Help\ntools: [read, grep, glob, read]\n---\nHelp.\n",
+                ),
+                (
+                    "claude-only/AGENT.md",
+                    "---\ndescription: Help\naudience: [claude]\ntools: [read]\n---\nHelp.\n",
+                ),
+                (
+                    "override/AGENT.md",
+                    "---\ndescription: Help\ntools: [read]\ncopilot:\n  tools: [read]\n---\nHelp.\n",
+                ),
+                (
+                    "other/SKILL.md",
+                    "---\nname: other\ndescription: Other\n---\nOther.\n",
+                ),
+                (
+                    "demo.bundle.yaml",
+                    "schema: 1\nname: demo\ndescription: Demo\nitems:\n  agents: [helper]\n",
+                ),
+            ],
+        );
+        let result = common::upskill_cmd(&home)
+            .current_dir(&target)
+            .args(["add", source.to_str().unwrap(), "--project"])
+            .args(&flags)
+            .assert()
+            .code(0);
+        let stderr = String::from_utf8_lossy(&result.get_output().stderr);
+        let warning = format!(
+            "warning: agent {name}: the Copilot output drops the tools read, grep, glob; no tools key is written, so Copilot may allow every tool"
+        );
+        assert_eq!(
+            stderr.matches("the Copilot output drops").count(),
+            usize::from(expected),
+            "{flags:?}: {stderr}"
+        );
+        if expected {
+            assert!(stderr.contains(&warning), "{stderr}");
+        }
+    }
+}
+
+#[test]
+fn add_does_not_warn_about_dropped_tools_for_a_conflicted_agent() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let source = tmp.path().join("source");
+    let target = tmp.path().join("target");
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(target.join(".git")).unwrap();
+    write_files(
+        &source,
+        &[(
+            "helper/AGENT.md",
+            "---\ndescription: Help\ntools: [read]\n---\nHelp.\n",
+        )],
+    );
+    write_files(
+        &target,
+        &[(".github/agents/helper.agent.md", "My agent.\n")],
+    );
+    let result = common::upskill_cmd(&home)
+        .current_dir(&target)
+        .args(["add", source.to_str().unwrap(), "--copilot", "--project"])
+        .assert()
+        .code(1);
+    let stderr = String::from_utf8_lossy(&result.get_output().stderr);
+    assert!(!stderr.contains("the Copilot output drops"), "{stderr}");
+}

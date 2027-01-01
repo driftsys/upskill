@@ -2805,6 +2805,7 @@ pub fn update(
                     .cloned()
                     .collect(),
                 selection_skipped: prepared.selection_skipped().to_vec(),
+                agent_tool_warnings: install_preview.agent_tool_warnings,
                 ..super::UpdateDetails::default()
             };
             let removals: Vec<_> = source_entries
@@ -3007,6 +3008,13 @@ pub fn update(
                     !blocked_renames.contains(&(rename.kind, rename.old_name.clone()))
                 }));
             report.details.hints.extend(details.hints);
+            report.details.agent_tool_warnings.extend(
+                install_report
+                    .agent_tool_warnings
+                    .iter()
+                    .filter(|warning| install_report.changed.contains(&warning.entry_path))
+                    .cloned(),
+            );
             applied_sources.insert(source_label.clone());
             // The plugin step of the apply attempts every plugin of the
             // recorded bundles of the source, so an applied source needs no

@@ -104,6 +104,8 @@ pub struct BundleOutput {
     _source_guards: Vec<TemporaryClone>,
     /// Rules that generate output for the client, sorted by name.
     pub rules: Vec<BundleRule>,
+    /// Agents whose Copilot output drops tools. Empty for other clients.
+    pub agent_tool_warnings: Vec<super::AgentToolWarning>,
 }
 
 pub fn plan_bundle_output(
@@ -146,6 +148,10 @@ pub fn plan_bundle_output(
         planned.extend(report.planned);
     }
     super::apply::check_installed_names(&planned)?;
+    let agent_tool_warnings = planned
+        .iter()
+        .filter_map(|item| item.dropped_tools.clone())
+        .collect();
     for item in planned {
         if item.kind == ItemKind::Rule {
             rules.extend(bundle_rule(item, client)?);
@@ -185,6 +191,7 @@ pub fn plan_bundle_output(
         hooks,
         _source_guards: closure.guards,
         rules,
+        agent_tool_warnings,
     })
 }
 

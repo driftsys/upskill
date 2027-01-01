@@ -1548,6 +1548,7 @@ struct ParsedItem {
     name: String,
     ignore: Vec<String>,
     renders: Vec<(Client, String)>,
+    dropped_tools: Option<generate::copilot::DroppedTools>,
 }
 
 /// Removes `name` from the client passthrough blocks of an aliased item. The
@@ -1622,6 +1623,7 @@ fn plan_item_dirs(
             name,
             ignore,
             renders,
+            dropped_tools,
         } = match kind {
             ItemKind::Skill => {
                 let (mut skill, body) = frontmatter::parse::<Skill>(&raw)
@@ -1647,6 +1649,7 @@ fn plan_item_dirs(
                     name,
                     ignore,
                     renders: out,
+                    dropped_tools: None,
                 }
             }
             ItemKind::Rule => {
@@ -1673,6 +1676,7 @@ fn plan_item_dirs(
                     name,
                     ignore,
                     renders: out,
+                    dropped_tools: None,
                 }
             }
             ItemKind::Agent => {
@@ -1699,6 +1703,7 @@ fn plan_item_dirs(
                     name,
                     ignore,
                     renders: out,
+                    dropped_tools: generate::copilot::dropped_tools(&agent),
                 }
             }
         };
@@ -1785,11 +1790,19 @@ fn plan_item_dirs(
             });
         }
 
+        let dropped_tools = dropped_tools
+            .filter(|_| renders.iter().any(|(client, _)| *client == Client::Copilot))
+            .map(|dropped| super::AgentToolWarning {
+                name: installed.clone(),
+                dropped,
+                entry_path: output_path(scope, kind, Client::Copilot, &installed),
+            });
         report.planned.push(PlannedItem {
             kind,
             name: installed,
             source_name,
             files,
+            dropped_tools,
         });
     }
     Ok(())

@@ -26,6 +26,7 @@ pub(crate) struct PlannedItem {
     /// Name in the source when `name` is an alias; `None` otherwise.
     pub source_name: Option<String>,
     pub files: Vec<PlannedFile>,
+    pub dropped_tools: Option<super::AgentToolWarning>,
 }
 
 /// Consumer naming choices applied at plan time.
@@ -60,12 +61,17 @@ impl PlanNames {
 /// under the same installed name, for example an item that is named on
 /// the command line and is also a member of a named bundle. Two items are
 /// such copies when they are equal: same kind, installed name, source
-/// name and planned files. The first copy keeps its
-/// position.
+/// name and planned files. Warning data does not affect this comparison.
+/// The first copy keeps its position.
 pub(crate) fn merge_duplicates(planned: &mut Vec<PlannedItem>) {
     let mut kept: Vec<PlannedItem> = Vec::with_capacity(planned.len());
     for item in planned.drain(..) {
-        if !kept.contains(&item) {
+        if !kept.iter().any(|other| {
+            other.kind == item.kind
+                && other.name == item.name
+                && other.source_name == item.source_name
+                && other.files == item.files
+        }) {
             kept.push(item);
         }
     }
@@ -81,6 +87,7 @@ mod tests {
             kind: ItemKind::Skill,
             name: name.to_string(),
             source_name: source_name.map(str::to_string),
+            dropped_tools: None,
             files: vec![PlannedFile {
                 client: Client::Claude,
                 rel: PathBuf::from(format!(".claude/skills/{name}/SKILL.md")),
@@ -103,6 +110,22 @@ mod tests {
         assert_eq!(planned[0].name, "a");
         assert_eq!(planned[1].source_name.as_deref(), Some("x"));
         assert_eq!(planned[2].source_name.as_deref(), Some("y"));
+    }
+
+    #[test]
+    fn merges_copies_that_differ_only_in_their_dropped_tools() {
+        let mut with_warning = item("a", None, b"a");
+        with_warning.dropped_tools = Some(super::super::AgentToolWarning {
+            name: "a".to_string(),
+            dropped: crate::generate::copilot::DroppedTools {
+                tools: vec![crate::model::ToolCap::Read],
+                all_dropped: true,
+            },
+            entry_path: PathBuf::from(".github/agents/a.agent.md"),
+        });
+        let mut planned = vec![with_warning, item("a", None, b"a")];
+        merge_duplicates(&mut planned);
+        assert_eq!(planned.len(), 1);
     }
 
     #[test]

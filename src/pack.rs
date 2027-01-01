@@ -36,6 +36,8 @@ pub struct PluginDir {
     pub files: Vec<PackFile>,
     /// Rules with a path scope, which the plugin does not hold.
     pub scoped_rules: Vec<String>,
+    /// Agents whose Copilot output drops tools. Empty for Claude Code.
+    pub agent_tool_warnings: Vec<crate::pipeline::AgentToolWarning>,
 }
 
 impl PluginDir {
@@ -402,6 +404,7 @@ pub fn build(registry_root: &Path, bundle: &str, client: PackClient) -> Result<P
         dir_name: format!("{bundle}-{suffix}"),
         files,
         scoped_rules: rules.scoped,
+        agent_tool_warnings: output.agent_tool_warnings,
     })
 }
 
@@ -562,6 +565,7 @@ mod tests {
                 mode: None,
             }],
             scoped_rules: vec![],
+            agent_tool_warnings: vec![],
         };
         let error = write_plugin_dirs(tmp.path(), &[dir(), dir()], true).unwrap_err();
         assert_eq!(
@@ -681,6 +685,7 @@ mod tests {
                 })
                 .collect(),
             scoped_rules: vec![],
+            agent_tool_warnings: vec![],
         }
     }
 

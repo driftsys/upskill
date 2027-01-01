@@ -44,24 +44,21 @@ client receives a support level instead of passing release gates.
 
 ## Delivery order
 
-| Stage | Content                                                                | State                                       | Tracking   |
-| ----- | ---------------------------------------------------------------------- | ------------------------------------------- | ---------- |
-| MVP   | Install, update, removal and notices for Claude Code and Copilot CLI.  | Released                                    | #283       |
-| 1     | Stabilize the shipped features: review debt and old working documents. | Complete; K2 debt remains                   | #283, #291 |
-| 2     | Plugin distribution: hooks, MCP and LSP servers, catalog, rules.       | Released; one smoke test and one fix remain | #291       |
-| 3     | Refactor where the Codex adapter needs it.                             | Part of stage 4                             | #291       |
-| 4     | Agent Plugins output and Codex adapter.                                | Next                                        | #291       |
-| 5     | Extra capabilities: tools, permissions, hooks outside a plugin, MCP.   | Not started                                 | #291       |
+| Stage | Content                                                                | State                            | Tracking   |
+| ----- | ---------------------------------------------------------------------- | -------------------------------- | ---------- |
+| MVP   | Install, update, removal and notices for Claude Code and Copilot CLI.  | Released                         | #283       |
+| 1     | Stabilize the shipped features: review debt and old working documents. | Complete; K2 debt remains        | #283, #291 |
+| 2     | Plugin distribution: hooks, MCP and LSP servers, catalog, rules.       | Released; one smoke test remains | #291       |
+| 3     | Refactor where the Codex adapter needs it.                             | Part of stage 4                  | #291       |
+| 4     | Agent Plugins output and Codex adapter.                                | Next                             | #291       |
+| 5     | Extra capabilities: tools, permissions, hooks outside a plugin, MCP.   | Not started                      | #291       |
 
 The next work, in this order:
 
-1. **A warning for dropped agent tools** (stage 2). The Copilot output of an
-   agent keeps only the tools `bash`, `web-fetch` and `web-search`, and drops
-   the others without a message.
-2. **The hosted-marketplace smoke test of the rule hooks** (stage 2).
-3. **The Agent Plugins output of `pack`, for Codex** (stage 4).
-4. **A trial of the same output on Copilot CLI** (stage 4).
-5. **The rest of the Codex adapter** (stage 4).
+1. **The hosted-marketplace smoke test of the rule hooks** (stage 2).
+2. **The Agent Plugins output of `pack`, for Codex** (stage 4).
+3. **A trial of the same output on Copilot CLI** (stage 4).
+4. **The rest of the Codex adapter** (stage 4).
 
 In parallel, a first team outside this project must be found to try the plugins.
 The
@@ -224,15 +221,12 @@ Implemented in #765 for Claude Code and Copilot CLI:
 - `pack` writes the skill `<bundle>-plugins`, which lists the third-party
   plugins that the bundle declares for the client.
 
+`add`, `update` and `pack` warn when neutral agent tools are dropped from the
+Copilot output, including when all tools are dropped and the output has no
+`tools` key.
+
 Remaining work of this stage:
 
-- **A warning for dropped agent tools.** `map_tool` in the Copilot output has no
-  name for `read`, `write`, `edit`, `grep` and `glob`, so these tools are
-  dropped without a message. When all tools of an agent are dropped, the output
-  has no `tools` key. Whether Copilot CLI then gives the agent every tool was
-  not determined; the
-  [audit of upskill](https://github.com/driftsys/upskill/blob/main/docs/technotes/ecosystem/upskill.md)
-  has the details.
 - **The hosted-marketplace smoke test of the rule hooks.** Plugin rules are
   experimental until it passes in each client (AD-0050, Decision 15).
 
