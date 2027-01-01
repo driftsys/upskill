@@ -3198,19 +3198,28 @@ fn add_preserves_user_only_skill_arguments_for_all_clients() {
 
 #[test]
 fn pack_warns_about_dropped_tools_only_for_copilot() {
-    for (flags, expected) in [
-        (vec!["--claude"], 0),
-        (vec!["--copilot"], 1),
-        (vec!["--copilot", "--quiet"], 1),
-        (vec!["--claude", "--copilot"], 1),
+    for (flags, copilot) in [
+        (vec!["--claude"], false),
+        (vec!["--copilot"], true),
+        (vec!["--copilot", "--quiet"], true),
+        (vec!["--claude", "--copilot"], true),
     ] {
         let f = Fixture::new();
+        for name in ["helper", "second"] {
+            let dir = f.registry.join("items").join(name);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(
+                dir.join("AGENT.md"),
+                "---\ndescription: Help\ntools: [read, bash]\n---\nHelp.\n",
+            )
+            .unwrap();
+        }
         fs::write(
-            f.registry.join("items/helper/AGENT.md"),
-            "---\ndescription: Help\ntools: [read, bash]\n---\nHelp.\n",
+            f.registry.join("pair.bundle.yaml"),
+            "schema: 1\nname: pair\ndescription: Two agents\nitems:\n  agents: [helper, second]\n",
         )
         .unwrap();
-        let mut args = vec!["demo"];
+        let mut args = vec!["pair"];
         args.extend(&flags);
         let result = f.pack(&args).assert().code(0);
         let stderr = String::from_utf8_lossy(&result.get_output().stderr);
@@ -3218,13 +3227,13 @@ fn pack_warns_about_dropped_tools_only_for_copilot() {
             .lines()
             .filter(|line| line.contains("the Copilot output drops"))
             .collect();
-        assert_eq!(warnings.len(), expected, "{flags:?}: {stderr}");
-        // The whole line: a partial drop has no text about a missing key.
-        for line in warnings {
-            assert_eq!(
-                line,
-                "warning: bundle `demo` for Copilot CLI: agent helper: the Copilot output drops the tool read"
-            );
-        }
+        // The whole lines: a partial drop has no text about a missing key.
+        let all = ["helper", "second"].map(|name| {
+            format!(
+                "warning: bundle `pair` for Copilot CLI: agent {name}: the Copilot output drops the tool read"
+            )
+        });
+        let expected: &[String] = if copilot { &all } else { &[] };
+        assert_eq!(warnings, expected, "{flags:?}: {stderr}");
     }
 }

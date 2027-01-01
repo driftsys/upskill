@@ -617,11 +617,12 @@ An item line counts the files that are written or deleted (`1 file`,
 `<n> files`). It names each modified file that is kept (`keeps modified <path>`)
 and, with `--force`, each modified or unmanaged file that is replaced or
 deleted. A cross-source dependency that the reinstall of the source writes has a
-line in the block of that source. A `warning:` line after the item lines names
-the tools that the Copilot output of a changed agent drops. The block lists new
-and changed bundle records as `update   bundle <name>   lockfile record`. It
-shows `install plugin <name> (<client>)` for each declared plugin client that
-the plugin selection selects and `add MCP server <name> (<client>)` for each
+line in the block of that source. For each agent whose Copilot entry file is
+created or changed, a `warning:` line after the item lines names the tools that
+the Copilot output drops. The block lists new and changed bundle records as
+`update   bundle <name>   lockfile record`. It shows
+`install plugin <name> (<client>)` for each declared plugin client that the
+plugin selection selects and `add MCP server <name> (<client>)` for each
 selected MCP client when there is no lockfile record for the same client and
 name. It has one `write <path>` line for each hand-shake file (`CLAUDE.md`,
 `opencode.json`, `.vscode/settings.json`) that applying the source creates or

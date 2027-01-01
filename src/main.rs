@@ -4071,6 +4071,28 @@ mod tests {
     }
 
     #[test]
+    fn render_block_puts_dropped_tools_between_items_and_skipped_names() {
+        let mut preview = preview(vec![item(PreviewAction::Update)]);
+        preview.details.selection_skipped = vec!["other".to_string()];
+        preview.details.agent_tool_warnings = vec![upskill::pipeline::AgentToolWarning {
+            name: "helper".to_string(),
+            dropped: upskill::generate::copilot::DroppedTools {
+                tools: vec![upskill::model::ToolCap::Read],
+                all_dropped: false,
+            },
+            entry_path: p(".github/agents/helper.agent.md"),
+        }];
+        let lines = render_block(&preview);
+        assert_eq!(lines.len(), 4, "{lines:?}");
+        assert!(lines[1].starts_with("  update "), "{lines:?}");
+        assert_eq!(
+            lines[2],
+            "  warning: agent helper: the Copilot output drops the tool read"
+        );
+        assert!(lines[3].starts_with("  skipped other "), "{lines:?}");
+    }
+
+    #[test]
     fn render_block_counts_unchanged_files_and_names_kept_ones() {
         let mut update = item(PreviewAction::Update);
         update.write = vec![p("a.md"), p("b.md")];

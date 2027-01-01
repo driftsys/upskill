@@ -129,6 +129,11 @@ mod tests {
                 vec![ToolCap::Write, ToolCap::Edit, ToolCap::Read],
                 true,
             ),
+            (
+                "tools: [read]\ncopilot:\n  model: x",
+                vec![ToolCap::Read],
+                true,
+            ),
             ("tools: [bash, web-fetch, web-search]", vec![], false),
             ("tools: [read]\ncopilot:\n  tools: []", vec![], false),
             ("tools: [read]\ncopilot:\n  tools: null", vec![], false),

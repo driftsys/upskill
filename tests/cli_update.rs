@@ -2761,5 +2761,47 @@ fn update_warns_only_for_changed_copilot_agent_entries() {
     assert_eq!(update(&[]), none());
 
     write_all(&format!("{original}\nEven more help.\n"));
-    assert_eq!(update(&["--quiet"]), (vec![], warnings));
+    assert_eq!(update(&["--quiet"]), (vec![], warnings.clone()));
+
+    // Only one of the two agents changes.
+    fs::write(&agents[0], format!("{original}\nOne change.\n")).unwrap();
+    let helper = &warnings[..1];
+    assert_eq!(
+        update(&["--dry-run"]),
+        (vec![format!("  {}", helper[0])], vec![])
+    );
+    assert_eq!(update(&[]), (vec![], helper.to_vec()));
+}
+
+#[test]
+fn global_update_warns_about_dropped_tools_of_an_aliased_agent() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let agent = tmp.path().join("source/helper/AGENT.md");
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(agent.parent().unwrap()).unwrap();
+    let original = "---\ndescription: Help\ntools: [read, bash]\n---\nHelp.\n";
+    fs::write(&agent, original).unwrap();
+    let source = tmp.path().join("source");
+    let run = |args: &[&str]| {
+        let result = common::upskill_cmd(&home)
+            .current_dir(tmp.path())
+            .args(args)
+            .assert()
+            .code(0);
+        dropped_tool_lines(&result.get_output().stderr)
+    };
+    let warning = ["warning: agent alias: the Copilot output drops the tool read"];
+    let add = [
+        "add",
+        source.to_str().unwrap(),
+        "--global",
+        "--copilot",
+        "--as",
+        "helper=alias",
+        "helper",
+    ];
+    assert_eq!(run(&add), warning);
+    fs::write(&agent, format!("{original}\nMore help.\n")).unwrap();
+    assert_eq!(run(&["update", "--global"]), warning);
 }

@@ -2185,6 +2185,11 @@ fn add_warns_about_dropped_agent_tools() {
         ),
         (vec!["--copilot", "helper", "demo"], "helper", true),
         (vec!["--copilot", "override"], "override", false),
+        (
+            vec!["--claude", "--copilot", "claude-only"],
+            "claude-only",
+            false,
+        ),
     ] {
         let tmp = tempfile::tempdir().unwrap();
         let home = tmp.path().join("home");
@@ -2198,6 +2203,10 @@ fn add_warns_about_dropped_agent_tools() {
                 (
                     "helper/AGENT.md",
                     "---\ndescription: Help\ntools: [read, grep, glob, read]\n---\nHelp.\n",
+                ),
+                (
+                    "claude-only/AGENT.md",
+                    "---\ndescription: Help\naudience: [claude]\ntools: [read]\n---\nHelp.\n",
                 ),
                 (
                     "override/AGENT.md",
