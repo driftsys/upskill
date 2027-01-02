@@ -17,6 +17,7 @@ pub fn marketplace_path(client: PackClient) -> &'static str {
     match client {
         PackClient::Claude => ".claude-plugin/marketplace.json",
         PackClient::Copilot => ".github/plugin/marketplace.json",
+        PackClient::Codex => ".agents/plugins/marketplace.json",
     }
 }
 
@@ -116,7 +117,7 @@ impl Catalog {
             .map(|component| component.as_os_str().to_string_lossy().into_owned())
             .collect();
         let mut files = Vec::new();
-        for client in [PackClient::Claude, PackClient::Copilot] {
+        for client in [PackClient::Claude, PackClient::Copilot, PackClient::Codex] {
             if !clients.contains(&client) {
                 continue;
             }
@@ -147,6 +148,17 @@ impl Catalog {
                 fields.insert("owner".into(), json!({"name": owner}));
                 fields
             };
+            if client == PackClient::Codex {
+                let name = fields.get("name").and_then(Value::as_str).unwrap_or("");
+                anyhow::ensure!(
+                    !name.is_empty()
+                        && name
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b)),
+                    "{}: the name `{name}` is not valid: a Codex marketplace name must be nonempty and hold only ASCII letters, digits, '_' and '-'",
+                    path.display()
+                );
+            }
             let mut entries = Vec::new();
             if let Some(value) = fields.remove("plugins") {
                 let Value::Array(plugins) = value else {
@@ -348,6 +360,10 @@ mod tests {
         assert_eq!(
             marketplace_path(PackClient::Copilot),
             ".github/plugin/marketplace.json"
+        );
+        assert_eq!(
+            marketplace_path(PackClient::Codex),
+            ".agents/plugins/marketplace.json"
         );
     }
 

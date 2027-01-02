@@ -23,9 +23,7 @@ use super::discovery::{
 use super::hash::hash_item_dir;
 use super::output::{SourceItem, is_dir_backed, output_path, resource_base_path};
 use super::plan::{PlanNames, PlannedFile, PlannedItem};
-use super::{
-    ALL_CLIENTS, InstallReport, InstalledItem, ItemKind, McpResult, PluginResult, TemporaryClone,
-};
+use super::{InstallReport, InstalledItem, ItemKind, McpResult, PluginResult, TemporaryClone};
 use crate::generate::{self, Client};
 use crate::lockfile::LockedItem;
 use crate::model::{Agent, Audience, RequireRef, Rule, Skill};
@@ -1635,8 +1633,8 @@ fn plan_item_dirs(
                 let aud = skill.audience.clone();
                 let ignore = skill.ignore.clone();
                 let mut out = Vec::new();
-                for client in ALL_CLIENTS {
-                    if !targets(client, aud.as_deref()) || !selection.targets_generation(client) {
+                for client in selection.generation_clients() {
+                    if !targets(client, aud.as_deref()) {
                         continue;
                     }
                     let rendered = generate::render_skill(&skill, installed, body, client)
@@ -1661,8 +1659,8 @@ fn plan_item_dirs(
                 let aud = rule.audience.clone();
                 let ignore = rule.ignore.clone();
                 let mut out = Vec::new();
-                for client in ALL_CLIENTS {
-                    if !targets(client, aud.as_deref()) || !selection.targets_generation(client) {
+                for client in selection.generation_clients() {
+                    if !targets(client, aud.as_deref()) {
                         continue;
                     }
                     let rendered = generate::render_rule(&rule, installed, body, client)
@@ -1687,8 +1685,8 @@ fn plan_item_dirs(
                 let aud = agent.audience.clone();
                 let ignore = agent.ignore.clone();
                 let mut out = Vec::new();
-                for client in ALL_CLIENTS {
-                    if !targets(client, aud.as_deref()) || !selection.targets_generation(client) {
+                for client in selection.generation_clients() {
+                    if !targets(client, aud.as_deref()) {
                         continue;
                     }
                     let rendered = generate::render_agent(&agent, installed, body, client)
@@ -1822,6 +1820,7 @@ fn audience_matches(client: Client, a: Audience) -> bool {
         (Client::Claude, Audience::Claude)
             | (Client::Copilot, Audience::Copilot)
             | (Client::OpenCode, Audience::OpenCode)
+            | (Client::Codex, Audience::Codex)
     )
 }
 
@@ -1947,7 +1946,7 @@ mod tests {
 
     #[test]
     fn audience_none_targets_all_clients() {
-        for c in ALL_CLIENTS {
+        for c in Client::ALL {
             assert!(targets(c, None));
         }
     }

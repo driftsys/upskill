@@ -32,6 +32,12 @@ and their implementation plans in `plans/`.
   item kind draft, which is in the
   [archive](../archive/README.md#hook-item-kind-draft).
 
+The Codex output of `pack` is implemented, and its design and plan are in the
+[archive](../archive/README.md#codex-output-of-pack). The trial with a hosted
+model and the smoke test on Codex are open; see the
+[roadmap](../roadmap.md#stage-4--agent-plugins-output-and-codex-adapter), epic
+[#291](https://github.com/driftsys/upskill/issues/291).
+
 The triage of 2026-11-23
 ([#536](https://github.com/driftsys/upskill/issues/536)) moved the 36 other
 documents to the [archive](../archive/README.md#triage-of-2026-11-23), each with

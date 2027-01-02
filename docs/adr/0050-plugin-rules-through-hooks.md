@@ -14,8 +14,9 @@ Epic: [#291](https://github.com/driftsys/upskill/issues/291). Related:
 [#761](https://github.com/driftsys/upskill/issues/761).
 
 [#765](https://github.com/driftsys/upskill/issues/765) implements this record
-for the Claude Code and Copilot CLI outputs of `pack`. Three parts wait: the
-Codex output of `pack` (Decision 4 for Codex), the reader of AD-0049
+for the Claude Code and Copilot CLI outputs of `pack`. The experimental output
+of `pack --codex` implements Decisions 2 to 9 for Codex; see
+[Codex output](#codex-output-2027-01-02). Two parts wait: the reader of AD-0049
 (Decision 13) and the smoke test on Codex (Decision 15). The section
 [Changes at implementation](#changes-at-implementation-765) lists what the
 implementation changed in the text of the decisions.
@@ -152,9 +153,9 @@ writes.
    `add`, in which a link to a resource starts with `<name>/`, so the linked
    path is correct from that directory.
 9. **Rules with a path scope.** `pack` writes nothing for a rule with
-   `scope.paths`. It counts these rules on stderr and names `upskill add`.
-   AD-0046, Decision 13, still decides the case of a bundle with nothing to
-   pack.
+   `scope.paths`. It counts these rules on stderr and names `upskill add`,
+   except for Codex, which `add` does not support. AD-0046, Decision 13, still
+   decides the case of a bundle with nothing to pack.
 10. **No `init`.** `pack` no longer writes the `init` skill, and the `--source`
     option of `pack` is removed, because only the text of `init` used it. A
     plugin with rules needs no step in the repository and no `upskill` binary.
@@ -175,9 +176,8 @@ writes.
 15. **Status.** Plugin rules are experimental until a smoke test passes in each
     client with a hosted marketplace: two installed plugins that share a rule, a
     subagent, a clear where the client has one, a rule with a resource, and a
-    rule that the project also holds. The Codex part waits for the Codex output
-    of `pack` (AD-0049, Decision 7). The smoke test passed on 2027-01-01 in
-    Claude Code 2.1.358 and Copilot CLI 1.0.129
+    rule that the project also holds. The smoke test on Codex is open. The smoke
+    test passed on 2027-01-01 in Claude Code 2.1.358 and Copilot CLI 1.0.129
     ([technote T6](../technotes/t6-plugin-rules-smoke.md)), so plugin rules are
     no longer experimental in these two clients. On Claude Code this accepts two
     checks together: the hook output of the installed plugins at the start of a
@@ -299,6 +299,86 @@ The names of the markers show that the hook input of Copilot CLI holds a session
 identifier, the source `new` at the start of a session, and an agent identifier
 at the start of a subagent.
 
+## Codex output (2027-01-02)
+
+`pack --codex` writes one hook command for each rule and event, in the JSON form
+of Claude Code, with `PLUGIN_ROOT` and the client name `codex`. These points are
+specific to Codex:
+
+- Each rule hook has `additionalContextLimit: 5000`, in tokens, because the
+  documented default of about 2,500 tokens can be below a rule of 10,000 bytes.
+  The 10,000-byte limit of a rule stays.
+- The script does not look for project files (Decision 6).
+- The matcher map of AD-0046, Decision 7, also accepts the key `codex`, and
+  `UPSKILL_CLIENT` can be `codex`.
+- The warning about a rule with a path scope does not name `upskill add`,
+  because `add` has no Codex client.
+
+Codex CLI 0.179.0 listed the hooks of the packed output with these values, as
+untrusted
+([checks](0049-codex-project-rules-reader.md#checks-of-the-plugin-layout-2027-01-02)).
+
+The [design](../archive/specs/2027-01-02-pack-codex-design.md) and the
+[plan](../archive/plans/2027-01-02-pack-codex.md) add these choices for the
+whole Codex output. The maintainer approved the design and delegated the design
+decisions to a review by the model Fable on 2027-01-02.
+
+- The output is separate from the Claude Code and Copilot CLI outputs, whose
+  bytes do not change. Without a client flag, `pack` does not write it while it
+  is experimental.
+- Only `pack` can select Codex. The generator has a Codex client that is not in
+  the list of clients of `add`, `update` and the config files, and its files use
+  the layout of the Claude Code output.
+- A bundle name outside the name rule of the Agent Plugins manifest schema fails
+  the whole run, also with another client flag. The same holds for a marketplace
+  name that Codex refuses.
+- A skill that only the user calls, with an `agents/openai.yaml` of the author
+  that lacks the policy, is an error and not a change of the author's file.
+- An MCP server that Codex ignores stays in `mcp.json` with a warning, so that a
+  later Codex release needs no new `pack`. The schema allows such a server. A
+  server that sets `PLUGIN_ROOT` or `PLUGIN_DATA` in `env` is an error, because
+  the file would not match the schema that it declares.
+- A matcher map without the key `codex` gives no warning, as a map without the
+  key of another client does.
+- No bundle key is added for third-party plugins of Codex.
+- These points of earlier records do not hold for Codex: the file name
+  `.mcp.json` and the LSP servers in each output (AD-0046, Decisions 9 to 11),
+  and the agents in each output (AD-0044, Decision 1).
+
+## Trial of the Codex output (2027-01-02)
+
+Codex CLI 0.179.0 on macOS ran with a disposable profile and a loopback
+Responses endpoint that gave fixed answers and recorded each request. No hosted
+model was called. Two plugins came from `pack --all --codex`. The first held
+three rules, a skill, a context hook and a command hook; the second held one of
+the same rules. One rule had 9 KB of text and one a resource file. The counts
+are copies of each rule in one request.
+
+| Case                                                          | Copies |
+| ------------------------------------------------------------- | -----: |
+| Hooks not trusted, `codex exec`; no message about it          |      0 |
+| Hooks allowed for one run, `codex exec`                       |      1 |
+| Resume of that session                                        |      1 |
+| Interactive session after "Trust all and continue"            |      1 |
+| The same session after `/clear`                               |      1 |
+| `codex exec` with the saved trust                             |      1 |
+| `codex exec` after an update of both plugins, no rule changed |      0 |
+| Subagent without the history of its parent                    |      1 |
+| Subagent with the history of its parent, the default of Codex |      2 |
+
+- The rule that both plugins hold arrived one time. The 9 KB rule arrived in
+  full. The note about resources held the absolute path of the installed
+  directory `rules`.
+- Context hooks arrived one time for each session start and prompt. Command
+  hooks received `UPSKILL_CLIENT=codex`.
+- The hook input has `session_id`, and `source` at a session start. At a
+  subagent start it has `agent_id` and no field about the inherited history.
+- The duplicate in a subagent with inherited history is a known limit. Without
+  the `subagent-start` hook, a subagent without that history would get no rule,
+  and Decision 5 accepts a token cost but not a lost rule.
+- Each case ran one time, except the counts for a main session, which several
+  runs repeated.
+
 ## Consequences
 
 - A developer who installs a plugin gets its always-on rules in every
@@ -347,9 +427,10 @@ at the start of a subagent.
 
 ## Not verified
 
-- The script on Codex. On Claude Code and on Copilot CLI, the implemented script
-  ran at the start of a session and of a subagent, and after a clear (see the
-  two trials and [technote T6](../technotes/t6-plugin-rules-smoke.md)).
+- The Codex output with a hosted model. On Claude Code and on Copilot CLI, the
+  implemented script ran at the start of a session and of a subagent, and after
+  a clear (see the two trials and
+  [technote T6](../technotes/t6-plugin-rules-smoke.md)).
 - A Claude Code model session with the plugins in the installed state. In T6 the
   model sessions loaded the installed directories with `--plugin-dir`, and the
   installed state was checked by the hook output, at the start of a session and
@@ -359,30 +440,30 @@ at the start of a subagent.
   of the marker, and no check of the marker directory. The implemented script
   has tests of these points that ran with `sh` and `dash`. The trial of the
   packed output did not examine the marker.
-- The fields of the hook input that the script reads, in Codex: the session
-  identifier, the source and the agent identifier. In Copilot CLI, the source
-  after a compaction.
+- In Copilot CLI, the source after a compaction.
 - Whether the limit of Claude Code counts the text or the whole output when the
   output is JSON, and whether it holds at the start of a subagent. The size
   trial measured plain text.
-- A size limit of hook text in Copilot CLI and Codex.
+- A size limit of hook text in Copilot CLI. In Codex, a rule of 9 KB arrived in
+  full; the limit itself is not measured.
 - Whether a subagent of Copilot CLI receives the instruction files of the
   project. Decision 6 therefore does not apply there at the start of a subagent.
 - The project directory when the client starts in a subdirectory of the
   repository.
-- The note of Decision 8 on Codex. On Claude Code, the note in its implemented
-  form had one call, in which the model read a linked resource file (see the
-  trial of the packed output). In T6 the model read the resource file in both
-  clients. The execution of a resource script from the plugin directory is not
-  tried on any client.
-- A clear on Codex.
+- Whether a model on Codex reads a resource through the note of Decision 8. On
+  Claude Code, the note in its implemented form had one call, in which the model
+  read a linked resource file (see the trial of the packed output). In T6 the
+  model read the resource file in both clients. The execution of a resource
+  script from the plugin directory is not tried on any client.
+
 - Whether a client gives two events of the same kind and source with one session
   identifier in 10 seconds. In T6, one `/clear` gave a new session identifier in
   both clients; two `/clear` in 10 seconds were not tried.
 - The rule after a compaction with no new delivery. In every trial the hook ran
   again.
 - What a user sees in an interactive session. Every trial used prompt mode,
-  except the clear on Copilot CLI in T6, which a script controlled.
+  except the clear on Copilot CLI in T6 and the trust and clear steps on Codex,
+  which a script controlled.
 - The start of a subagent with the reader of AD-0049.
 - The samples are small: 3 runs for each cell, one session for each long
   session, and one run for each case of the trial of the packed output, of the
@@ -390,6 +471,12 @@ at the start of a subagent.
 
 ## Alternatives considered
 
+- **One output for Codex and Copilot CLI now.** Deferred to a trial (see the
+  [roadmap](../roadmap.md#stage-4--agent-plugins-output-and-codex-adapter)): the
+  format defines no agents and no LSP servers, and the two clients may need
+  different hook files.
+- **Codex reads the Claude Code output.** Rejected: a skill that only the user
+  calls loses that restriction, and AD-0049, Decision 7, decides another layout.
 - **Keep `init`.** Rejected: it needs the binary and a step in each repository,
   it makes plugin rules into files of the repository, and it causes #761.
 - **Keep `init` for rules with a path scope.** Rejected: no rule of

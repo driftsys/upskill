@@ -1,4 +1,4 @@
-//! Build and write Claude Code and GitHub Copilot CLI plugin directories from a source bundle.
+//! Build and write Claude Code, GitHub Copilot CLI and Codex plugin directories from a source bundle.
 
 mod hooks;
 mod rules;
@@ -21,6 +21,7 @@ use crate::pipeline::plan_bundle_output;
 pub enum PackClient {
     Claude,
     Copilot,
+    Codex,
 }
 
 /// One file relative to the plugin directory.
@@ -36,6 +37,13 @@ pub struct PluginDir {
     pub files: Vec<PackFile>,
     /// Rules with a path scope, which the plugin does not hold.
     pub scoped_rules: Vec<String>,
+    /// Agents and LSP servers omitted from the Codex plugin.
+    pub agents: Vec<String>,
+    pub lsp_servers: Vec<String>,
+    /// MCP servers retained in the plugin despite Codex limitations.
+    pub ignored_mcp_servers: Vec<String>,
+    pub mcp_servers_with_variables: Vec<String>,
+    pub mcp_servers_with_authorization: Vec<String>,
 }
 
 impl PluginDir {
@@ -177,11 +185,11 @@ fn manifest(bundle: &Bundle) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-/// Build the `.mcp.json` of a plugin from the MCP servers of `bundles`, or
+/// Build the MCP configuration of a plugin from the MCP servers of `bundles`, or
 /// `None` when no bundle declares a server. Two declarations of one name
 /// conflict when their written JSON objects differ, so a difference only in
 /// `requires-env`, which is not written, is not a conflict.
-fn mcp_json(bundles: &[Bundle]) -> Result<Option<Vec<u8>>> {
+fn mcp_json(bundles: &[Bundle], client: PackClient) -> Result<Option<Vec<u8>>> {
     let mut servers: BTreeMap<&str, (&str, serde_json::Value)> = BTreeMap::new();
     for bundle in bundles {
         for (name, entry) in &bundle.mcps {
@@ -205,15 +213,98 @@ fn mcp_json(bundles: &[Bundle]) -> Result<Option<Vec<u8>>> {
     }
     let servers: BTreeMap<_, _> = servers
         .into_iter()
-        .map(|(name, (_, value))| (name, value))
+        .map(|(name, (_, mut value))| {
+            if client == PackClient::Codex {
+                if value.get("command").is_some() {
+                    value["type"] = "stdio".into();
+                } else if value["type"] == "http" {
+                    value["type"] = "streamable-http".into();
+                }
+            }
+            (name, value)
+        })
         .collect();
-    let mut bytes = serde_json::to_vec_pretty(&serde_json::json!({ "mcpServers": servers }))?;
+    let mut value = serde_json::json!({ "mcpServers": servers });
+    if client == PackClient::Codex {
+        value["$schema"] = "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json".into();
+    }
+    let mut bytes = serde_json::to_vec_pretty(&value)?;
     bytes.push(b'\n');
     Ok(Some(bytes))
 }
 
+fn codex_ignores_mcp(transport: &McpTransport) -> bool {
+    match transport {
+        McpTransport::Local(local) => {
+            local.command.contains(['/', '\\']) && !local.command.starts_with("./")
+        }
+        McpTransport::Remote(remote) => remote.transport_type == "sse",
+    }
+}
+
+fn has_unreplaced_variable(value: &str, replaces_plugin_variables: bool) -> bool {
+    value.split("${").skip(1).any(|rest| {
+        rest.split_once('}').is_some_and(|(name, _)| {
+            !replaces_plugin_variables || !matches!(name, "PLUGIN_ROOT" | "PLUGIN_DATA")
+        })
+    })
+}
+
+fn codex_mcp_has_variables(transport: &McpTransport) -> bool {
+    match transport {
+        McpTransport::Local(local) => {
+            has_unreplaced_variable(&local.command, false)
+                || local
+                    .args
+                    .iter()
+                    .chain(local.env.values())
+                    .any(|value| has_unreplaced_variable(value, true))
+        }
+        McpTransport::Remote(remote) => std::iter::once(&remote.url)
+            .chain(remote.headers.values())
+            .any(|value| has_unreplaced_variable(value, false)),
+    }
+}
+
+fn codex_policy_files(files: &[crate::pipeline::BundleFile]) -> Result<Vec<PackFile>> {
+    let mut policies = Vec::new();
+    for file in files {
+        let root = Path::new("skills").join(&file.name);
+        if file.kind != crate::pipeline::ItemKind::Skill || file.rel != root.join("SKILL.md") {
+            continue;
+        }
+        let (fields, _) = crate::parse::frontmatter::parse::<serde_yaml_ng::Value>(
+            std::str::from_utf8(&file.bytes)?,
+        )?;
+        if fields["disable-model-invocation"].as_bool() != Some(true) {
+            continue;
+        }
+        let path = root.join("agents/openai.yaml");
+        if let Some(author) = files.iter().find(|file| file.rel == path) {
+            let valid = serde_yaml_ng::from_slice::<serde_yaml_ng::Value>(&author.bytes).is_ok_and(
+                |value| value["policy"]["allow_implicit_invocation"].as_bool() == Some(false),
+            );
+            anyhow::ensure!(
+                valid,
+                "skill `{}`: agents/openai.yaml must contain policy.allow_implicit_invocation: false",
+                file.name
+            );
+        } else {
+            policies.push(PackFile {
+                rel: path,
+                bytes: b"policy:\n  allow_implicit_invocation: false\n".to_vec(),
+                mode: None,
+            });
+        }
+    }
+    Ok(policies)
+}
+
 /// Build the LSP configuration of a plugin, joining equal declarations.
 fn lsp_json(bundles: &[Bundle], client: PackClient) -> Result<Option<Vec<u8>>> {
+    if client == PackClient::Codex {
+        return Ok(None);
+    }
     let mut servers: BTreeMap<&str, (&str, &LspEntry)> = BTreeMap::new();
     for bundle in bundles {
         for (name, entry) in &bundle.lsps {
@@ -234,6 +325,7 @@ fn lsp_json(bundles: &[Bundle], client: PackClient) -> Result<Option<Vec<u8>>> {
     let extension_key = match client {
         PackClient::Claude => "extensionToLanguage",
         PackClient::Copilot => "fileExtensions",
+        PackClient::Codex => unreachable!(),
     };
     let servers: BTreeMap<_, _> = servers
         .into_iter()
@@ -254,6 +346,7 @@ fn lsp_json(bundles: &[Bundle], client: PackClient) -> Result<Option<Vec<u8>>> {
     let value = match client {
         PackClient::Claude => serde_json::json!(servers),
         PackClient::Copilot => serde_json::json!({ "lspServers": servers }),
+        PackClient::Codex => unreachable!(),
     };
     let mut bytes = serde_json::to_vec_pretty(&value)?;
     bytes.push(b'\n');
@@ -280,6 +373,7 @@ fn third_party_plugins(bundles: &[Bundle], client: PackClient) -> BTreeMap<&str,
                         plugins.insert(name.as_str(), url);
                     }
                 }
+                PackClient::Codex => {}
                 PackClient::Copilot => {
                     if let Some(descriptor) = &entry.copilot {
                         let url = match descriptor {
@@ -313,12 +407,27 @@ fn plugins_body(bundle: &str, plugins: &BTreeMap<&str, Option<&str>>) -> String 
     text
 }
 
-/// Build a Claude Code or GitHub Copilot CLI plugin directory.
-/// The caller validates the bundle name first.
+/// Build a Claude Code, GitHub Copilot CLI or Codex plugin directory.
+/// The caller validates the bundle name first; Codex has an additional name rule.
 pub fn build(registry_root: &Path, bundle: &str, client: PackClient) -> Result<PluginDir> {
+    if client == PackClient::Codex {
+        let alphanumeric = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit();
+        anyhow::ensure!(
+            (1..=64).contains(&bundle.len())
+                && bundle
+                    .bytes()
+                    .all(|b| alphanumeric(b) || b".-".contains(&b))
+                && bundle.bytes().next().is_some_and(alphanumeric)
+                && bundle.bytes().last().is_some_and(alphanumeric)
+                && !bundle.contains("--")
+                && !bundle.contains(".."),
+            "bundle `{bundle}`: a Codex plugin name must have 1 to 64 lowercase ASCII letters, digits, '.' and '-', start and end with a letter or digit, and not contain '--' or '..'"
+        );
+    }
     let (generator, suffix, manifest_path) = match client {
         PackClient::Claude => (Client::Claude, "claude", CLAUDE_MANIFEST),
         PackClient::Copilot => (Client::Copilot, "copilot", COPILOT_MANIFEST),
+        PackClient::Codex => (Client::Codex, "codex", COPILOT_MANIFEST),
     };
     let output = plan_bundle_output(registry_root, bundle, generator)?;
     hooks::check_hook_names(&output.bundles)?;
@@ -327,23 +436,67 @@ pub fn build(registry_root: &Path, bundle: &str, client: PackClient) -> Result<P
         .bundles
         .last()
         .expect("bundle closure includes its entry");
+    let mut agents = BTreeSet::new();
+    let mut lsp_servers = BTreeSet::new();
+    let mut ignored_mcp_servers = BTreeSet::new();
+    let mut mcp_servers_with_variables = BTreeSet::new();
+    let mut mcp_servers_with_authorization = BTreeSet::new();
+    let policies = if client == PackClient::Codex {
+        for file in &output.files {
+            if file.kind == crate::pipeline::ItemKind::Agent {
+                agents.insert(file.name.clone());
+            }
+        }
+        for bundle in &output.bundles {
+            lsp_servers.extend(bundle.lsps.keys().cloned());
+            for (name, entry) in &bundle.mcps {
+                if let McpTransport::Local(local) = &entry.transport {
+                    for reserved in ["PLUGIN_ROOT", "PLUGIN_DATA"] {
+                        anyhow::ensure!(
+                            !local.env.contains_key(reserved),
+                            "MCP server `{name}` sets `{reserved}` in `env`: the Codex plugin format reserves this name, and Codex sets it itself; remove it from `env` or use another name"
+                        );
+                    }
+                }
+                if codex_ignores_mcp(&entry.transport) {
+                    ignored_mcp_servers.insert(name.clone());
+                }
+                if codex_mcp_has_variables(&entry.transport) {
+                    mcp_servers_with_variables.insert(name.clone());
+                }
+                if let McpTransport::Remote(remote) = &entry.transport {
+                    if remote
+                        .headers
+                        .keys()
+                        .any(|key| key.eq_ignore_ascii_case("Authorization"))
+                    {
+                        mcp_servers_with_authorization.insert(name.clone());
+                    }
+                }
+            }
+        }
+        codex_policy_files(&output.files)?
+    } else {
+        Vec::new()
+    };
     let mut files: Vec<PackFile> = output
         .files
         .into_iter()
+        .filter(|file| client != PackClient::Codex || file.kind != crate::pipeline::ItemKind::Agent)
         .map(|file| PackFile {
             rel: file.rel,
             bytes: file.bytes,
             mode: file.mode,
         })
         .collect();
-    files.push(PackFile {
-        rel: manifest_path.into(),
-        bytes: manifest(entry)?,
-        mode: None,
-    });
-    if let Some(bytes) = mcp_json(&output.bundles)? {
+    files.extend(policies);
+    if let Some(bytes) = mcp_json(&output.bundles, client)? {
         files.push(PackFile {
-            rel: ".mcp.json".into(),
+            rel: if client == PackClient::Codex {
+                "mcp.json".into()
+            } else {
+                ".mcp.json".into()
+            },
             bytes,
             mode: None,
         });
@@ -353,6 +506,7 @@ pub fn build(registry_root: &Path, bundle: &str, client: PackClient) -> Result<P
             rel: match client {
                 PackClient::Claude => ".lsp.json".into(),
                 PackClient::Copilot => "lsp.json".into(),
+                PackClient::Codex => unreachable!(),
             },
             bytes,
             mode: None,
@@ -361,6 +515,27 @@ pub fn build(registry_root: &Path, bundle: &str, client: PackClient) -> Result<P
     let rules = rules::read_pack_rules(&output.rules, client)?;
     files.extend(rules::rule_files(&rules.rendered, client)?);
     files.extend(hooks::hook_files(&hooks, &rules.rendered, client)?);
+    let bytes = if client == PackClient::Codex {
+        let mut value: serde_json::Value = serde_json::from_slice(&manifest(entry)?)?;
+        value["$schema"] = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json".into();
+        if files
+            .iter()
+            .any(|file| file.rel == Path::new("hooks/hooks.json"))
+        {
+            value["extensions"] =
+                serde_json::json!({"com.openai": {"hooks": "./hooks/hooks.json"}});
+        }
+        let mut bytes = serde_json::to_vec_pretty(&value)?;
+        bytes.push(b'\n');
+        bytes
+    } else {
+        manifest(entry)?
+    };
+    files.push(PackFile {
+        rel: manifest_path.into(),
+        bytes,
+        mode: None,
+    });
     // The list alone is no content: a bundle that only declares third-party
     // plugins still has nothing to pack (#658).
     let plugins = third_party_plugins(&output.bundles, client);
@@ -402,6 +577,11 @@ pub fn build(registry_root: &Path, bundle: &str, client: PackClient) -> Result<P
         dir_name: format!("{bundle}-{suffix}"),
         files,
         scoped_rules: rules.scoped,
+        agents: agents.into_iter().collect(),
+        lsp_servers: lsp_servers.into_iter().collect(),
+        ignored_mcp_servers: ignored_mcp_servers.into_iter().collect(),
+        mcp_servers_with_variables: mcp_servers_with_variables.into_iter().collect(),
+        mcp_servers_with_authorization: mcp_servers_with_authorization.into_iter().collect(),
     })
 }
 
@@ -562,6 +742,11 @@ mod tests {
                 mode: None,
             }],
             scoped_rules: vec![],
+            agents: vec![],
+            lsp_servers: vec![],
+            ignored_mcp_servers: vec![],
+            mcp_servers_with_variables: vec![],
+            mcp_servers_with_authorization: vec![],
         };
         let error = write_plugin_dirs(tmp.path(), &[dir(), dir()], true).unwrap_err();
         assert_eq!(
@@ -681,6 +866,11 @@ mod tests {
                 })
                 .collect(),
             scoped_rules: vec![],
+            agents: vec![],
+            lsp_servers: vec![],
+            ignored_mcp_servers: vec![],
+            mcp_servers_with_variables: vec![],
+            mcp_servers_with_authorization: vec![],
         }
     }
 
@@ -901,6 +1091,73 @@ mod tests {
     }
 
     #[test]
+    fn codex_ignores_sse_and_most_command_paths() {
+        for (command, ignored) in [
+            ("/usr/bin/x", true),
+            (r"C:\x.exe", true),
+            ("bin/x", true),
+            ("~/x", true),
+            ("${PLUGIN_ROOT}/x", true),
+            ("node", false),
+            ("./x", false),
+        ] {
+            let b = bundle(
+                "a",
+                &format!("  s: {{ local: {{ command: '{command}' }} }}"),
+            );
+            assert_eq!(
+                codex_ignores_mcp(&b.mcps["s"].transport),
+                ignored,
+                "{command}"
+            );
+        }
+        for (kind, ignored) in [("sse", true), ("http", false)] {
+            let b = bundle(
+                "a",
+                &format!("  s: {{ remote: {{ type: {kind}, url: 'https://example.com' }} }}"),
+            );
+            assert_eq!(codex_ignores_mcp(&b.mcps["s"].transport), ignored, "{kind}");
+        }
+    }
+
+    #[test]
+    fn codex_replaces_only_the_plugin_variables() {
+        for (value, found) in [
+            ("Bearer ${TOKEN}", true),
+            ("${A:-b}", true),
+            ("${PLUGIN_ROOT}/${X}", true),
+            ("${PLUGIN_ROOT}/d", false),
+            ("${PLUGIN_DATA}", false),
+            ("$TOKEN", false),
+            ("x", false),
+        ] {
+            assert_eq!(has_unreplaced_variable(value, true), found, "{value}");
+        }
+        for descriptor in [
+            "local: { command: '${X}' }",
+            "local: { command: '${PLUGIN_ROOT}' }",
+            "local: { command: './${PLUGIN_ROOT}/x' }",
+            "local: { command: node, args: ['${X}'] }",
+            "local: { command: node, env: { K: '${X}' } }",
+            "remote: { type: http, url: 'https://example.com/${X}' }",
+            "remote: { type: http, url: 'https://example.com', headers: { H: '${X}' } }",
+            "remote: { type: http, url: 'https://example.com/${PLUGIN_ROOT}' }",
+            "remote: { type: http, url: 'https://example.com', headers: { H: '${PLUGIN_DATA}' } }",
+        ] {
+            let b = bundle("a", &format!("  s: {{ {descriptor} }}"));
+            assert!(
+                codex_mcp_has_variables(&b.mcps["s"].transport),
+                "{descriptor}"
+            );
+        }
+        let b = bundle(
+            "a",
+            "  s: { local: { command: node, args: ['${PLUGIN_ROOT}/d'], env: { K: '${PLUGIN_DATA}' } } }",
+        );
+        assert!(!codex_mcp_has_variables(&b.mcps["s"].transport));
+    }
+
+    #[test]
     fn mcp_json_refuses_each_kind_of_different_content() {
         let cases = [
             (
@@ -933,7 +1190,11 @@ mod tests {
             ),
         ];
         for (first, second) in cases {
-            let error = mcp_json(&[bundle("a", first), bundle("b", second)]).unwrap_err();
+            let error = mcp_json(
+                &[bundle("a", first), bundle("b", second)],
+                PackClient::Claude,
+            )
+            .unwrap_err();
             assert_eq!(
                 error.to_string(),
                 "MCP server `s` is declared with different content by the bundles `a` and `b`"
@@ -943,12 +1204,19 @@ mod tests {
 
     #[test]
     fn mcp_json_is_none_without_servers_and_joins_equal_declarations() {
-        assert!(mcp_json(&[demo_without_mcps()]).unwrap().is_none());
+        assert!(
+            mcp_json(&[demo_without_mcps()], PackClient::Claude)
+                .unwrap()
+                .is_none()
+        );
         let server =
             "  s:\n    remote: { type: http, url: https://a.example, headers: { H: x } }\n";
-        let bytes = mcp_json(&[bundle("a", server), bundle("b", server)])
-            .unwrap()
-            .unwrap();
+        let bytes = mcp_json(
+            &[bundle("a", server), bundle("b", server)],
+            PackClient::Claude,
+        )
+        .unwrap()
+        .unwrap();
         assert_eq!(
             String::from_utf8(bytes).unwrap(),
             "{\n  \"mcpServers\": {\n    \"s\": {\n      \"headers\": {\n        \"H\": \"x\"\n      },\n      \"type\": \"http\",\n      \"url\": \"https://a.example\"\n    }\n  }\n}\n"

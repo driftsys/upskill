@@ -3343,11 +3343,15 @@ fn run_pack(args: &PackArgs) -> i32 {
     let result = (|| -> anyhow::Result<()> {
         let root = std::env::current_dir()?;
         let mut clients = Vec::new();
-        if args.claude || !args.copilot {
+        let default_clients = !args.claude && !args.copilot && !args.codex;
+        if args.claude || default_clients {
             clients.push(PackClient::Claude);
         }
-        if args.copilot || !args.claude {
+        if args.copilot || default_clients {
             clients.push(PackClient::Copilot);
+        }
+        if args.codex {
+            clients.push(PackClient::Codex);
         }
         let catalog = args
             .catalog
@@ -3377,25 +3381,74 @@ fn run_pack(args: &PackArgs) -> i32 {
             let client_name = |client: PackClient| match client {
                 PackClient::Claude => "Claude Code",
                 PackClient::Copilot => "Copilot CLI",
+                PackClient::Codex => "Codex",
             };
             for (client, directory) in &built {
                 let scoped = &directory.scoped_rules;
-                if scoped.is_empty() {
-                    continue;
+                if !scoped.is_empty() {
+                    let (subject, pronoun) = if scoped.len() == 1 {
+                        ("rule with a path scope is", "it")
+                    } else {
+                        ("rules with a path scope are", "them")
+                    };
+                    let advice = if *client == PackClient::Codex {
+                        String::new()
+                    } else {
+                        format!("; install {pronoun} with `upskill add`")
+                    };
+                    eprintln!(
+                        "{} bundle `{}` for {}: {} {subject} not in the plugin ({}){advice}",
+                        style::warn("warning:"),
+                        bundle.name,
+                        client_name(*client),
+                        scoped.len(),
+                        scoped.join(", ")
+                    );
                 }
-                let (subject, pronoun) = if scoped.len() == 1 {
-                    ("rule with a path scope is", "it")
-                } else {
-                    ("rules with a path scope are", "them")
-                };
-                eprintln!(
-                    "{} bundle `{}` for {}: {} {subject} not in the plugin ({}); install {pronoun} with `upskill add`",
-                    style::warn("warning:"),
-                    bundle.name,
-                    client_name(*client),
-                    scoped.len(),
-                    scoped.join(", ")
-                );
+                for (names, singular, plural, suffix) in [
+                    (
+                        &directory.agents,
+                        "agent is not in the plugin",
+                        "agents are not in the plugin",
+                        "",
+                    ),
+                    (
+                        &directory.lsp_servers,
+                        "LSP server is not in the plugin",
+                        "LSP servers are not in the plugin",
+                        "",
+                    ),
+                    (
+                        &directory.ignored_mcp_servers,
+                        "MCP server is in the plugin, but Codex ignores it",
+                        "MCP servers are in the plugin, but Codex ignores them",
+                        ": use a command on PATH or a path that starts with `./`, and not the transport `sse`",
+                    ),
+                    (
+                        &directory.mcp_servers_with_variables,
+                        "MCP server holds a `${...}` variable that Codex does not replace",
+                        "MCP servers hold a `${...}` variable that Codex does not replace",
+                        "",
+                    ),
+                    (
+                        &directory.mcp_servers_with_authorization,
+                        "MCP server holds an `Authorization` header that Codex does not list",
+                        "MCP servers hold an `Authorization` header that Codex does not list",
+                        "",
+                    ),
+                ] {
+                    if !names.is_empty() {
+                        let subject = if names.len() == 1 { singular } else { plural };
+                        eprintln!(
+                            "{} bundle `{}` for {}: {} {subject} ({}){suffix}",
+                            style::warn("warning:"),
+                            bundle.name,
+                            client_name(*client),
+                            names.len(),
+                            names.join(", ")
+                        );
+                    }
+                }
             }
             // A client output with nothing to pack is skipped. A named bundle
             // with nothing to pack for every selected client is refused;

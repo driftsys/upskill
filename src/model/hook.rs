@@ -132,7 +132,7 @@ impl<'de> Deserialize<'de> for Matcher {
             type Value = Matcher;
 
             fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-                f.write_str("a matcher string or a map with `claude` or `copilot`")
+                f.write_str("a matcher string or a map with `claude`, `copilot` or `codex`")
             }
 
             fn visit_str<E: serde::de::Error>(self, value: &str) -> Result<Matcher, E> {
@@ -146,14 +146,16 @@ impl<'de> Deserialize<'de> for Matcher {
                 let mut matcher = ClientMatcher {
                     claude: None,
                     copilot: None,
+                    codex: None,
                 };
                 while let Some(key) = map.next_key::<String>()? {
                     let slot = match key.as_str() {
                         "claude" => &mut matcher.claude,
                         "copilot" => &mut matcher.copilot,
+                        "codex" => &mut matcher.codex,
                         other => {
                             return Err(serde::de::Error::custom(format!(
-                                "unknown matcher client `{other}`; expected `claude` or `copilot`"
+                                "unknown matcher client `{other}`; expected `claude`, `copilot` or `codex`"
                             )));
                         }
                     };
@@ -179,6 +181,8 @@ pub struct ClientMatcher {
     pub claude: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub copilot: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codex: Option<String>,
 }
 
 /// A single file name that is safe to include in a generated shell command.
@@ -195,6 +199,15 @@ pub fn is_run_file_name(value: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn matcher_map_accepts_codex() {
+        let matcher = serde_yaml_ng::from_str::<Matcher>("{ codex: Bash }").unwrap();
+        assert_eq!(
+            serde_yaml_ng::to_value(matcher).unwrap(),
+            serde_yaml_ng::from_str::<serde_yaml_ng::Value>("{ codex: Bash }").unwrap()
+        );
+    }
 
     #[test]
     fn hook_event_maps_each_portable_name_to_both_clients() {
@@ -257,17 +270,19 @@ mod tests {
             serde_yaml_ng::from_str::<Matcher>("{ claude: 'Edit|Write', copilot: edit }").unwrap(),
             Matcher::PerClient(ClientMatcher {
                 claude: Some("Edit|Write".into()),
-                copilot: Some("edit".into())
+                copilot: Some("edit".into()),
+                codex: None,
             })
         );
     }
 
     #[test]
     fn matcher_map_refuses_an_unknown_client_key() {
-        let err = serde_yaml_ng::from_str::<Matcher>("{ codex: x }").unwrap_err();
+        let err = serde_yaml_ng::from_str::<Matcher>("{ cursor: x }").unwrap_err();
         assert!(
-            err.to_string()
-                .contains("unknown matcher client `codex`; expected `claude` or `copilot`"),
+            err.to_string().contains(
+                "unknown matcher client `cursor`; expected `claude`, `copilot` or `codex`"
+            ),
             "{err}"
         );
     }

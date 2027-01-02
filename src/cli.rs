@@ -56,6 +56,11 @@ pub struct PackArgs {
     /// Write the GitHub Copilot CLI plugin directory.
     #[arg(long)]
     pub copilot: bool,
+    #[arg(
+        long,
+        help = "Write the Codex plugin directory (experimental). Only this flag selects it."
+    )]
+    pub codex: bool,
     /// Write the marketplace files below this root directory. `--out` must be
     /// inside it.
     #[arg(long, value_name = "ROOT")]
@@ -74,8 +79,10 @@ pub struct PackArgs {
 pub enum Commands {
     /// Build bundles as client plugin directories.
     ///
-    /// Author command: reads the source registry in the current directory.
-    /// Without a client flag, writes both directories.
+    /// Author command: reads the source registry in the current directory and builds
+    /// Claude Code, Copilot CLI and Codex plugin directories.
+    /// Without a client flag, writes the Claude Code and Copilot CLI directories.
+    /// Codex requires `--codex`.
     /// A `requires` entry with a `source` is fetched from that source.
     #[command(display_order = 13)]
     Pack(PackArgs),

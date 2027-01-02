@@ -86,7 +86,7 @@ and installed through a command.
 4. **Claude Code and Copilot first.** Codex and OpenCode follow, each with its
    own short design. OpenCode keeps its current generation, receives the shared
    ownership behaviour and is published as experimental. Codex stays unsupported
-   in the MVP; it has no client flag.
+   in the MVP; it has no client flag there.
 5. **Unused code is parked.** The library modules that no command could reach
    (`lifecycle`, `filesystem`, `operations`, `files`, `compile`, `instructions`,
    `source_manifest`, `ownership`), their tests, the legacy projection and the

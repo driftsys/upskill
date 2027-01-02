@@ -92,6 +92,11 @@ struct ClaudeCommand {
     command: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     timeout: Option<u32>,
+    #[serde(
+        rename = "additionalContextLimit",
+        skip_serializing_if = "Option::is_none"
+    )]
+    additional_context_limit: Option<u32>,
 }
 
 #[derive(Serialize)]
@@ -134,7 +139,7 @@ struct CopilotContext<'a> {
 /// The file that a hook prints to give `text` to the model at `event`.
 pub(super) fn context_bytes(event: HookEvent, text: &str, client: PackClient) -> Result<Vec<u8>> {
     let bytes = match client {
-        PackClient::Claude => json_bytes(&ClaudeContext {
+        PackClient::Claude | PackClient::Codex => json_bytes(&ClaudeContext {
             hook_specific_output: ClaudeContextOutput {
                 hook_event_name: event.claude_name(),
                 additional_context: text,
@@ -163,6 +168,7 @@ pub(super) fn hook_files(
     let generator = match client {
         PackClient::Claude => Client::Claude,
         PackClient::Copilot => Client::Copilot,
+        PackClient::Codex => Client::Codex,
     };
     let mut groups: Vec<ContextGroup> = Vec::new();
     for hook in hooks {
@@ -208,7 +214,7 @@ pub(super) fn hook_files(
     if !rules.is_empty() {
         for event in RULE_EVENTS {
             match client {
-                PackClient::Claude => claude
+                PackClient::Claude | PackClient::Codex => claude
                     .hooks
                     .entry(event.claude_name().to_string())
                     .or_default()
@@ -221,6 +227,8 @@ pub(super) fn hook_files(
                                 r#type: "command".into(),
                                 command: rule_command(rule, event, client),
                                 timeout: None,
+                                additional_context_limit: (client == PackClient::Codex)
+                                    .then_some(5000),
                             })
                             .collect(),
                     }),
@@ -251,7 +259,7 @@ pub(super) fn hook_files(
         let path = format!("hooks/context/{filename}");
         let text = group.texts.join("\n\n");
         match client {
-            PackClient::Claude => {
+            PackClient::Claude | PackClient::Codex => {
                 claude
                     .hooks
                     .entry(group.event.claude_name().to_string())
@@ -260,8 +268,16 @@ pub(super) fn hook_files(
                         matcher: group.matcher,
                         hooks: vec![ClaudeCommand {
                             r#type: "command".into(),
-                            command: format!("cat \"${{CLAUDE_PLUGIN_ROOT}}/{path}\""),
+                            command: format!(
+                                "cat \"${{{}}}/{path}\"",
+                                if client == PackClient::Codex {
+                                    "PLUGIN_ROOT"
+                                } else {
+                                    "CLAUDE_PLUGIN_ROOT"
+                                }
+                            ),
                             timeout: None,
+                            additional_context_limit: (client == PackClient::Codex).then_some(5000),
                         }],
                     });
             }
@@ -326,7 +342,7 @@ pub(super) fn hook_files(
         }
     }
     let hook_file = match client {
-        PackClient::Claude if !claude.hooks.is_empty() => {
+        PackClient::Claude | PackClient::Codex if !claude.hooks.is_empty() => {
             Some(("hooks/hooks.json", json_bytes(&claude)?))
         }
         PackClient::Copilot if !copilot.hooks.is_empty() => {
@@ -348,6 +364,7 @@ fn rule_command(rule: &PackRule, event: HookEvent, client: PackClient) -> String
     let (root, client) = match client {
         PackClient::Claude => ("CLAUDE_PLUGIN_ROOT", "claude"),
         PackClient::Copilot => ("COPILOT_PLUGIN_ROOT", "copilot"),
+        PackClient::Codex => ("PLUGIN_ROOT", "codex"),
     };
     format!(
         "sh \"${{{root}}}/hooks/rule.sh\" {client} {} {} {}",
@@ -370,14 +387,25 @@ fn command_entry(
     client: PackClient,
 ) -> CommandEntry {
     match client {
-        PackClient::Claude => CommandEntry::Claude(ClaudeGroup {
+        PackClient::Claude | PackClient::Codex => CommandEntry::Claude(ClaudeGroup {
             matcher,
             hooks: vec![ClaudeCommand {
                 r#type: "command".into(),
                 command: format!(
-                    "UPSKILL_CLIENT=claude \"${{CLAUDE_PLUGIN_ROOT}}/hooks/{name}/{run}\""
+                    "UPSKILL_CLIENT={} \"${{{}}}/hooks/{name}/{run}\"",
+                    if client == PackClient::Codex {
+                        "codex"
+                    } else {
+                        "claude"
+                    },
+                    if client == PackClient::Codex {
+                        "PLUGIN_ROOT"
+                    } else {
+                        "CLAUDE_PLUGIN_ROOT"
+                    }
                 ),
                 timeout,
+                additional_context_limit: None,
             }],
         }),
         PackClient::Copilot => CommandEntry::Copilot(CopilotCommand {
@@ -401,11 +429,15 @@ fn resolve_matcher(
         None if context && event == HookEvent::SessionStart && client == PackClient::Claude => {
             Some(Some("startup|clear|compact".into()))
         }
+        None if context && event == HookEvent::SessionStart && client == PackClient::Codex => {
+            Some(Some("^(startup|clear|compact)$".into()))
+        }
         None => Some(None),
         Some(Matcher::All(matcher)) => Some(Some(matcher.clone())),
         Some(Matcher::PerClient(matcher)) => match client {
             PackClient::Claude => matcher.claude.clone().map(Some),
             PackClient::Copilot => matcher.copilot.clone().map(Some),
+            PackClient::Codex => matcher.codex.clone().map(Some),
         },
     }
 }
@@ -444,11 +476,12 @@ mod tests {
 
     #[test]
     fn resolve_matcher_follows_the_design() {
-        for client in [PackClient::Claude, PackClient::Copilot] {
+        for client in [PackClient::Claude, PackClient::Copilot, PackClient::Codex] {
             let settings = HookSettings::default();
             let default = match client {
                 PackClient::Claude => Some(Some("startup|clear|compact".into())),
                 PackClient::Copilot => Some(None),
+                PackClient::Codex => Some(Some("^(startup|clear|compact)$".into())),
             };
             assert_eq!(
                 resolve_matcher(&settings, HookEvent::SessionStart, true, client),
@@ -479,12 +512,14 @@ mod tests {
                     matcher: Some(Matcher::PerClient(ClientMatcher {
                         claude: claude.map(str::to_string),
                         copilot: copilot.map(str::to_string),
+                        codex: None,
                     })),
                     ..Default::default()
                 };
                 let expected = match client {
                     PackClient::Claude => claude,
                     PackClient::Copilot => copilot,
+                    PackClient::Codex => None,
                 };
                 assert_eq!(
                     resolve_matcher(&settings, HookEvent::PostTool, true, client),
@@ -528,7 +563,7 @@ mod tests {
             assert!(String::from_utf8_lossy(bytes).contains(r"caf\u00e9 \u2014 \u2713"));
             let json: serde_json::Value = serde_json::from_slice(bytes).unwrap();
             let output = match client {
-                PackClient::Claude => &json["hookSpecificOutput"],
+                PackClient::Claude | PackClient::Codex => &json["hookSpecificOutput"],
                 PackClient::Copilot => &json,
             };
             assert_eq!(output["additionalContext"], "café — ✓");

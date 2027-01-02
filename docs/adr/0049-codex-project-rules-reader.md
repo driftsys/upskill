@@ -12,8 +12,8 @@ and [the Codex rule trials](../technotes/codex-rule-adapter-trial.md).
 Epic: [#291](https://github.com/driftsys/upskill/issues/291), stage 4 of the
 [roadmap](../roadmap.md#stage-4--agent-plugins-output-and-codex-adapter).
 
-This record decides planned work. When it is accepted, no change that it decides
-is implemented.
+This record decides planned work. Decision 7 is implemented: `pack --codex`
+writes this layout. The other decisions are not implemented.
 
 ## Context
 
@@ -135,10 +135,43 @@ author writes. For Codex, `add` has no native rule file to write.
 - How `doctor` can tell that the reader plugin is missing or not trusted. The
   trials read the hook state through `codex app-server`, an experimental
   interface.
-- Whether Codex asks for a new review when the plugin is updated with the same
-  hook bytes.
 - Fork and clear in the interactive CLI, and compaction with a hosted model.
-- A size limit of hook text.
+- The size limit of hook text. The Codex documentation gives a default of about
+  2,500 tokens for `additionalContext`, and the setting
+  `additionalContextLimit`. A rule of 9 KB arrived in full with the value 5,000.
+
+## Checks of the plugin layout (2027-01-02)
+
+These checks used Codex CLI 0.179.0 on macOS with a disposable `HOME` and
+`CODEX_HOME`, and no model call. A first part used plugins written by hand, a
+second part the output of `pack --codex`. "Listed" means that Codex showed the
+part. The hooks ran in a later
+[trial](0050-plugin-rules-through-hooks.md#trial-of-the-codex-output-2027-01-02).
+
+- **Install.** Codex installed the packed plugin from the generated
+  `.agents/plugins/marketplace.json`. With a second catalog in
+  `.claude-plugin/`, Codex read only its own file.
+- **Hooks.** All ten hook events were listed, each as untrusted.
+  `additionalContextLimit: 5000` was listed on the rule hooks and the context
+  hooks. A `SessionEnd` timeout of 10 seconds became 3.
+- **Trust.** The `currentHash` of a hook changed after a change to a skill, to
+  `rule.sh` or to the manifest version. The later trial confirmed that a plugin
+  update needs a new trust.
+- **Skills.** A skill with only `disable-model-invocation: true` was in the
+  prompt. With `policy.allow_implicit_invocation: false` in `agents/openai.yaml`
+  it was not.
+- **Plugin name.** `My_Bundle`, `a--b` and `a_b` failed to install, and `a.` was
+  not listed.
+- **MCP servers.** Without a message, Codex dropped an `sse` server, a command
+  with a path that does not start with `./`, and a server that sets
+  `PLUGIN_ROOT` or `PLUGIN_DATA` in `env`. It replaced these two variables in
+  `args` and `env`, and not in the command, the URL or a header. Another
+  variable stayed as text, also when it was set. An `Authorization` header was
+  not listed, also with a literal value; whether Codex sends it is not known.
+
+`pack` turns these facts into errors and warnings; the
+[specification](../specification/specification.md#codex-output-experimental)
+lists them.
 
 ## Alternatives considered
 

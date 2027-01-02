@@ -12,8 +12,9 @@ the same table, and this page states it.
 | Experimental | Implemented; the smoke test is missing, failing or older than the client |
 | Unsupported  | Not implemented, or known not to work                                    |
 
-For a client that is not implemented, no client flag exists: `codex` has none,
-so the command line rejects `--codex` as an unknown flag.
+For a client that is not implemented, `add` and the other consumer commands have
+no client flag: they reject `--codex` as an unknown flag. Only `pack` has
+`--codex`; see [Bundle plugin output](#bundle-plugin-output).
 
 A failed or outdated cell changes the level of that cell only. It does not block
 a release and does not affect another cell.
@@ -219,3 +220,9 @@ these hooks with a hosted git marketplace passed in both clients on 2027-01-01
 On Claude Code, the model sessions loaded the installed plugin directories with
 `--plugin-dir`; the technote states what the installed plugins themselves
 showed. This part of the output has no row in the support table or in `doctor`.
+
+`pack --codex` writes an experimental Codex plugin. Codex CLI 0.179.0 installed
+it on 2027-01-02, and its rules reached the request in a trial with a local
+stand-in for the model. No hosted model has used it, and no smoke test exists.
+The rows `codex` of the table above are about `add`, which writes nothing for
+Codex. See [Codex output](commands.md#codex-output-experimental).

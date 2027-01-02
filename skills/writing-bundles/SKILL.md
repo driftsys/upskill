@@ -208,7 +208,8 @@ Empty `args` and `env` are omitted. An output without servers has no LSP file.
 
 Equal declarations of one server name in the bundle closure produce one entry.
 Different `command`, `args`, `env` or `extensions` values make `pack` fail with
-exit code 1 before writing output:
+exit code 1 before writing output, except when Codex is the only selected
+client, because its output has no LSP file:
 
 ```text
 LSP server `<name>` is declared with different content by the bundles `<first>` and `<second>`

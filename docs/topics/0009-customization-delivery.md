@@ -15,10 +15,11 @@ client. The implemented behaviour is in the
 the
 [support levels](https://github.com/driftsys/upskill/blob/main/docs/book/support-levels.md)
 and AD-0042: Claude Code and Copilot CLI are supported, OpenCode is
-experimental, and Codex is unsupported and has no generated output. The sections
-and paragraphs marked "Replaced" or "Withdrawn" below are history, and so is the
-adoption process of the section "Slice-1 evidence and adoption". The sections
-without that mark state design intent under
+experimental, and Codex is unsupported by `add` and has only the experimental
+plugin output of `pack --codex`. The sections and paragraphs marked "Replaced"
+or "Withdrawn" below are history, and so is the adoption process of the section
+"Slice-1 evidence and adoption". The sections without that mark state design
+intent under
 [AD-0040](https://github.com/driftsys/upskill/blob/main/docs/adr/0040-separate-customization-delivery-from-discovery.md)
 and
 [AD-0041](https://github.com/driftsys/upskill/blob/main/docs/adr/0041-separate-client-representations-as-design-baseline.md),
@@ -38,7 +39,7 @@ reader.
 
 > **Replaced on 2026-11-11 by
 > [AD-0042](../adr/0042-resteer-customization-delivery.md).** The next paragraph
-> only: no hook route for rules was implemented, and Codex has no generated
+> only: no hook route for rules was implemented, and `add` generates no Codex
 > output. The paragraph is retained as history.
 
 Always-on rules use native loading where available and a qualified trusted hook
@@ -259,8 +260,8 @@ repeatable operations.
 > [AD-0042](../adr/0042-resteer-customization-delivery.md).** This section is
 > retained as history and describes no implemented behaviour. The routes in the
 > tables below were not implemented as written. A rule for Claude Code and
-> Copilot is written to both client paths, and upskill generates no Codex
-> output. The status letters and the client versions are those of October 2026.
+> Copilot is written to both client paths, and `add` generates no Codex output.
+> The status letters and the client versions are those of October 2026.
 
 The paths here distinguish current output from intended routes. They are not new
 path guarantees. Project/user roots, package locations and compatibility
