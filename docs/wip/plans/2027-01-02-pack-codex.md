@@ -50,6 +50,16 @@ manifest, hook, MCP and catalog forms inside `src/pack.rs`, `src/pack/` and
    because `add` has no Codex client.
 6. **Matcher defaults.** `^(startup|clear|compact)$` applies to the rule hooks
    and to a `session-start` context hook without a matcher, as in Claude Code.
+7. **MCP warnings.** Checks with Codex 0.179.0 on 2027-01-02, without a model
+   call, show more losses than the absolute path of the design. Codex lists no
+   `sse` server, and no server whose command holds `/` or `\` and does not start
+   with `./`. In `args` and `env` it replaces `${PLUGIN_ROOT}` and
+   `${PLUGIN_DATA}`, and no other `${...}`. `url` and most headers keep the
+   text, and an `Authorization` header with a variable is dropped. `pack`
+   therefore gives two warnings: servers that Codex ignores, and servers with a
+   variable that Codex does not replace. The servers stay in `mcp.json`.
+8. **Event names.** In the same checks Codex listed all ten events of the Claude
+   Code form, and reduced a `SessionEnd` timeout to 3 seconds.
 
 ## Review Focus
 
@@ -225,9 +235,10 @@ manifest, hook, MCP and catalog forms inside `src/pack.rs`, `src/pack/` and
 **Interfaces:**
 
 - Consumes: `PackClient::Codex` and the fixture of Task 1.
-- Produces: three fields of `PluginDir`, filled for Codex and empty for the
-  other clients, each sorted by name: `agents: Vec<String>`,
-  `lsp_servers: Vec<String>`, `absolute_mcp_commands: Vec<String>`.
+- Produces: four fields of `PluginDir`, filled for Codex and empty for the other
+  clients, each sorted by name: `agents: Vec<String>`,
+  `lsp_servers: Vec<String>`, `ignored_mcp_servers: Vec<String>`,
+  `mcp_servers_with_variables: Vec<String>`.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -264,18 +275,24 @@ manifest, hook, MCP and catalog forms inside `src/pack.rs`, `src/pack/` and
     warning: bundle `b` for Codex: 1 rule with a path scope is not in the plugin (scoped)
     warning: bundle `b` for Codex: 1 agent is not in the plugin (helper)
     warning: bundle `b` for Codex: 1 LSP server is not in the plugin (ra)
-    warning: bundle `b` for Codex: 1 MCP server has an absolute command path, so Codex ignores it (abs)
+    warning: bundle `b` for Codex: 1 MCP server is in the plugin, but Codex ignores it (abs): use a command on PATH or a path that starts with `./`, and not the transport `sse`
+    warning: bundle `b` for Codex: 1 MCP server holds a `${...}` variable that Codex does not replace (hosted)
     ```
 
-    With two of each: `2 rules with a path scope are`, `2 agents are`,
-    `2 LSP servers are`,
-    `2 MCP servers have an absolute command path, so Codex ignores them`, and
-    the names joined with `, `. The server stays in `mcp.json`. An agent with
+    With two of each, the names are joined with `, `, and the texts are
+    `2 rules with a path scope are`, `2 agents are`, `2 LSP servers are`,
+    `2 MCP servers are in the plugin, but Codex ignores them` and
+    `2 MCP servers hold a`. The servers stay in `mcp.json`. An agent with
     `audience: [claude]` is not named. `--claude --copilot` gives no warning
     about agents, LSP servers or MCP servers.
-  - `absolute_command_paths` (unit test in `src/pack.rs`): `/usr/bin/x`,
-    `C:\x.exe`, `C:/x.exe` and `\\host\x` are absolute; `node`, `./x`, `bin/x`
-    and `${PLUGIN_ROOT}/x` are not.
+  - `codex_ignores_sse_and_most_command_paths` (unit test in `src/pack.rs`):
+    ignored are the transport `sse` and the commands `/usr/bin/x`, `C:\x.exe`,
+    `bin/x`, `~/x` and `${PLUGIN_ROOT}/x`; not ignored are `node`, `./x` and the
+    transport `http`.
+  - `codex_replaces_only_the_plugin_variables` (unit test in `src/pack.rs`): a
+    variable is found in `Bearer ${TOKEN}`, `${A:-b}` and `${PLUGIN_ROOT}/${X}`,
+    and not in `${PLUGIN_ROOT}/d`, `${PLUGIN_DATA}`, `$TOKEN` or `x`. The check
+    reads the command, `args`, `env` values, `url` and header values.
   - `codex_refuses_a_bundle_name_outside_the_manifest_rule`: `My_Bundle`,
     `a--b`, `a.` and a name of 65 characters give exit code 1 and no output with
     `--codex`, and success with `--claude`. Stderr contains the name and
