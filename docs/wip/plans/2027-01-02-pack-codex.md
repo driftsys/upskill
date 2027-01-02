@@ -55,21 +55,27 @@ manifest, hook, MCP and catalog forms inside `src/pack.rs`, `src/pack/` and
    call, show more losses than the absolute path of the design. Codex lists no
    `sse` server, and no server whose command holds `/` or `\` and does not start
    with `./`. In `args` and `env` it replaces `${PLUGIN_ROOT}` and
-   `${PLUGIN_DATA}`, and no other `${...}`; `url` and headers keep the text. It
-   lists no `Authorization` header, also not one with a literal value. `pack`
-   therefore gives three warnings: servers that Codex ignores, servers with a
-   variable that Codex does not replace, and servers with an `Authorization`
-   header. The servers stay in `mcp.json`, so that a later Codex release needs
-   no new pack.
+   `${PLUGIN_DATA}`, and no other `${...}`; the command, `url` and headers keep
+   the text. It lists no `Authorization` header, also not one with a literal
+   value. `pack` therefore gives three warnings: servers that Codex ignores,
+   servers with a variable that Codex does not replace, and servers with an
+   `Authorization` header. The servers stay in `mcp.json`, so that a later Codex
+   release needs no new pack.
 8. **Event names.** In the same checks Codex listed all ten events of the Claude
    Code form, and reduced a `SessionEnd` timeout of 10 seconds to 3. No hook
    ran.
 9. **A matcher map without `codex`** gives no Codex hook and no warning, as the
    design says. The documentation states it.
+10. **Reserved names in `env`.** The MCP schema forbids `PLUGIN_ROOT` and
+    `PLUGIN_DATA` in the `env` of a server, and Codex 0.179.0 drops such a
+    server without a message. `pack` stops with an error for the whole run when
+    Codex is a selected client, because the file would not match the schema that
+    it declares. Other ignored servers keep the warning of point 7, because the
+    schema allows them.
 
 The maintainer delegated the design decisions to a review by Fable on
 2027-01-02. It confirmed the points above and decided the scope of the name
-error (point 4), point 9, and that ignored servers stay in `mcp.json`.
+error (point 4), points 9 and 10, and that ignored servers stay in `mcp.json`.
 
 ## Review Focus
 

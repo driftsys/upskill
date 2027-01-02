@@ -306,3 +306,316 @@ fn client_blocks_and_audience_select_codex() {
     assert!(!root.join("only-claude").exists());
     assert!(root.join("only-codex/SKILL.md").is_file());
 }
+
+impl Fixture {
+    fn bundle(&self, name: &str, body: &str) {
+        fs::write(
+            self.registry.join(format!("{name}.bundle.yaml")),
+            format!("schema: 1\nname: {name}\ndescription: Test bundle\n{body}\n"),
+        )
+        .unwrap();
+    }
+
+    fn item(&self, name: &str, file: &str, extra: &str) {
+        let dir = self.registry.join("items").join(name);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join(file),
+            format!("---\nname: {name}\ndescription: Test item\n{extra}\n---\n\nText.\n"),
+        )
+        .unwrap();
+    }
+
+    fn policy(&self, name: &str, content: &str) {
+        let dir = self.registry.join("items").join(name).join("agents");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("openai.yaml"), content).unwrap();
+    }
+}
+
+#[test]
+fn a_user_only_skill_gets_the_codex_policy() {
+    let f = Fixture::new();
+    f.item("user-only", "SKILL.md", "disable-model-invocation: true");
+    f.item(
+        "explicit-false",
+        "SKILL.md",
+        "disable-model-invocation: false",
+    );
+    f.bundle("b", "items: { skills: [user-only, explicit-false, alpha] }");
+    f.codex("b").assert().success();
+    let skills = f.out.join("b-codex/skills");
+    assert_eq!(
+        fs::read(skills.join("user-only/agents/openai.yaml")).unwrap(),
+        b"policy:\n  allow_implicit_invocation: false\n"
+    );
+    assert!(
+        fs::read_to_string(skills.join("user-only/SKILL.md"))
+            .unwrap()
+            .contains("disable-model-invocation: true")
+    );
+    for name in ["explicit-false", "alpha"] {
+        assert!(!skills.join(name).join("agents/openai.yaml").exists());
+    }
+}
+
+#[test]
+fn an_author_policy_file_is_kept_or_refused() {
+    let valid = "interface:\n  display_name: X\npolicy:\n  allow_implicit_invocation: false\n";
+    for (content, accepted) in [
+        (valid, true),
+        ("interface:\n  display_name: X\n", false),
+        ("policy:\n  allow_implicit_invocation: true\n", false),
+        ("policy: [\n", false),
+    ] {
+        let f = Fixture::new();
+        f.item("user-only", "SKILL.md", "disable-model-invocation: true");
+        f.policy("user-only", content);
+        f.policy("alpha", "policy: [\n");
+        f.bundle("b", "items: { skills: [user-only, alpha] }");
+        let result = f.codex("b").assert();
+        if accepted {
+            result.success();
+            assert_eq!(
+                fs::read(f.out.join("b-codex/skills/user-only/agents/openai.yaml")).unwrap(),
+                content.as_bytes()
+            );
+            assert_eq!(
+                fs::read(f.out.join("b-codex/skills/alpha/agents/openai.yaml")).unwrap(),
+                b"policy: [\n"
+            );
+        } else {
+            let result = result.code(1);
+            let stderr = String::from_utf8_lossy(&result.get_output().stderr);
+            for expected in [
+                "user-only",
+                "agents/openai.yaml",
+                "policy.allow_implicit_invocation: false",
+            ] {
+                assert!(stderr.contains(expected), "{stderr}");
+            }
+            assert!(!f.out.exists());
+        }
+    }
+}
+
+#[test]
+fn mcp_json_uses_the_portable_types() {
+    let f = Fixture::new();
+    f.bundle("b", r#"items: {}
+mcps:
+  local: { local: { command: node, args: [server.js], env: { MODE: fast } } }
+  hosted: { remote: { type: http, url: "https://example.com/mcp", headers: { Authorization: "Bearer ${TOKEN}" } } }
+  old: { remote: { type: sse, url: "https://example.com/sse" } }"#);
+    f.pack(&["b", "norules", "--codex"]).assert().success();
+    assert_eq!(
+        f.json("b-codex/mcp.json"),
+        json!({
+            "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+            "mcpServers": {
+                "hosted": {"type": "streamable-http", "url": "https://example.com/mcp", "headers": {"Authorization": "Bearer ${TOKEN}"}},
+                "local": {"type": "stdio", "command": "node", "args": ["server.js"], "env": {"MODE": "fast"}},
+                "old": {"type": "sse", "url": "https://example.com/sse"}
+            }
+        })
+    );
+    assert!(!f.out.join("b-codex/.mcp.json").exists());
+    assert!(!f.out.join("norules-codex/mcp.json").exists());
+}
+
+#[test]
+fn left_out_parts_are_named_also_with_quiet() {
+    for two in [false, true] {
+        let f = Fixture::new();
+        f.item("scoped", "RULE.md", "scope: { paths: ['src/**'] }");
+        f.item("excluded", "AGENT.md", "mode: subagent\naudience: [claude]");
+        f.item("another", "AGENT.md", "mode: subagent");
+        f.item("other", "RULE.md", "scope: { paths: ['src/**'] }");
+        let mut body = format!(
+            "items: {{ skills: [alpha], rules: [{}], agents: [{}] }}\nlsps:\n  ra: {{ command: ra, extensions: {{ .rs: rust }} }}\n",
+            if two { "scoped, other" } else { "scoped" },
+            if two {
+                "helper, excluded, another"
+            } else {
+                "helper, excluded"
+            }
+        );
+        if two {
+            body.push_str("  clang: { command: clang, extensions: { .c: c } }\n");
+        }
+        body.push_str(r#"mcps:
+  abs: { local: { command: /usr/bin/x } }
+  hosted: { remote: { type: http, url: "https://example.com/mcp", headers: { Authorization: "Bearer ${TOKEN}" } } }
+"#);
+        if two {
+            body.push_str(r#"  old: { remote: { type: sse, url: "https://example.com/sse" } }
+  second: { remote: { type: http, url: "https://example.com/${X}", headers: { authorization: literal } } }
+"#);
+        }
+        f.bundle("b", &body);
+        let result = f.pack(&["b", "--codex", "--quiet"]).assert().success();
+        let stderr = String::from_utf8_lossy(&result.get_output().stderr);
+        let expected = if two {
+            [
+                "2 rules with a path scope are not in the plugin (other, scoped)",
+                "2 agents are not in the plugin (another, helper)",
+                "2 LSP servers are not in the plugin (clang, ra)",
+                "2 MCP servers are in the plugin, but Codex ignores them (abs, old): use a command on PATH or a path that starts with `./`, and not the transport `sse`",
+                "2 MCP servers hold a `${...}` variable that Codex does not replace (hosted, second)",
+                "2 MCP servers hold an `Authorization` header that Codex does not list (hosted, second)",
+            ]
+        } else {
+            [
+                "1 rule with a path scope is not in the plugin (scoped)",
+                "1 agent is not in the plugin (helper)",
+                "1 LSP server is not in the plugin (ra)",
+                "1 MCP server is in the plugin, but Codex ignores it (abs): use a command on PATH or a path that starts with `./`, and not the transport `sse`",
+                "1 MCP server holds a `${...}` variable that Codex does not replace (hosted)",
+                "1 MCP server holds an `Authorization` header that Codex does not list (hosted)",
+            ]
+        };
+        assert_eq!(
+            stderr,
+            expected
+                .map(|line| format!("warning: bundle `b` for Codex: {line}\n"))
+                .concat()
+        );
+        let servers = f.json("b-codex/mcp.json");
+        assert_eq!(
+            servers["mcpServers"].as_object().unwrap().len(),
+            if two { 4 } else { 2 }
+        );
+        let result = f
+            .pack(&["b", "--claude", "--copilot", "--quiet"])
+            .assert()
+            .success();
+        let stderr = String::from_utf8_lossy(&result.get_output().stderr);
+        assert!(
+            stderr.lines().all(|line| line.contains("path scope")),
+            "{stderr}"
+        );
+    }
+}
+
+#[test]
+fn codex_refuses_a_bundle_name_outside_the_manifest_rule() {
+    for name in ["My_Bundle", "a--b", "a.", &"a".repeat(65)] {
+        let f = Fixture::new();
+        f.bundle(name, "items: { skills: [alpha] }");
+        for flags in [&["--codex"][..], &["--claude", "--codex"][..]] {
+            let result = f.pack(&[name]).args(flags).assert().code(1);
+            let stderr = String::from_utf8_lossy(&result.get_output().stderr);
+            assert!(stderr.contains(name), "{stderr}");
+            assert!(stderr.contains("a Codex plugin name must have 1 to 64 lowercase ASCII letters, digits, '.' and '-', start and end with a letter or digit, and not contain '--' or '..'"), "{stderr}");
+            assert!(!f.out.exists());
+        }
+        f.pack(&["--all", "--codex"])
+            .arg("--catalog")
+            .arg(f._tmp.path())
+            .args(["--catalog-name", "m", "--catalog-owner", "o"])
+            .assert()
+            .code(1)
+            .stderr(predicates::str::contains("a Codex plugin name must have"));
+        assert!(!f.out.exists());
+        assert!(
+            !f._tmp
+                .path()
+                .join(".agents/plugins/marketplace.json")
+                .exists()
+        );
+        f.pack(&[name, "--claude"]).assert().success();
+    }
+}
+
+#[test]
+fn codex_refuses_an_mcp_server_that_sets_a_reserved_env_name() {
+    for name in ["PLUGIN_ROOT", "PLUGIN_DATA"] {
+        let f = Fixture::new();
+        f.bundle(
+            "b",
+            &format!("items: {{ skills: [alpha] }}\nmcps:\n  s: {{ local: {{ command: node, env: {{ {name}: /x }} }} }}"),
+        );
+        for flags in [&["--codex"][..], &["--claude", "--codex"][..]] {
+            let result = f.pack(&["b"]).args(flags).assert().code(1);
+            let stderr = String::from_utf8_lossy(&result.get_output().stderr);
+            assert!(
+                stderr.contains(&format!("MCP server `s` sets `{name}` in `env`: the Codex plugin format reserves this name, and Codex sets it itself; remove it from `env` or use another name")),
+                "{stderr}"
+            );
+            assert!(!f.out.exists());
+        }
+        f.pack(&["b", "--claude"]).assert().success();
+        assert_eq!(
+            f.json("b-claude/.mcp.json")["mcpServers"]["s"]["env"],
+            json!({name: "/x"})
+        );
+    }
+}
+
+#[test]
+fn a_bundle_with_only_agents_has_nothing_to_pack_for_codex() {
+    let f = Fixture::new();
+    f.bundle("b", "items: { agents: [helper] }");
+    f.codex("b").assert().code(2);
+    assert!(!f.out.exists());
+}
+
+#[test]
+fn third_party_plugins_give_no_skill_for_codex() {
+    let f = Fixture::new();
+    f.codex("demo").assert().success();
+    assert!(!f.out.join("demo-codex/skills/demo-plugins").exists());
+}
+
+#[test]
+fn the_codex_catalog_is_merged() {
+    let mut f = Fixture::new();
+    f.out = f._tmp.path().join("plugins");
+    let path = f._tmp.path().join(".agents/plugins/marketplace.json");
+    f.codex("demo")
+        .arg("--catalog")
+        .arg(f._tmp.path())
+        .args(["--catalog-name", "m", "--catalog-owner", "o"])
+        .assert()
+        .success();
+    let mut value: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(value["plugins"][0]["source"], "./plugins/demo-codex");
+    for other in [
+        ".claude-plugin/marketplace.json",
+        ".github/plugin/marketplace.json",
+    ] {
+        assert!(!f._tmp.path().join(other).exists());
+    }
+    value["interface"] = json!({"displayName": "M"});
+    let external = json!({"name": "external", "source": {"url": "https://example.com/plugin"}});
+    value["plugins"]
+        .as_array_mut()
+        .unwrap()
+        .push(external.clone());
+    fs::write(&path, serde_json::to_vec(&value).unwrap()).unwrap();
+    f.codex("demo")
+        .arg("--catalog")
+        .arg(f._tmp.path())
+        .arg("--force")
+        .assert()
+        .success();
+    let value: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(value["interface"], json!({"displayName": "M"}));
+    assert!(value["plugins"].as_array().unwrap().contains(&external));
+    f.bundle("demo", "items: { agents: [helper] }");
+    let result = f
+        .pack(&["--all", "--codex", "--force"])
+        .arg("--catalog")
+        .arg(f._tmp.path())
+        .assert()
+        .success();
+    assert!(String::from_utf8_lossy(&result.get_output().stdout).contains("Removed demo from"));
+    let value: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    assert!(
+        value["plugins"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|entry| entry["name"] != "demo")
+    );
+}
