@@ -2213,7 +2213,8 @@ test are open.
   `^(startup|clear|compact)$`, also for a context hook without a matcher. The
   script does not look for a rule file of the project or the home directory. The
   10,000-byte limit of a rule applies. A subagent that inherits the history of
-  its parent, which is the default of Codex, gets each rule two times.
+  its parent, which is the default of Codex, gets each rule again, in addition
+  to the copies in that history.
 - **Context limit.** Each rule hook and each context hook has
   `additionalContextLimit: 5000`, in tokens. Codex turns longer text into a
   preview.

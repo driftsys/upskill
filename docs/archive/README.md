@@ -1412,3 +1412,36 @@ Durable successors: [AD-0050](../adr/0050-plugin-rules-through-hooks.md);
 Not implemented, as AD-0050 states: the Codex output of `pack`, the reader of
 [AD-0049](../adr/0049-codex-project-rules-reader.md) and the smoke test of
 Decision 15.
+
+## Codex output of `pack`
+
+Source paths: `docs/wip/specs/2027-01-02-pack-codex-design.md` and
+`docs/wip/plans/2027-01-02-pack-codex.md`. The raw
+[spec](specs/2027-01-02-pack-codex-design.md) and
+[plan](plans/2027-01-02-pack-codex.md) are retained unchanged. It is stage 4,
+item 1 of the
+[roadmap](../roadmap.md#stage-4--agent-plugins-output-and-codex-adapter), epic
+[#291](https://github.com/driftsys/upskill/issues/291). The status lines and the
+"paid trial" items inside the documents are historical. The documents do not
+include the
+[trial with a local stand-in for the model](../adr/0050-plugin-rules-through-hooks.md#trial-of-the-codex-output-2027-01-02),
+which ran later.
+
+Implementation commits on branch `feat/pack-codex`: `4ea52e4` and `e111e9c`
+(code), `d1152b8` and `dd0ce21` (documentation). Completion evidence: the tests
+passed on the branch (2,606 tests). These are local commits, not a claim of a PR
+merge.
+
+Durable successors: [AD-0049](../adr/0049-codex-project-rules-reader.md),
+Decision 7 and its
+[checks](../adr/0049-codex-project-rules-reader.md#checks-of-the-plugin-layout-2027-01-02);
+[AD-0050](../adr/0050-plugin-rules-through-hooks.md#codex-output-2027-01-02);
+[specification §2.8](../specification/specification.md#codex-output-experimental);
+[content format](../topics/0001-content-format.md); the
+[command guide](../book/commands.md#codex-output-experimental); the
+[recipe](../book/recipes.md#publish-a-bundle-as-client-plugins); and
+[support levels](../book/support-levels.md#bundle-plugin-output).
+
+Open: a trial with a hosted model and the smoke test with a hosted marketplace
+on Codex (AD-0050, Decision 15). The rest of the Codex adapter is separate
+planned work in the roadmap.

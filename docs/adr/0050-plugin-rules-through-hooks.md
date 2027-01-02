@@ -319,6 +319,29 @@ Codex CLI 0.179.0 listed the hooks of the packed output with these values, as
 untrusted
 ([checks](0049-codex-project-rules-reader.md#checks-of-the-plugin-layout-2027-01-02)).
 
+The [design](../archive/specs/2027-01-02-pack-codex-design.md) and the
+[plan](../archive/plans/2027-01-02-pack-codex.md) add these choices for the
+whole Codex output. The maintainer approved the design and delegated the design
+decisions to a review by the model Fable on 2027-01-02.
+
+- The output is separate from the Claude Code and Copilot CLI outputs, whose
+  bytes do not change. Without a client flag, `pack` does not write it while it
+  is experimental.
+- Only `pack` can select Codex. The generator has a Codex client that is not in
+  the list of clients of `add`, `update` and the config files, and its files use
+  the layout of the Claude Code output.
+- A bundle name outside the name rule of the Agent Plugins manifest schema fails
+  the whole run, also with another client flag.
+- A skill that only the user calls, with an `agents/openai.yaml` of the author
+  that lacks the policy, is an error and not a change of the author's file.
+- An MCP server that Codex ignores stays in `mcp.json` with a warning, so that a
+  later Codex release needs no new `pack`. The schema allows such a server. A
+  server that sets `PLUGIN_ROOT` or `PLUGIN_DATA` in `env` is an error, because
+  the file would not match the schema that it declares.
+- A matcher map without the key `codex` gives no warning, as a map without the
+  key of another client does.
+- No bundle key is added for third-party plugins of Codex.
+
 ## Trial of the Codex output (2027-01-02)
 
 Codex CLI 0.179.0 on macOS ran with a disposable profile and a loopback
@@ -444,6 +467,12 @@ are copies of each rule in one request.
 
 ## Alternatives considered
 
+- **One output for Codex and Copilot CLI now.** Deferred to a trial (see the
+  [roadmap](../roadmap.md#stage-4--agent-plugins-output-and-codex-adapter)): the
+  format defines no agents and no LSP servers, and the two clients may need
+  different hook files.
+- **Codex reads the Claude Code output.** Rejected: a skill that only the user
+  calls loses that restriction, and AD-0049, Decision 7, decides another layout.
 - **Keep `init`.** Rejected: it needs the binary and a step in each repository,
   it makes plugin rules into files of the repository, and it causes #761.
 - **Keep `init` for rules with a path scope.** Rejected: no rule of

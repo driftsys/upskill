@@ -6,12 +6,6 @@ and their implementation plans in `plans/`.
 
 ## Active documents
 
-- [Codex output of `pack`](specs/2027-01-02-pack-codex-design.md) and
-  [its plan](plans/2027-01-02-pack-codex.md). Stage 4, item 1 of the
-  [roadmap](../roadmap.md#stage-4--agent-plugins-output-and-codex-adapter), epic
-  [#291](https://github.com/driftsys/upskill/issues/291). The output is
-  implemented; the trial with a hosted model is open.
-
 - [Stage 1 completion lane](plans/2026-11-29-stage1-completion-lane.md). In
   progress since 2026-11-29: the order of the stage 1 slices, the process for
   each slice, and the decisions of the current slice (#518, #494).
@@ -37,6 +31,12 @@ and their implementation plans in `plans/`.
   are in [AD-0046](../adr/0046-plugin-mvp-components.md). It replaced the hook
   item kind draft, which is in the
   [archive](../archive/README.md#hook-item-kind-draft).
+
+The Codex output of `pack` is implemented, and its design and plan are in the
+[archive](../archive/README.md#codex-output-of-pack). The trial with a hosted
+model and the smoke test on Codex are open; see the
+[roadmap](../roadmap.md#stage-4--agent-plugins-output-and-codex-adapter), epic
+[#291](https://github.com/driftsys/upskill/issues/291).
 
 The triage of 2026-11-23
 ([#536](https://github.com/driftsys/upskill/issues/536)) moved the 36 other
