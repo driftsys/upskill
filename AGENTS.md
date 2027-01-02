@@ -75,7 +75,7 @@ src/
 ├── parse/               SSOT parsing: YAML frontmatter + bundle loader/discovery
 │                        + HOOK.md body sections
 ├── generate/            SSOT → per-client rendering:
-│                        Client enum + claude/copilot/opencode + directives + dprint
+│                        Client enum + claude/copilot/opencode + codex (pack only) + directives + dprint
 │
 ├── source.rs            Source URL parsing and classification (typed errors)
 ├── fetch.rs             Git clone, shallow clone, local path resolution
@@ -89,7 +89,7 @@ src/
 ├── select.rs            Consumer-side client selection (`--claude`, `--copilot`, ...)
 ├── target.rs            Stable identities for client configuration surfaces
 ├── conflict.rs          Item conflict detection for `upskill add`
-├── pack.rs              Build Claude Code and Copilot CLI plugin output from a bundle
+├── pack.rs              Build Claude Code, Copilot CLI and Codex plugin output
 ├── catalog.rs           Marketplace files of pack --catalog
 ├── pack/hooks.rs        Hook file, context files and command-hook resources
 ├── pack/rules.rs        Always-on rules as hook texts; name and size checks
@@ -312,10 +312,11 @@ the way you would for any manual `git clone`.
     `cli_install`, `cli_interrupted`, `cli_legacy_source_labels`, `cli_lint`,
     `cli_list`, `cli_lockfile_schema`, `cli_mangen`, `cli_mcp`, `cli_misc`,
     `cli_new`, `cli_opencode_plugins`, `cli_opencode_rules`, `cli_ownership`,
-    `cli_pack`, `cli_pack_only_items`, `cli_plugin_smoke_fixture`, `cli_quiet`,
-    `cli_recommend`, `cli_recorded_path_guard`, `cli_relaxed_naming`,
-    `cli_remove`, `cli_repeatable`, `cli_requires`, `cli_resources`,
-    `cli_scope`, `cli_search`, `cli_smoke_source`, `cli_stdio_discipline`,
+    `cli_pack`, `cli_pack_codex`, `cli_pack_only_items`,
+    `cli_plugin_smoke_fixture`, `cli_quiet`, `cli_recommend`,
+    `cli_recorded_path_guard`, `cli_relaxed_naming`, `cli_remove`,
+    `cli_repeatable`, `cli_requires`, `cli_resources`, `cli_scope`,
+    `cli_search`, `cli_smoke_source`, `cli_stdio_discipline`,
     `cli_support_levels`, `cli_update`, `cli_update_bundle`, `cli_update_check`,
     `cli_update_excludes`, `cli_update_notice`, `cli_update_prompt`,
     `cli_update_rename`, `cli_update_source_overlap`,

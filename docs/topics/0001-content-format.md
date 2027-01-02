@@ -38,8 +38,8 @@ This document uses **Claude Code**, **GitHub Copilot**, **Codex** and
 **opencode** in prose. The lowercase source family identifiers `claude`,
 `copilot`, `codex` and `opencode` appear in `audience` lists (§3.1) and
 conditional content directives (§6). Historical passthrough blocks (§3.5) use
-`claude`, `copilot` and `opencode`. `codex` selects no generation client:
-upskill generates no output for Codex.
+`claude`, `copilot` and `opencode`. For `codex`, only `upskill pack --codex`
+generates output; `add` and `update` write nothing for Codex.
 
 ---
 
@@ -997,7 +997,8 @@ per server and `extensionToLanguage` for the extensions map. It writes
 `lsp.json` at the Copilot CLI plugin root, with the servers below `lspServers`
 and `fileExtensions` for the same map. Both formats also contain `command`,
 `args` and `env`; empty `args` and `env` are omitted. JSON is pretty-printed
-with one trailing newline. An output without LSP servers has no LSP file.
+with one trailing newline. An output without LSP servers has no LSP file. The
+Codex output never has one; `pack` names the servers in a warning.
 
 Equal declarations of one server name in the bundle closure produce one entry.
 If their `command`, `args`, `env` or `extensions` differ, `pack` fails with exit
@@ -1164,15 +1165,16 @@ Each event value is empty or a map with these settings:
 | `run`     | string        | One file name in the item directory. |
 | `timeout` | integer       | Seconds; allowed only with `run`.    |
 
-A matcher string applies to both clients. A matcher map accepts only `claude`
-and `copilot`, and MUST contain at least one of them. A client without a key
-gets no hook for that event. A context hook (an event without `run`) cannot have
-a `matcher` on `prompt-submit` or `stop`: Claude Code ignores a matcher on these
-events, so the texts of several hooks would have no defined order. A command
-hook on these events may have a matcher.
+A matcher string applies to every client. A matcher map accepts only `claude`,
+`copilot` and `codex`, and MUST contain at least one of them. A client without a
+key gets no hook for that event, and `pack` prints no warning about it. A
+context hook (an event without `run`) cannot have a `matcher` on `prompt-submit`
+or `stop`: Claude Code ignores a matcher on these events, so the texts of
+several hooks would have no defined order. A command hook on these events may
+have a matcher.
 
-The ten portable events map to these client event names. An unknown event is an
-error.
+The ten portable events map to these client event names. Codex uses the names of
+Claude Code. An unknown event is an error.
 
 | Portable             | Claude Code         | Copilot CLI           |
 | -------------------- | ------------------- | --------------------- |
@@ -1210,11 +1212,11 @@ whole body is balanced.
 Only `upskill pack` renders hook items. For context hooks, it merges
 client-processed text for each event and distinct matcher in closure order into
 ASCII-only static JSON files. A `session-start` context hook without a matcher
-gets `startup|clear|compact` in Claude Code and no matcher in Copilot CLI. The
-generated entries print the files without calling `upskill`. For command hooks,
-`pack` copies the item resources with their modes to `hooks/<name>/`, excluding
-entry files and `ignore` matches, and writes entries that set `UPSKILL_CLIENT`
-and run the script. See
+gets `startup|clear|compact` in Claude Code, `^(startup|clear|compact)$` in
+Codex and no matcher in Copilot CLI. The generated entries print the files
+without calling `upskill`. For command hooks, `pack` copies the item resources
+with their modes to `hooks/<name>/`, excluding entry files and `ignore` matches,
+and writes entries that set `UPSKILL_CLIENT` and run the script. See
 [the pack specification](https://github.com/driftsys/upskill/blob/main/docs/specification/specification.md#28-pack)
 for output paths, JSON formats, commands, entry order and known limits.
 

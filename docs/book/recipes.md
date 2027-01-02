@@ -313,3 +313,27 @@ duplicate skills from an existing `add` install and check that Copilot does not
 also load the Claude directory. See
 [pack](commands.md#upskill-pack-bundle---out-dir) for the output layout and
 limits.
+
+### Add a Codex plugin (experimental)
+
+Name every client that you want, because `--codex` alone writes only the Codex
+output:
+
+```bash
+upskill pack --all --force --out packed --catalog . \
+  --claude --copilot --codex
+```
+
+The first run with `--codex` creates `.agents/plugins/marketplace.json`, so it
+also needs `--catalog-name` and `--catalog-owner`. Tell your users these points:
+
+- They must trust the hooks of the plugin in Codex. Before that, the rules are
+  absent, and `codex exec` prints no message about it.
+- A plugin update probably needs a new trust.
+- The plugin holds no agents, no LSP servers and no rules with a path scope.
+
+Read the warnings of `pack`: they name the agents, LSP servers and rules with a
+path scope that are left out, and each MCP server that Codex ignores or does not
+fully use. A hook whose matcher map has no key `codex`, and the list of
+third-party plugins, are left out without a warning. See
+[Codex output](commands.md#codex-output-experimental).

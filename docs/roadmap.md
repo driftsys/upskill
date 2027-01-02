@@ -27,8 +27,9 @@ taken after the
 
 The Codex adapter also needs changes to `add` and `update` (AD-0049).
 
-Claude Code and Copilot CLI are supported; OpenCode is experimental; Codex is
-the next client. **`driftsys/metapowers` is the marketplace repository.**
+Claude Code and Copilot CLI are supported; OpenCode is experimental; Codex has
+only an experimental plugin output of `pack`. **`driftsys/metapowers` is the
+marketplace repository.**
 
 Plugin packaging and runtime loading are separate decisions: a plugin can
 distribute or update content that the client loads through native conventions.
@@ -50,12 +51,13 @@ client receives a support level instead of passing release gates.
 | 1     | Stabilize the shipped features: review debt and old working documents. | Complete; K2 debt remains | #283, #291 |
 | 2     | Plugin distribution: hooks, MCP and LSP servers, catalog, rules.       | Released                  | #291       |
 | 3     | Refactor where the Codex adapter needs it.                             | Part of stage 4           | #291       |
-| 4     | Agent Plugins output and Codex adapter.                                | Next                      | #291       |
+| 4     | Agent Plugins output and Codex adapter.                                | In progress               | #291       |
 | 5     | Extra capabilities: tools, permissions, hooks outside a plugin, MCP.   | Not started               | #291       |
 
 The next work, in this order:
 
-1. **The Agent Plugins output of `pack`, for Codex** (stage 4).
+1. **A trial with a model of the Codex output of `pack`** (stage 4). The output
+   is implemented as experimental.
 2. **A trial of the same output on Copilot CLI** (stage 4).
 3. **The rest of the Codex adapter** (stage 4).
 
@@ -228,8 +230,7 @@ The hosted-marketplace smoke test of the rule hooks passed on 2027-01-01 in
 Claude Code 2.1.358 and Copilot CLI 1.0.129
 ([technote T6](https://github.com/driftsys/upskill/blob/main/docs/technotes/t6-plugin-rules-smoke.md)),
 so plugin rules are no longer experimental in these clients (AD-0050, Decision
-15). The Codex part of that test is work of stage 4, because it needs the Codex
-output of `pack`.
+15). The Codex part of that test is work of stage 4.
 
 ## Stage 3 — Refactor where the Codex adapter needs it
 
@@ -260,6 +261,8 @@ read it and keeps its own output.
    ([AD-0049](https://github.com/driftsys/upskill/blob/main/docs/adr/0049-codex-project-rules-reader.md),
    Decision 7) and the rule hooks of
    [AD-0050](https://github.com/driftsys/upskill/blob/main/docs/adr/0050-plugin-rules-through-hooks.md).
+   `pack --codex` writes it, as experimental. Codex lists its parts; a trial
+   with a model and the smoke test are open.
 2. **Trial on Copilot CLI.** The same output replaces the present Copilot CLI
    output if skills, agents, hooks, MCP servers and LSP servers still work
    there. Agents, LSP servers and hooks are the main risks: the format does not

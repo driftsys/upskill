@@ -14,8 +14,9 @@ Epic: [#291](https://github.com/driftsys/upskill/issues/291). Related:
 [#761](https://github.com/driftsys/upskill/issues/761).
 
 [#765](https://github.com/driftsys/upskill/issues/765) implements this record
-for the Claude Code and Copilot CLI outputs of `pack`. Three parts wait: the
-Codex output of `pack` (Decision 4 for Codex), the reader of AD-0049
+for the Claude Code and Copilot CLI outputs of `pack`. The experimental output
+of `pack --codex` implements Decisions 2 to 9 for Codex; see
+[Codex output](#codex-output-2027-01-02). Two parts wait: the reader of AD-0049
 (Decision 13) and the smoke test on Codex (Decision 15). The section
 [Changes at implementation](#changes-at-implementation-765) lists what the
 implementation changed in the text of the decisions.
@@ -299,6 +300,25 @@ The names of the markers show that the hook input of Copilot CLI holds a session
 identifier, the source `new` at the start of a session, and an agent identifier
 at the start of a subagent.
 
+## Codex output (2027-01-02)
+
+`pack --codex` writes one hook command for each rule and event, in the JSON form
+of Claude Code, with `PLUGIN_ROOT` and the client name `codex`. These points are
+specific to Codex:
+
+- Each rule hook has `additionalContextLimit: 5000`, in tokens, because the
+  documented default of about 2,500 tokens can be below a rule of 10,000 bytes.
+  The 10,000-byte limit of a rule stays.
+- The script does not look for project files (Decision 6).
+- The matcher map of AD-0046, Decision 7, also accepts the key `codex`, and
+  `UPSKILL_CLIENT` can be `codex`.
+- The warning about a rule with a path scope does not name `upskill add`,
+  because `add` has no Codex client.
+
+Codex CLI 0.179.0 listed the hooks of the packed output with these values, as
+untrusted. No hook ran
+([checks](0049-codex-project-rules-reader.md#checks-of-the-plugin-layout-2027-01-02)).
+
 ## Consequences
 
 - A developer who installs a plugin gets its always-on rules in every
@@ -347,9 +367,10 @@ at the start of a subagent.
 
 ## Not verified
 
-- The script on Codex. On Claude Code and on Copilot CLI, the implemented script
-  ran at the start of a session and of a subagent, and after a clear (see the
-  two trials and [technote T6](../technotes/t6-plugin-rules-smoke.md)).
+- The script on Codex: Codex listed its hooks, and none has run. On Claude Code
+  and on Copilot CLI, the implemented script ran at the start of a session and
+  of a subagent, and after a clear (see the two trials and
+  [technote T6](../technotes/t6-plugin-rules-smoke.md)).
 - A Claude Code model session with the plugins in the installed state. In T6 the
   model sessions loaded the installed directories with `--plugin-dir`, and the
   installed state was checked by the hook output, at the start of a session and
@@ -365,7 +386,8 @@ at the start of a subagent.
 - Whether the limit of Claude Code counts the text or the whole output when the
   output is JSON, and whether it holds at the start of a subagent. The size
   trial measured plain text.
-- A size limit of hook text in Copilot CLI and Codex.
+- A size limit of hook text in Copilot CLI. In Codex, the documented limit and
+  the value 5,000 of `additionalContextLimit` are not measured.
 - Whether a subagent of Copilot CLI receives the instruction files of the
   project. Decision 6 therefore does not apply there at the start of a subagent.
 - The project directory when the client starts in a subdirectory of the

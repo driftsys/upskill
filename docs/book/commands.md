@@ -4,20 +4,20 @@
 inside a project that consumes AI-assistance content) and **author** (run inside
 a source-registry repo).
 
-| Command      | Role     | Purpose                                                     |
-| ------------ | -------- | ----------------------------------------------------------- |
-| `add`        | Consumer | Install content from any source.                            |
-| `remove`     | Consumer | Remove installed content.                                   |
-| `remove-mcp` | Consumer | Unregister an MCP server configured by a bundle.            |
-| `update`     | Consumer | Pull latest, regenerate changed items.                      |
-| `list`       | Consumer | Show installed content from the lock file.                  |
-| `doctor`     | Consumer | Verify installation consistency.                            |
-| `search`     | Consumer | Look up skills via the public registry.                     |
-| `index`      | Consumer | Build or manage the local registry index cache.             |
-| `new`        | Author   | Scaffold a rule, skill, agent, or hook.                     |
-| `lint`       | Author   | Validate SSOT files against the format spec.                |
-| `pack`       | Author   | Build Claude Code and Copilot CLI plugin directories.       |
-| `fmt`        | Author   | Canonicalise YAML frontmatter and format the markdown body. |
+| Command      | Role     | Purpose                                                      |
+| ------------ | -------- | ------------------------------------------------------------ |
+| `add`        | Consumer | Install content from any source.                             |
+| `remove`     | Consumer | Remove installed content.                                    |
+| `remove-mcp` | Consumer | Unregister an MCP server configured by a bundle.             |
+| `update`     | Consumer | Pull latest, regenerate changed items.                       |
+| `list`       | Consumer | Show installed content from the lock file.                   |
+| `doctor`     | Consumer | Verify installation consistency.                             |
+| `search`     | Consumer | Look up skills via the public registry.                      |
+| `index`      | Consumer | Build or manage the local registry index cache.              |
+| `new`        | Author   | Scaffold a rule, skill, agent, or hook.                      |
+| `lint`       | Author   | Validate SSOT files against the format spec.                 |
+| `pack`       | Author   | Build Claude Code, Copilot CLI and Codex plugin directories. |
+| `fmt`        | Author   | Canonicalise YAML frontmatter and format the markdown body.  |
 
 ## Global flags
 
@@ -1811,9 +1811,11 @@ Build plugin directories from one or more named bundles of the current source
 registry, or with `--all` from every bundle of it. Bundles are built in name
 order, and a repeated name is built once. Each entry bundle is resolved in the
 current directory; a `requires` entry with a `source` is fetched from that
-source. `--out` is required. With no client flag, both outputs are written for
-each bundle; `--claude` or `--copilot` selects one client, and both flags select
-both. `--quiet` suppresses the result lines.
+source. `--out` is required. With no client flag, the Claude Code and Copilot
+CLI outputs are written for each bundle. `--claude`, `--copilot` and `--codex`
+select clients and can be combined. The text below describes the Claude Code and
+Copilot CLI outputs; [Codex output](#codex-output-experimental) states the
+differences for Codex. `--quiet` suppresses the result lines.
 
 `--all` in a registry without bundles fails with exit code 1. `--all` together
 with a bundle name is a usage error (exit code 2). Two bundle files that declare
@@ -1981,11 +1983,11 @@ technote T4, trial 5). The paths do not depend on the working directory of the
 hook: Copilot CLI 1.0.88 runs a hook without `cwd` in the project root, but one
 local-install observation saw the plugin directory (technote T4, trial 5).
 
-A matcher string applies unchanged to both clients. A context hook on
+A matcher string applies unchanged to every client. A context hook on
 `prompt-submit` or `stop` cannot have a matcher, because Claude Code ignores a
 matcher on these events; a command hook on them may have one. A matcher map
-selects the `claude` and `copilot` values; a client without a key gets no hook
-for that event. A `session-start` context hook without a matcher gets
+selects the `claude`, `copilot` and `codex` values; a client without a key gets
+no hook for that event. A `session-start` context hook without a matcher gets
 `startup|clear|compact` in Claude Code and no matcher in Copilot CLI. Other
 context events without a matcher get no matcher in either client. Each event
 array holds the rule entries first, in rule name order, then context entries in
@@ -2163,16 +2165,93 @@ install through the client. A smoke test with a hosted git marketplace passed in
 both clients on 2026-11-28, and a separate smoke test of the rule hooks passed
 on 2027-01-01. `doctor` gains no row.
 
-Known limits: a skill with `disable-model-invocation: true` (such as
-`<bundle>-plugins`) cannot be started in Copilot CLI prompt mode (`-p`), which
-does not process slash commands (technote T4, trial 1). The user starts it in an
-interactive session. The rule hooks need `sh` on the host. Installing the same
-skills with both a plugin and `add` exposes duplicates; references by short
-skill name are not verified to resolve to `<plugin>:<skill>`. When both outputs
-are published together, check that Copilot does not also load the Claude
-directory. Codex, OpenCode, VS Code, hooks outside a plugin, third-party plugin
-packaging, and the detection of duplicates other than rules are outside this
-command's scope.
+#### Codex output (experimental)
+
+`--codex` writes `<out>/<bundle>-codex/`, a plugin in the
+[Agent Plugins 1.0.0](https://agent-plugins.org/schemas/1.0.0/plugin.schema.json)
+format. It combines with `--claude`, `--copilot`, `--all` and `--catalog`. Only
+this flag selects the output. It has no row in the support table.
+
+Codex CLI 0.179.0 installed this output from a generated catalog on 2027-01-02,
+and listed its skills, hooks and MCP servers, except the servers named below. No
+model call was made and no hook of this output has run. A trial with a model is
+open.
+
+| Content             | Codex output                                      |
+| ------------------- | ------------------------------------------------- |
+| Manifest            | `plugin.json`                                     |
+| Skills              | `skills/<name>/SKILL.md`                          |
+| User-only skills    | also `skills/<name>/agents/openai.yaml`           |
+| MCP servers         | `mcp.json`                                        |
+| Hook file           | `hooks/hooks.json`                                |
+| Rules, hook content | the paths of the Claude Code output               |
+| Marketplace file    | `<root>/.agents/plugins/marketplace.json`         |
+| Agents, LSP servers | not in the plugin; `pack` names them in a warning |
+| Scoped rules        | not in the plugin; `pack` names them in a warning |
+| Third-party plugins | no list; a bundle has no Codex plugin descriptor  |
+
+- **Trust.** Codex does not run a hook before the user trusts it, and the rules
+  arrive through hooks. Until then the rules are absent, and `codex exec` prints
+  no message about it. A plugin update probably needs a new trust; this is not
+  tested.
+- **Name.** The bundle name must have 1 to 64 characters of `a-z`, `0-9`, `.`
+  and `-`, start and end with a letter or digit, and not contain `--` or `..`.
+  Another name fails the whole run with exit code 1 and writes nothing, also
+  with `--all` or with another client flag.
+- **Manifest.** It has `$schema`, and `extensions.com.openai.hooks` when the
+  output has a hook file.
+- **User-only skills.** Codex ignores `disable-model-invocation: true`. `pack`
+  therefore writes `policy.allow_implicit_invocation: false` to
+  `agents/openai.yaml` of such a skill. A file of the author at that path is
+  kept when it holds this policy. Otherwise `pack` fails with exit code 1.
+- **Rules.** The commands are
+  `sh "${PLUGIN_ROOT}/hooks/rule.sh" codex <event> <name> <hash>`, and the JSON
+  form is the one of Claude Code. The `session-start` matcher is
+  `^(startup|clear|compact)$`, also for a context hook without a matcher. The
+  script does not look for a rule file of the project or the home directory. The
+  10,000-byte limit of a rule applies.
+- **Context limit.** Each rule hook and each context hook has
+  `additionalContextLimit: 5000`, in tokens. Codex turns longer text into a
+  preview.
+- **Hook items.** The event names are those of Claude Code. Commands use
+  `PLUGIN_ROOT` and `UPSKILL_CLIENT=codex`. A matcher map without the key
+  `codex` gives no Codex hook and no warning. Codex reduces a longer timeout of
+  a `session-end` hook to 3 seconds.
+- **MCP servers.** The types are `stdio` (a local server), `streamable-http`
+  (from `http`) and `sse`. A server that sets `PLUGIN_ROOT` or `PLUGIN_DATA` in
+  `env` fails the run with exit code 1, because the format reserves these names.
+
+`pack` prints one warning for each bundle and kind of part that is left out or
+that Codex does not fully use, also with `--quiet`. The warning about rules with
+a path scope does not name `upskill add`, which has no Codex client. With
+`--codex` alone, different LSP declarations of one name are not an error,
+because the output has no LSP file. For MCP servers, which stay in `mcp.json`,
+there are three warnings:
+
+- Codex ignores a server with the type `sse`, and a local server whose command
+  holds `/` or `\` and does not start with `./`.
+- Codex replaces `${PLUGIN_ROOT}` and `${PLUGIN_DATA}` in `args` and `env`, and
+  no other `${...}` variable there. In the command, the URL and the headers it
+  replaces none.
+- Codex does not list an `Authorization` header. It is not known whether Codex
+  sends it.
+
+See
+[AD-0049](https://github.com/driftsys/upskill/blob/main/docs/adr/0049-codex-project-rules-reader.md)
+and
+[AD-0050](https://github.com/driftsys/upskill/blob/main/docs/adr/0050-plugin-rules-through-hooks.md).
+
+#### Known limits
+
+A skill with `disable-model-invocation: true` (such as `<bundle>-plugins`)
+cannot be started in Copilot CLI prompt mode (`-p`), which does not process
+slash commands (technote T4, trial 1). The user starts it in an interactive
+session. The rule hooks need `sh` on the host. Installing the same skills with
+both a plugin and `add` exposes duplicates; references by short skill name are
+not verified to resolve to `<plugin>:<skill>`. When both outputs are published
+together, check that Copilot does not also load the Claude directory. OpenCode,
+VS Code, hooks outside a plugin, third-party plugin packaging, and the detection
+of duplicates other than rules are outside this command's scope.
 
 Command hook limits:
 
