@@ -20,6 +20,7 @@ pub fn process(body: &str, target: Client) -> Result<String> {
         Client::Claude => Audience::Claude,
         Client::Copilot => Audience::Copilot,
         Client::OpenCode => Audience::OpenCode,
+        Client::Codex => Audience::Codex,
     };
     let mut out = String::with_capacity(body.len());
     let mut state = State::Outside;
@@ -147,6 +148,12 @@ fn collapse_blank_runs(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn codex_keeps_its_blocks() {
+        let body = "<!-- @client:codex -->\ncodex\n<!-- @endclient -->\n<!-- @client:claude -->\nclaude\n<!-- @endclient -->\n<!-- @client:!codex -->\nother\n<!-- @endclient -->\n";
+        assert_eq!(process(body, Client::Codex).unwrap(), "codex\n");
+    }
 
     #[test]
     fn historical_clients_keep_exact_directive_bytes() {

@@ -17,7 +17,9 @@ pub enum LegacyClient {
 impl From<crate::generate::Client> for LegacyClient {
     fn from(client: crate::generate::Client) -> Self {
         match client {
-            crate::generate::Client::Claude => Self::Claude,
+            // Only `pack` plans Codex files. It uses the Claude layout and removes
+            // the first path component.
+            crate::generate::Client::Claude | crate::generate::Client::Codex => Self::Claude,
             crate::generate::Client::Copilot => Self::Copilot,
             crate::generate::Client::OpenCode => Self::OpenCode,
         }

@@ -1,4 +1,4 @@
-//! Build and write Claude Code and GitHub Copilot CLI plugin directories from a source bundle.
+//! Build and write Claude Code, GitHub Copilot CLI and Codex plugin directories from a source bundle.
 
 mod hooks;
 mod rules;
@@ -21,6 +21,7 @@ use crate::pipeline::plan_bundle_output;
 pub enum PackClient {
     Claude,
     Copilot,
+    Codex,
 }
 
 /// One file relative to the plugin directory.
@@ -214,6 +215,9 @@ fn mcp_json(bundles: &[Bundle]) -> Result<Option<Vec<u8>>> {
 
 /// Build the LSP configuration of a plugin, joining equal declarations.
 fn lsp_json(bundles: &[Bundle], client: PackClient) -> Result<Option<Vec<u8>>> {
+    if client == PackClient::Codex {
+        return Ok(None);
+    }
     let mut servers: BTreeMap<&str, (&str, &LspEntry)> = BTreeMap::new();
     for bundle in bundles {
         for (name, entry) in &bundle.lsps {
@@ -234,6 +238,7 @@ fn lsp_json(bundles: &[Bundle], client: PackClient) -> Result<Option<Vec<u8>>> {
     let extension_key = match client {
         PackClient::Claude => "extensionToLanguage",
         PackClient::Copilot => "fileExtensions",
+        PackClient::Codex => unreachable!(),
     };
     let servers: BTreeMap<_, _> = servers
         .into_iter()
@@ -254,6 +259,7 @@ fn lsp_json(bundles: &[Bundle], client: PackClient) -> Result<Option<Vec<u8>>> {
     let value = match client {
         PackClient::Claude => serde_json::json!(servers),
         PackClient::Copilot => serde_json::json!({ "lspServers": servers }),
+        PackClient::Codex => unreachable!(),
     };
     let mut bytes = serde_json::to_vec_pretty(&value)?;
     bytes.push(b'\n');
@@ -280,6 +286,7 @@ fn third_party_plugins(bundles: &[Bundle], client: PackClient) -> BTreeMap<&str,
                         plugins.insert(name.as_str(), url);
                     }
                 }
+                PackClient::Codex => {}
                 PackClient::Copilot => {
                     if let Some(descriptor) = &entry.copilot {
                         let url = match descriptor {
@@ -313,12 +320,13 @@ fn plugins_body(bundle: &str, plugins: &BTreeMap<&str, Option<&str>>) -> String 
     text
 }
 
-/// Build a Claude Code or GitHub Copilot CLI plugin directory.
+/// Build a Claude Code, GitHub Copilot CLI or Codex plugin directory.
 /// The caller validates the bundle name first.
 pub fn build(registry_root: &Path, bundle: &str, client: PackClient) -> Result<PluginDir> {
     let (generator, suffix, manifest_path) = match client {
         PackClient::Claude => (Client::Claude, "claude", CLAUDE_MANIFEST),
         PackClient::Copilot => (Client::Copilot, "copilot", COPILOT_MANIFEST),
+        PackClient::Codex => (Client::Codex, "codex", COPILOT_MANIFEST),
     };
     let output = plan_bundle_output(registry_root, bundle, generator)?;
     hooks::check_hook_names(&output.bundles)?;
@@ -330,18 +338,14 @@ pub fn build(registry_root: &Path, bundle: &str, client: PackClient) -> Result<P
     let mut files: Vec<PackFile> = output
         .files
         .into_iter()
+        .filter(|file| client != PackClient::Codex || file.kind != crate::pipeline::ItemKind::Agent)
         .map(|file| PackFile {
             rel: file.rel,
             bytes: file.bytes,
             mode: file.mode,
         })
         .collect();
-    files.push(PackFile {
-        rel: manifest_path.into(),
-        bytes: manifest(entry)?,
-        mode: None,
-    });
-    if let Some(bytes) = mcp_json(&output.bundles)? {
+    if let Some(bytes) = mcp_json(&output.bundles)?.filter(|_| client != PackClient::Codex) {
         files.push(PackFile {
             rel: ".mcp.json".into(),
             bytes,
@@ -353,6 +357,7 @@ pub fn build(registry_root: &Path, bundle: &str, client: PackClient) -> Result<P
             rel: match client {
                 PackClient::Claude => ".lsp.json".into(),
                 PackClient::Copilot => "lsp.json".into(),
+                PackClient::Codex => unreachable!(),
             },
             bytes,
             mode: None,
@@ -361,6 +366,27 @@ pub fn build(registry_root: &Path, bundle: &str, client: PackClient) -> Result<P
     let rules = rules::read_pack_rules(&output.rules, client)?;
     files.extend(rules::rule_files(&rules.rendered, client)?);
     files.extend(hooks::hook_files(&hooks, &rules.rendered, client)?);
+    let bytes = if client == PackClient::Codex {
+        let mut value: serde_json::Value = serde_json::from_slice(&manifest(entry)?)?;
+        value["$schema"] = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json".into();
+        if files
+            .iter()
+            .any(|file| file.rel == Path::new("hooks/hooks.json"))
+        {
+            value["extensions"] =
+                serde_json::json!({"com.openai": {"hooks": "./hooks/hooks.json"}});
+        }
+        let mut bytes = serde_json::to_vec_pretty(&value)?;
+        bytes.push(b'\n');
+        bytes
+    } else {
+        manifest(entry)?
+    };
+    files.push(PackFile {
+        rel: manifest_path.into(),
+        bytes,
+        mode: None,
+    });
     // The list alone is no content: a bundle that only declares third-party
     // plugins still has nothing to pack (#658).
     let plugins = third_party_plugins(&output.bundles, client);

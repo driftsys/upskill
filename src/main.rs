@@ -3343,11 +3343,15 @@ fn run_pack(args: &PackArgs) -> i32 {
     let result = (|| -> anyhow::Result<()> {
         let root = std::env::current_dir()?;
         let mut clients = Vec::new();
-        if args.claude || !args.copilot {
+        let default_clients = !args.claude && !args.copilot && !args.codex;
+        if args.claude || default_clients {
             clients.push(PackClient::Claude);
         }
-        if args.copilot || !args.claude {
+        if args.copilot || default_clients {
             clients.push(PackClient::Copilot);
+        }
+        if args.codex {
+            clients.push(PackClient::Codex);
         }
         let catalog = args
             .catalog
@@ -3377,6 +3381,7 @@ fn run_pack(args: &PackArgs) -> i32 {
             let client_name = |client: PackClient| match client {
                 PackClient::Claude => "Claude Code",
                 PackClient::Copilot => "Copilot CLI",
+                PackClient::Codex => "Codex",
             };
             for (client, directory) in &built {
                 let scoped = &directory.scoped_rules;
@@ -3388,8 +3393,13 @@ fn run_pack(args: &PackArgs) -> i32 {
                 } else {
                     ("rules with a path scope are", "them")
                 };
+                let advice = if *client == PackClient::Codex {
+                    String::new()
+                } else {
+                    format!("; install {pronoun} with `upskill add`")
+                };
                 eprintln!(
-                    "{} bundle `{}` for {}: {} {subject} not in the plugin ({}); install {pronoun} with `upskill add`",
+                    "{} bundle `{}` for {}: {} {subject} not in the plugin ({}){advice}",
                     style::warn("warning:"),
                     bundle.name,
                     client_name(*client),

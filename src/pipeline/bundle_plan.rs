@@ -86,7 +86,7 @@ pub fn read_hook(root: &Path, name: &str) -> Result<HookSource> {
 /// One rule that generates output for the client.
 pub struct BundleRule {
     pub name: String,
-    /// The rule file that `add` writes for the client, with frontmatter.
+    /// The generated rule file for the client, with frontmatter.
     pub rendered: String,
     /// Files beside the rule, relative to its resource directory.
     pub resources: Vec<ItemResource>,
@@ -126,12 +126,12 @@ pub fn plan_bundle_output(
         &[bundle.to_string()],
         &[],
     )?;
-    let selected = match client {
-        Client::Claude => SelectedClient::Claude,
-        Client::Copilot => SelectedClient::Copilot,
-        Client::OpenCode => SelectedClient::OpenCode,
+    let selection = match client {
+        Client::Claude => ClientSelection::restrict(&[SelectedClient::Claude]),
+        Client::Copilot => ClientSelection::restrict(&[SelectedClient::Copilot]),
+        Client::OpenCode => ClientSelection::restrict(&[SelectedClient::OpenCode]),
+        Client::Codex => ClientSelection::codex_plugin(),
     };
-    let selection = ClientSelection::restrict(&[selected]);
     let mut files = Vec::new();
     let mut rules = Vec::new();
     let mut planned = Vec::new();

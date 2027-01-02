@@ -165,12 +165,12 @@ pub fn check_hook(hook: &Hook, body: &str, dir: &Path) -> Vec<HookProblem> {
             );
         }
         if let Some(Matcher::PerClient(matcher)) = &settings.matcher {
-            if matcher.claude.is_none() && matcher.copilot.is_none() {
+            if matcher.claude.is_none() && matcher.copilot.is_none() && matcher.codex.is_none() {
                 push(
                     "hook-event",
                     None,
                     format!(
-                        "event `{key}` has a `matcher` map with neither `claude` nor `copilot`"
+                        "event `{key}` has a `matcher` map with none of `claude`, `copilot` and `codex`"
                     ),
                 );
             }
@@ -476,7 +476,7 @@ mod tests {
                 "Text.",
                 "hook-event",
                 None,
-                "event `session-start` has a `matcher` map with neither `claude` nor `copilot`",
+                "event `session-start` has a `matcher` map with none of `claude`, `copilot` and `codex`",
             ),
             (
                 "{ prompt-submit: { matcher: edit } }",
@@ -594,6 +594,17 @@ mod tests {
             assert_eq!(problems[0].rule_id, "hook-run");
             assert_eq!(problems[0].message, message);
         }
+    }
+
+    #[test]
+    fn check_hook_accepts_a_codex_only_matcher() {
+        let tmp = tempfile::tempdir().unwrap();
+        write_script(&tmp.path().join("check.sh"));
+        let hook: Hook = serde_yaml_ng::from_str(
+            "name: guard\ndescription: d\nevents: { post-tool: { matcher: { codex: Bash }, run: check.sh } }\n",
+        )
+        .unwrap();
+        assert!(check_hook(&hook, "", tmp.path()).is_empty());
     }
 
     #[test]

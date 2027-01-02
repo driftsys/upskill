@@ -7,6 +7,7 @@ use anyhow::{Context, Result};
 use serde_yaml_ng::{Mapping, Value};
 
 pub mod claude;
+pub mod codex;
 pub mod copilot;
 pub mod directives;
 pub mod format;
@@ -19,10 +20,11 @@ pub enum Client {
     Claude,
     Copilot,
     OpenCode,
+    Codex,
 }
 
 impl Client {
-    /// Every client, in declaration order. Single source of truth for code
+    /// Every install client, in declaration order. Single source of truth for code
     /// that must enumerate clients (e.g. `ALL_CLIENTS`).
     pub const ALL: [Client; 3] = [Self::Claude, Self::Copilot, Self::OpenCode];
 
@@ -31,6 +33,7 @@ impl Client {
             Client::Claude => "claude",
             Client::Copilot => "copilot",
             Client::OpenCode => "opencode",
+            Client::Codex => "codex",
         }
     }
 }
@@ -58,6 +61,7 @@ pub fn render_skill(skill: &Skill, name: &str, body: &str, client: Client) -> Re
         Client::Claude => claude::skill_frontmatter(skill, name)?,
         Client::Copilot => copilot::skill_frontmatter(skill, name)?,
         Client::OpenCode => opencode::skill_frontmatter(skill, name)?,
+        Client::Codex => codex::skill_frontmatter(skill, name)?,
     };
     let combined = assemble(&frontmatter, &processed_body);
     format::format_markdown(&combined)
@@ -72,12 +76,14 @@ pub fn render_skill(skill: &Skill, name: &str, body: &str, client: Client) -> Re
 ///   path-scoping per spec §3.2). The renderer still produces a string
 ///   for API symmetry; the install layer (Phase 3) decides whether to
 ///   write it or just register the SSOT path in `opencode.json`.
+/// - Codex: `paths:` array for pack to identify scoped rules.
 pub fn render_rule(rule: &Rule, name: &str, body: &str, client: Client) -> Result<String> {
     let processed_body = directives::process(body, client)?;
     let frontmatter = match client {
         Client::Claude => claude::rule_frontmatter(rule, name)?,
         Client::Copilot => copilot::rule_frontmatter(rule, name)?,
         Client::OpenCode => opencode::rule_frontmatter(rule, name)?,
+        Client::Codex => codex::rule_frontmatter(rule, name)?,
     };
     let combined = assemble(&frontmatter, &processed_body);
     format::format_markdown(&combined)
@@ -95,10 +101,11 @@ pub fn render_rule(rule: &Rule, name: &str, body: &str, client: Client) -> Resul
 /// - opencode: `name`, `description`, `mode` (defaults to `subagent`),
 ///   `model`, `permission` map. `preload-skills` rendered as a prose
 ///   `## Skills` section in the body.
+/// - Codex: `name` and `description` for planning plugin content.
 pub fn render_agent(agent: &Agent, name: &str, body: &str, client: Client) -> Result<String> {
     let processed_body = directives::process(body, client)?;
     let processed_body = match client {
-        Client::Claude => processed_body,
+        Client::Claude | Client::Codex => processed_body,
         Client::Copilot | Client::OpenCode => {
             append_preload_skills_section(&processed_body, &agent.preload_skills)
         }
@@ -107,6 +114,7 @@ pub fn render_agent(agent: &Agent, name: &str, body: &str, client: Client) -> Re
         Client::Claude => claude::agent_frontmatter(agent, name)?,
         Client::Copilot => copilot::agent_frontmatter(agent, name)?,
         Client::OpenCode => opencode::agent_frontmatter(agent, name)?,
+        Client::Codex => codex::agent_frontmatter(agent, name)?,
     };
     let combined = assemble(&frontmatter, &processed_body);
     format::format_markdown(&combined)
@@ -183,6 +191,12 @@ mod tests {
     use crate::model::Agent;
     use crate::model::common::SchemaVersion;
     use std::collections::BTreeMap;
+
+    #[test]
+    fn codex_is_a_generator_client_only_for_pack() {
+        assert!(!Client::ALL.contains(&Client::Codex));
+        assert!("codex".parse::<Client>().is_err());
+    }
 
     #[test]
     fn render_rule_uses_passed_name_not_frontmatter() {

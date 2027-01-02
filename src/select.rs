@@ -1,7 +1,7 @@
 //! Consumer-side client selection (ADR-0012, issue #238).
 //!
 //! A consumer restricts which clients an install targets. The selection
-//! surface is the **union** of the generation clients
+//! surface is the **union** of the install generation clients
 //! ([`Client`]: claude/copilot/opencode) and the
 //! MCP-only target VS Code — the four `SelectedClient`s a consumer names with
 //! `--claude` / `--copilot` / `--vscode` / `--opencode`. Each maps onto the
@@ -99,10 +99,12 @@ impl TryFrom<String> for SelectedClient {
 /// A consumer's selected clients and whether the built-in default supplied
 /// them. Keep the origin because `update` treats an explicit selection of
 /// every current client differently from an unspecified selection.
+/// `codex_plugin` is not a consumer choice: only `pack` sets it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClientSelection {
     clients: BTreeSet<SelectedClient>,
     implicit_default: bool,
+    codex_plugin: bool,
 }
 
 impl Default for ClientSelection {
@@ -128,6 +130,7 @@ impl ClientSelection {
         Self {
             clients: Self::DEFAULT_CLIENTS.into_iter().collect(),
             implicit_default: true,
+            codex_plugin: false,
         }
     }
 
@@ -140,8 +143,27 @@ impl ClientSelection {
             Self {
                 clients: clients.iter().copied().collect(),
                 implicit_default: false,
+                codex_plugin: false,
             }
         }
+    }
+
+    /// Select only the generator used for Codex plugins.
+    pub fn codex_plugin() -> Self {
+        Self {
+            clients: BTreeSet::new(),
+            implicit_default: false,
+            codex_plugin: true,
+        }
+    }
+
+    /// Targeted generation clients in install order, followed by Codex.
+    pub fn generation_clients(&self) -> Vec<Client> {
+        Client::ALL
+            .into_iter()
+            .chain([Client::Codex])
+            .filter(|&client| self.targets_generation(client))
+            .collect()
     }
 
     /// True when selection was implicit rather than explicitly requested.
@@ -153,7 +175,8 @@ impl ClientSelection {
     /// target [`Client::Copilot`], so the shared `.github/**` tree renders
     /// once regardless of which (or both) are selected.
     pub fn targets_generation(&self, c: Client) -> bool {
-        self.clients.iter().any(|s| s.generation() == c)
+        (self.codex_plugin && c == Client::Codex)
+            || self.clients.iter().any(|s| s.generation() == c)
     }
 
     /// True when MCP target `t` is configured by this selection.
@@ -198,6 +221,15 @@ impl ClientSelection {
 mod tests {
     use super::*;
     use crate::target::TargetSurface;
+
+    #[test]
+    fn only_the_codex_plugin_selection_targets_codex() {
+        assert_eq!(
+            ClientSelection::codex_plugin().generation_clients(),
+            [Client::Codex]
+        );
+        assert_eq!(ClientSelection::all().generation_clients(), Client::ALL);
+    }
 
     #[test]
     fn from_str_round_trips_all_names() {

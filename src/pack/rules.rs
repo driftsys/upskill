@@ -85,7 +85,7 @@ fn resource_note(name: &str) -> String {
 
 fn has_path_scope(fields: &Value, client: PackClient) -> bool {
     match client {
-        PackClient::Claude => fields.get("paths").is_some(),
+        PackClient::Claude | PackClient::Codex => fields.get("paths").is_some(),
         PackClient::Copilot => fields
             .get("applyTo")
             .is_some_and(|value| value.as_str() != Some("**")),
@@ -183,6 +183,19 @@ mod tests {
                 assert_eq!(rules.scoped.len(), usize::from(scoped), "{fields}");
                 assert_eq!(rules.rendered.len(), usize::from(!scoped), "{fields}");
             }
+        }
+    }
+
+    #[test]
+    fn a_codex_rule_is_scoped_by_paths() {
+        for (fields, scoped) in [
+            ("", false),
+            ("applyTo: src/**\n", false),
+            ("paths: [src/**]\n", true),
+        ] {
+            let rules = read(rule(fields, "Text."), PackClient::Codex).unwrap();
+            assert_eq!(rules.scoped.len(), usize::from(scoped), "{fields}");
+            assert_eq!(rules.rendered.len(), usize::from(!scoped), "{fields}");
         }
     }
 

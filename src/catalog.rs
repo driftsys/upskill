@@ -17,6 +17,7 @@ pub fn marketplace_path(client: PackClient) -> &'static str {
     match client {
         PackClient::Claude => ".claude-plugin/marketplace.json",
         PackClient::Copilot => ".github/plugin/marketplace.json",
+        PackClient::Codex => ".agents/plugins/marketplace.json",
     }
 }
 
@@ -116,7 +117,7 @@ impl Catalog {
             .map(|component| component.as_os_str().to_string_lossy().into_owned())
             .collect();
         let mut files = Vec::new();
-        for client in [PackClient::Claude, PackClient::Copilot] {
+        for client in [PackClient::Claude, PackClient::Copilot, PackClient::Codex] {
             if !clients.contains(&client) {
                 continue;
             }
