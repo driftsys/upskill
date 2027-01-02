@@ -202,12 +202,16 @@ fn the_rule_command_prints_the_rule_also_when_the_project_holds_it() {
     let f = Fixture::new();
     f.codex("demo").assert().success();
     for dir in [f.home.clone(), f.home.join("project")] {
-        fs::create_dir_all(dir.join(".claude/rules")).unwrap();
-        fs::write(
-            dir.join(".claude/rules/naming.md"),
-            "Follow the naming instructions.",
-        )
-        .unwrap();
+        for file in [
+            ".claude/rules/naming.md",
+            ".github/instructions/naming.instructions.md",
+            ".copilot/instructions/naming.instructions.md",
+            ".agents/rules/naming/RULE.md",
+        ] {
+            let path = dir.join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, "Follow the naming instructions.").unwrap();
+        }
     }
     let hooks = f.json("demo-codex/hooks/hooks.json");
     let plugin = f.out.join("demo-codex");
@@ -590,7 +594,12 @@ fn a_bundle_with_only_agents_has_nothing_to_pack_for_codex() {
 #[test]
 fn third_party_plugins_give_no_skill_for_codex() {
     let f = Fixture::new();
-    f.codex("demo").assert().success();
+    let result = f.codex("demo").assert().success();
+    let stderr = String::from_utf8_lossy(&result.get_output().stderr);
+    assert!(
+        stderr.contains("bundle `demo` for Codex") && !stderr.contains("plugins"),
+        "{stderr}"
+    );
     assert!(!f.out.join("demo-codex/skills/demo-plugins").exists());
 }
 
@@ -654,7 +663,7 @@ fn codex_refuses_a_catalog_name_that_codex_does_not_accept() {
     f.out = f._tmp.path().join("plugins");
     let root = f._tmp.path().to_path_buf();
     let path = root.join(".agents/plugins/marketplace.json");
-    for name in ["my.market", "a b"] {
+    for name in ["my.market", "a b", "march\u{e9}"] {
         for flags in [&["--codex"][..], &["--claude", "--codex"][..]] {
             f.pack(&["demo"])
                 .args(flags)
@@ -692,12 +701,26 @@ fn codex_refuses_a_catalog_name_that_codex_does_not_accept() {
         .arg(&root)
         .assert()
         .success();
-    f.pack(&["demo", "--claude"])
+    // The rule applies only to the Codex file, also in a run for every client.
+    f.pack(&["demo", "--claude", "--copilot"])
         .arg("--catalog")
         .arg(&root)
         .args(["--catalog-name", "my.market", "--catalog-owner", "o"])
         .assert()
         .success();
+    f.pack(&["demo", "--claude", "--copilot", "--codex", "--force"])
+        .arg("--catalog")
+        .arg(&root)
+        .assert()
+        .success();
+    for other in [
+        ".claude-plugin/marketplace.json",
+        ".github/plugin/marketplace.json",
+    ] {
+        let value: serde_json::Value =
+            serde_json::from_slice(&fs::read(root.join(other)).unwrap()).unwrap();
+        assert_eq!(value["name"], "my.market");
+    }
 }
 
 #[test]
@@ -789,6 +812,9 @@ fn rule_and_skill_resources_are_copied_with_their_modes() {
         {
             use std::os::unix::fs::PermissionsExt;
             fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+            let plain = path.with_file_name("notes.txt");
+            fs::write(&plain, "Notes.\n").unwrap();
+            fs::set_permissions(&plain, fs::Permissions::from_mode(0o644)).unwrap();
         }
     }
     f.bundle("b", "items: { rules: [r], skills: [s] }");
@@ -799,12 +825,9 @@ fn rule_and_skill_resources_are_copied_with_their_modes() {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            assert_ne!(
-                fs::metadata(&path).unwrap().permissions().mode() & 0o111,
-                0,
-                "{}",
-                path.display()
-            );
+            let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o111;
+            assert_ne!(mode(&path), 0, "{}", path.display());
+            assert_eq!(mode(&path.with_file_name("notes.txt")), 0);
         }
     }
     let text = f.json("b-codex/rules/r.session-start.json");

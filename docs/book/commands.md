@@ -2206,8 +2206,9 @@ test are open.
   already refuses a name of the command line.
 - **Catalog name.** The `name` of the marketplace file must be nonempty and hold
   only ASCII letters, digits, `_` and `-`, because Codex refuses another name.
-  This applies to `--catalog-name` and to an existing file. Another name fails
-  the whole run with exit code 1 and writes nothing.
+  `pack` checks `--catalog-name` when it creates the file, and the name in the
+  file when it exists. Another name fails the whole run with exit code 1 and
+  writes nothing. An empty `--catalog-name` is a usage error (exit code 2).
 - **Manifest.** It has `$schema`, and `extensions.com.openai.hooks` when the
   output has a hook file.
 - **User-only skills.** Codex ignores `disable-model-invocation: true`. `pack`
@@ -2234,13 +2235,13 @@ test are open.
   `env` fails the run with exit code 1, because the format reserves these names.
 
 `pack` prints one warning for each bundle and each of these kinds, also with
-`--quiet`: agents, LSP servers, rules with a path scope, and MCP servers that
-Codex does not fully use. It prints none for third-party plugins, and none for a
-hook whose matcher map has no key `codex`. The warning about rules with a path
-scope does not name `upskill add`, which has no Codex client. With `--codex`
-alone, different LSP declarations of one name are not an error, because the
-output has no LSP file. For MCP servers, which stay in `mcp.json`, there are
-three warnings:
+`--quiet`: agents, LSP servers and rules with a path scope. MCP servers that
+Codex does not fully use give up to three warnings. It prints none for
+third-party plugins, and none for a hook whose matcher map has no key `codex`.
+The warning about rules with a path scope does not name `upskill add`, which has
+no Codex client. With `--codex` alone, different LSP declarations of one name
+are not an error, because the output has no LSP file. For MCP servers, which
+stay in `mcp.json`, there are three warnings:
 
 - Codex ignores a server with the type `sse`, and a local server whose command
   holds `/` or `\` and does not start with `./`.

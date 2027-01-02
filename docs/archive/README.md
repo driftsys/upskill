@@ -1427,9 +1427,9 @@ include the
 [trial with a local stand-in for the model](../adr/0050-plugin-rules-through-hooks.md#trial-of-the-codex-output-2027-01-02),
 which ran later.
 
-Implementation commits on branch `feat/pack-codex`: `4ea52e4` and `e111e9c`
-(code), `d1152b8` and `dd0ce21` (documentation). Completion evidence: the tests
-passed on the branch. Pull request:
+Implementation commits on branch `feat/pack-codex`: `4ea52e4`, `e111e9c` and
+`cfa8350` (code), `d1152b8` and `dd0ce21` (documentation). Completion evidence:
+the tests passed on the branch. Pull request:
 [#786](https://github.com/driftsys/upskill/pull/786).
 
 Durable successors: [AD-0049](../adr/0049-codex-project-rules-reader.md),

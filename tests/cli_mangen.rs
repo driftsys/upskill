@@ -73,7 +73,10 @@ fn pack_man_page_documents_client_selection() {
     let pack = root.find_subcommand("pack").unwrap();
     let page = render(pack.clone());
     for text in [
+        "Claude Code, Copilot CLI and Codex plugin directories.",
         "Without a client flag, writes the Claude Code and Copilot CLI directories.",
+        "Codex requires",
+        "Write the Codex plugin directory (experimental)",
         "Write the Claude Code plugin directory",
         "Write the GitHub Copilot CLI plugin directory",
     ] {
