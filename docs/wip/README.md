@@ -10,7 +10,7 @@ and their implementation plans in `plans/`.
   [its plan](plans/2027-01-02-pack-codex.md). Stage 4, item 1 of the
   [roadmap](../roadmap.md#stage-4--agent-plugins-output-and-codex-adapter), epic
   [#291](https://github.com/driftsys/upskill/issues/291). The output is
-  implemented; the trial with a model is open.
+  implemented; the trial with a hosted model is open.
 
 - [Stage 1 completion lane](plans/2026-11-29-stage1-completion-lane.md). In
   progress since 2026-11-29: the order of the stage 1 slices, the process for

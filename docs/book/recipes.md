@@ -329,7 +329,7 @@ also needs `--catalog-name` and `--catalog-owner`. Tell your users these points:
 
 - They must trust the hooks of the plugin in Codex. Before that, the rules are
   absent, and `codex exec` prints no message about it.
-- A plugin update probably needs a new trust.
+- After each plugin update they must trust the hooks again.
 - The plugin holds no agents, no LSP servers and no rules with a path scope.
 
 Read the warnings of `pack`: they name the agents, LSP servers and rules with a

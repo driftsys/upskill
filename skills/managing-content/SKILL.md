@@ -457,13 +457,13 @@ install it with `upskill add`. `pack` refuses a rule whose hook output is above
 10,000 bytes: shorten the rule or divide it.
 
 `--codex` writes an experimental Codex plugin, and with `--catalog` the file
-`.agents/plugins/marketplace.json`. Only this flag selects it. No hook of this
-output has run in a trial. The user must trust the hooks in Codex; before that,
-the rules are absent and `codex exec` prints no message about it. A plugin
-update probably needs a new trust. Agents, LSP servers and rules with a path
-scope are not in the plugin. `pack` names them, and the MCP servers that Codex
-ignores or does not fully use, in warnings. In a `HOOK.md`, a matcher map
-without the key `codex` gives no Codex hook and no warning.
+`.agents/plugins/marketplace.json`. Only this flag selects it. No hosted model
+has used this output in a trial. The user must trust the hooks in Codex; before
+that, the rules are absent and `codex exec` prints no message about it. After
+each plugin update the user must trust them again. Agents, LSP servers and rules
+with a path scope are not in the plugin. `pack` names them, and the MCP servers
+that Codex ignores or does not fully use, in warnings. In a `HOOK.md`, a matcher
+map without the key `codex` gives no Codex hook and no warning.
 
 To install only the rules of a bundle in a repository, use
 `add <source> <bundle> --kind rule --project`. `add --kind` is repeatable for

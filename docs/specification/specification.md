@@ -1681,9 +1681,12 @@ format. It combines with `--claude`, `--copilot`, `--all` and `--catalog`. Only
 this flag selects the output. It has no row in the support table.
 
 Codex CLI 0.179.0 installed this output from a generated catalog on 2027-01-02,
-and listed its skills, hooks and MCP servers, except the servers named below. No
-model call was made and no hook of this output has run. A trial with a model is
-open.
+and listed its skills, hooks and MCP servers, except the servers named below. In
+a
+[trial](https://github.com/driftsys/upskill/blob/main/docs/adr/0050-plugin-rules-through-hooks.md#trial-of-the-codex-output-2027-01-02)
+with a local stand-in for the model, its rules and context hooks reached the
+request after the hooks were trusted. A trial with a hosted model and the smoke
+test are open.
 
 | Content             | Codex output                                      |
 | ------------------- | ------------------------------------------------- |
@@ -1700,8 +1703,8 @@ open.
 
 - **Trust.** Codex does not run a hook before the user trusts it, and the rules
   arrive through hooks. Until then the rules are absent, and `codex exec` prints
-  no message about it. A plugin update probably needs a new trust; this is not
-  tested.
+  no message about it. After a plugin update the user must trust the hooks
+  again, also when no rule changed.
 - **Name.** The bundle name must have 1 to 64 characters of `a-z`, `0-9`, `.`
   and `-`, start and end with a letter or digit, and not contain `--` or `..`.
   Another name fails the whole run with exit code 1 and writes nothing, also
@@ -1717,7 +1720,8 @@ open.
   form is the one of Claude Code. The `session-start` matcher is
   `^(startup|clear|compact)$`, also for a context hook without a matcher. The
   script does not look for a rule file of the project or the home directory. The
-  10,000-byte limit of a rule applies.
+  10,000-byte limit of a rule applies. A subagent that inherits the history of
+  its parent, which is the default of Codex, gets each rule two times.
 - **Context limit.** Each rule hook and each context hook has
   `additionalContextLimit: 5000`, in tokens. Codex turns longer text into a
   preview.

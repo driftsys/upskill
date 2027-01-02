@@ -222,7 +222,7 @@ On Claude Code, the model sessions loaded the installed plugin directories with
 showed. This part of the output has no row in the support table or in `doctor`.
 
 `pack --codex` writes an experimental Codex plugin. Codex CLI 0.179.0 installed
-it and listed its parts on 2027-01-02, without a model call. No hook of this
-output has run, and no smoke test exists. The rows `codex` of the table above
-are about `add`, which writes nothing for Codex. See
-[Codex output](commands.md#codex-output-experimental).
+it on 2027-01-02, and its rules reached the request in a trial with a local
+stand-in for the model. No hosted model has used it, and no smoke test exists.
+The rows `codex` of the table above are about `add`, which writes nothing for
+Codex. See [Codex output](commands.md#codex-output-experimental).

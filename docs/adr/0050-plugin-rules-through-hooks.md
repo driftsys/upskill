@@ -316,8 +316,42 @@ specific to Codex:
   because `add` has no Codex client.
 
 Codex CLI 0.179.0 listed the hooks of the packed output with these values, as
-untrusted. No hook ran
+untrusted
 ([checks](0049-codex-project-rules-reader.md#checks-of-the-plugin-layout-2027-01-02)).
+
+## Trial of the Codex output (2027-01-02)
+
+Codex CLI 0.179.0 on macOS ran with a disposable profile and a loopback
+Responses endpoint that gave fixed answers and recorded each request. No hosted
+model was called. Two plugins came from `pack --all --codex`. The first held
+three rules, a skill, a context hook and a command hook; the second held one of
+the same rules. One rule had 9 KB of text and one a resource file. The counts
+are copies of each rule in one request.
+
+| Case                                                          | Copies |
+| ------------------------------------------------------------- | -----: |
+| Hooks not trusted, `codex exec`; no message about it          |      0 |
+| Hooks allowed for one run, `codex exec`                       |      1 |
+| Resume of that session                                        |      1 |
+| Interactive session after "Trust all and continue"            |      1 |
+| The same session after `/clear`                               |      1 |
+| `codex exec` with the saved trust                             |      1 |
+| `codex exec` after an update of both plugins, no rule changed |      0 |
+| Subagent without the history of its parent                    |      1 |
+| Subagent with the history of its parent, the default of Codex |      2 |
+
+- The rule that both plugins hold arrived one time. The 9 KB rule arrived in
+  full. The note about resources held the absolute path of the installed
+  directory `rules`.
+- Context hooks arrived one time for each session start and prompt. Command
+  hooks received `UPSKILL_CLIENT=codex`.
+- The hook input has `session_id`, and `source` at a session start. At a
+  subagent start it has `agent_id` and no field about the inherited history.
+- The duplicate in a subagent with inherited history is a known limit. Without
+  the `subagent-start` hook, a subagent without that history would get no rule,
+  and Decision 5 accepts a token cost but not a lost rule.
+- Each case ran one time, except the counts for a main session, which several
+  runs repeated.
 
 ## Consequences
 
@@ -367,9 +401,9 @@ untrusted. No hook ran
 
 ## Not verified
 
-- The script on Codex: Codex listed its hooks, and none has run. On Claude Code
-  and on Copilot CLI, the implemented script ran at the start of a session and
-  of a subagent, and after a clear (see the two trials and
+- The Codex output with a hosted model. On Claude Code and on Copilot CLI, the
+  implemented script ran at the start of a session and of a subagent, and after
+  a clear (see the two trials and
   [technote T6](../technotes/t6-plugin-rules-smoke.md)).
 - A Claude Code model session with the plugins in the installed state. In T6 the
   model sessions loaded the installed directories with `--plugin-dir`, and the
@@ -380,24 +414,22 @@ untrusted. No hook ran
   of the marker, and no check of the marker directory. The implemented script
   has tests of these points that ran with `sh` and `dash`. The trial of the
   packed output did not examine the marker.
-- The fields of the hook input that the script reads, in Codex: the session
-  identifier, the source and the agent identifier. In Copilot CLI, the source
-  after a compaction.
+- In Copilot CLI, the source after a compaction.
 - Whether the limit of Claude Code counts the text or the whole output when the
   output is JSON, and whether it holds at the start of a subagent. The size
   trial measured plain text.
-- A size limit of hook text in Copilot CLI. In Codex, the documented limit and
-  the value 5,000 of `additionalContextLimit` are not measured.
+- A size limit of hook text in Copilot CLI. In Codex, a rule of 9 KB arrived in
+  full; the limit itself is not measured.
 - Whether a subagent of Copilot CLI receives the instruction files of the
   project. Decision 6 therefore does not apply there at the start of a subagent.
 - The project directory when the client starts in a subdirectory of the
   repository.
-- The note of Decision 8 on Codex. On Claude Code, the note in its implemented
-  form had one call, in which the model read a linked resource file (see the
-  trial of the packed output). In T6 the model read the resource file in both
-  clients. The execution of a resource script from the plugin directory is not
-  tried on any client.
-- A clear on Codex.
+- Whether a model on Codex reads a resource through the note of Decision 8. On
+  Claude Code, the note in its implemented form had one call, in which the model
+  read a linked resource file (see the trial of the packed output). In T6 the
+  model read the resource file in both clients. The execution of a resource
+  script from the plugin directory is not tried on any client.
+
 - Whether a client gives two events of the same kind and source with one session
   identifier in 10 seconds. In T6, one `/clear` gave a new session identifier in
   both clients; two `/clear` in 10 seconds were not tried.

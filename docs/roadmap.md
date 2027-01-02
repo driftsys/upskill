@@ -56,8 +56,9 @@ client receives a support level instead of passing release gates.
 
 The next work, in this order:
 
-1. **A trial with a model of the Codex output of `pack`** (stage 4). The output
-   is implemented as experimental.
+1. **A trial with a hosted model of the Codex output of `pack`** (stage 4). The
+   output is implemented as experimental, and a trial with a local stand-in for
+   the model passed.
 2. **A trial of the same output on Copilot CLI** (stage 4).
 3. **The rest of the Codex adapter** (stage 4).
 
@@ -261,8 +262,8 @@ read it and keeps its own output.
    ([AD-0049](https://github.com/driftsys/upskill/blob/main/docs/adr/0049-codex-project-rules-reader.md),
    Decision 7) and the rule hooks of
    [AD-0050](https://github.com/driftsys/upskill/blob/main/docs/adr/0050-plugin-rules-through-hooks.md).
-   `pack --codex` writes it, as experimental. Codex lists its parts; a trial
-   with a model and the smoke test are open.
+   `pack --codex` writes it, as experimental. A trial with a hosted model and
+   the smoke test are open.
 2. **Trial on Copilot CLI.** The same output replaces the present Copilot CLI
    output if skills, agents, hooks, MCP servers and LSP servers still work
    there. Agents, LSP servers and hooks are the main risks: the format does not

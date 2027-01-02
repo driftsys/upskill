@@ -135,20 +135,18 @@ author writes. For Codex, `add` has no native rule file to write.
 - How `doctor` can tell that the reader plugin is missing or not trusted. The
   trials read the hook state through `codex app-server`, an experimental
   interface.
-- Whether Codex asks for a new review when the plugin is updated with the same
-  hook bytes. It is likely: see
-  [the checks of 2027-01-02](#checks-of-the-plugin-layout-2027-01-02).
 - Fork and clear in the interactive CLI, and compaction with a hosted model.
 - The size limit of hook text. The Codex documentation gives a default of about
   2,500 tokens for `additionalContext`, and the setting
-  `additionalContextLimit`. No trial measured it.
+  `additionalContextLimit`. A rule of 9 KB arrived in full with the value 5,000.
 
 ## Checks of the plugin layout (2027-01-02)
 
 These checks used Codex CLI 0.179.0 on macOS with a disposable `HOME` and
 `CODEX_HOME`, and no model call. A first part used plugins written by hand, a
 second part the output of `pack --codex`. "Listed" means that Codex showed the
-part; no hook ran and no model used a part.
+part. The hooks ran in a later
+[trial](0050-plugin-rules-through-hooks.md#trial-of-the-codex-output-2027-01-02).
 
 - **Install.** Codex installed the packed plugin from the generated
   `.agents/plugins/marketplace.json`. With a second catalog in
@@ -157,8 +155,8 @@ part; no hook ran and no model used a part.
   `additionalContextLimit: 5000` was listed on the rule hooks and the context
   hooks. A `SessionEnd` timeout of 10 seconds became 3.
 - **Trust.** The `currentHash` of a hook changed after a change to a skill, to
-  `rule.sh` or to the manifest version. A plugin update therefore probably needs
-  a new trust. This was not tested with a trusted hook.
+  `rule.sh` or to the manifest version. The later trial confirmed that a plugin
+  update needs a new trust.
 - **Skills.** A skill with only `disable-model-invocation: true` was in the
   prompt. With `policy.allow_implicit_invocation: false` in `agents/openai.yaml`
   it was not.
