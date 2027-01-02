@@ -189,7 +189,7 @@ fn run_rule_command(f: &Fixture, command: &str, root_variable: &str, plugin: &Pa
         .stdin
         .take()
         .unwrap()
-        .write_all(br#"{"session_id":"s1","source":"startup"}"#);
+        .write_all(br#"{"session_id":"s1","source":"startup","agent_id":"a1"}"#);
     let output = child.wait_with_output().unwrap();
     assert_eq!(output.status.code(), Some(0), "{command}");
     assert_eq!(String::from_utf8(output.stderr).unwrap(), "", "{command}");
@@ -210,16 +210,23 @@ fn the_rule_command_prints_the_rule_also_when_the_project_holds_it() {
         .unwrap();
     }
     let hooks = f.json("demo-codex/hooks/hooks.json");
-    let command = hooks["hooks"]["SessionStart"][0]["hooks"][0]["command"]
-        .as_str()
-        .unwrap();
     let plugin = f.out.join("demo-codex");
-    let first = run_rule_command(&f, command, "PLUGIN_ROOT", &plugin);
-    assert_eq!(
-        serde_json::from_str::<serde_json::Value>(&first).unwrap(),
-        f.json("demo-codex/rules/naming.session-start.json")
-    );
-    assert_eq!(run_rule_command(&f, command, "PLUGIN_ROOT", &plugin), "");
+    for (key, event) in [
+        ("SessionStart", "session-start"),
+        ("SubagentStart", "subagent-start"),
+    ] {
+        let command = hooks["hooks"][key][0]["hooks"][0]["command"]
+            .as_str()
+            .unwrap();
+        let text = f.json(&format!("demo-codex/rules/naming.{event}.json"));
+        assert_eq!(text["hookSpecificOutput"]["hookEventName"], key);
+        let first = run_rule_command(&f, command, "PLUGIN_ROOT", &plugin);
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&first).unwrap(),
+            text
+        );
+        assert_eq!(run_rule_command(&f, command, "PLUGIN_ROOT", &plugin), "");
+    }
 }
 
 #[test]
@@ -255,12 +262,21 @@ fn hook_items_use_the_codex_matcher_and_the_plugin_root() {
             .join("hookdemo-codex/hooks/edit-checks/check.sh")
             .is_file()
     );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let script = f.out.join("hookdemo-codex/hooks/edit-checks/check.sh");
+        assert_ne!(
+            fs::metadata(script).unwrap().permissions().mode() & 0o111,
+            0
+        );
+    }
 }
 
 #[test]
 fn a_matcher_map_without_codex_skips_the_hook() {
     let f = Fixture::new();
-    f.codex("hookdemo").assert().success();
+    f.codex("hookdemo").assert().success().stderr("");
     assert!(
         f.json("hookdemo-codex/hooks/hooks.json")["hooks"]
             .get("PostToolUse")
@@ -395,6 +411,7 @@ fn an_author_policy_file_is_kept_or_refused() {
                 assert!(stderr.contains(expected), "{stderr}");
             }
             assert!(!f.out.exists());
+            f.pack(&["b", "--claude"]).assert().success();
         }
     }
 }
@@ -499,7 +516,7 @@ fn left_out_parts_are_named_also_with_quiet() {
 
 #[test]
 fn codex_refuses_a_bundle_name_outside_the_manifest_rule() {
-    for name in ["My_Bundle", "a--b", "a.", &"a".repeat(65)] {
+    for name in ["My_Bundle", "a--b", "a..b", "a.", ".a", &"a".repeat(65)] {
         let f = Fixture::new();
         f.bundle(name, "items: { skills: [alpha] }");
         for flags in [&["--codex"][..], &["--claude", "--codex"][..]] {
@@ -524,6 +541,11 @@ fn codex_refuses_a_bundle_name_outside_the_manifest_rule() {
                 .exists()
         );
         f.pack(&[name, "--claude"]).assert().success();
+    }
+    for name in ["a.b-1", "1a", "a", &"a".repeat(64)] {
+        let f = Fixture::new();
+        f.bundle(name, "items: { skills: [alpha] }");
+        f.codex(name).assert().success();
     }
 }
 
@@ -556,7 +578,12 @@ fn codex_refuses_an_mcp_server_that_sets_a_reserved_env_name() {
 fn a_bundle_with_only_agents_has_nothing_to_pack_for_codex() {
     let f = Fixture::new();
     f.bundle("b", "items: { agents: [helper] }");
-    f.codex("b").assert().code(2);
+    f.codex("b")
+        .assert()
+        .code(2)
+        .stderr(predicates::str::contains(
+            "1 agent is not in the plugin (helper)",
+        ));
     assert!(!f.out.exists());
 }
 
@@ -618,4 +645,227 @@ fn the_codex_catalog_is_merged() {
             .iter()
             .all(|entry| entry["name"] != "demo")
     );
+}
+
+#[test]
+fn codex_refuses_a_catalog_name_that_codex_does_not_accept() {
+    let message = "a Codex marketplace name must be nonempty and hold only ASCII letters, digits, '_' and '-'";
+    let mut f = Fixture::new();
+    f.out = f._tmp.path().join("plugins");
+    let root = f._tmp.path().to_path_buf();
+    let path = root.join(".agents/plugins/marketplace.json");
+    for name in ["my.market", "a b"] {
+        for flags in [&["--codex"][..], &["--claude", "--codex"][..]] {
+            f.pack(&["demo"])
+                .args(flags)
+                .arg("--catalog")
+                .arg(&root)
+                .args(["--catalog-name", name, "--catalog-owner", "o"])
+                .assert()
+                .code(1)
+                .stderr(predicates::str::contains(message))
+                .stderr(predicates::str::contains(name));
+            assert!(!f.out.exists());
+            assert!(!path.exists());
+            assert!(!root.join(".claude-plugin").exists());
+        }
+    }
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    for header in [
+        r#"{"name":"my.market","plugins":[]}"#,
+        r#"{"plugins":[]}"#,
+        r#"{"name":"","plugins":[]}"#,
+    ] {
+        fs::write(&path, header).unwrap();
+        f.codex("demo")
+            .arg("--catalog")
+            .arg(&root)
+            .assert()
+            .code(1)
+            .stderr(predicates::str::contains(message));
+        assert!(!f.out.exists());
+        assert_eq!(fs::read_to_string(&path).unwrap(), header);
+    }
+    fs::write(&path, r#"{"name":"My_Market-1","plugins":[]}"#).unwrap();
+    f.codex("demo")
+        .arg("--catalog")
+        .arg(&root)
+        .assert()
+        .success();
+    f.pack(&["demo", "--claude"])
+        .arg("--catalog")
+        .arg(&root)
+        .args(["--catalog-name", "my.market", "--catalog-owner", "o"])
+        .assert()
+        .success();
+}
+
+#[test]
+fn a_required_bundle_gives_its_parts_warnings_and_errors() {
+    let f = Fixture::new();
+    f.bundle(
+        "base",
+        r#"items: { skills: [alpha], agents: [helper] }
+lsps:
+  ra: { command: ra, extensions: { .rs: rust } }
+mcps:
+  abs: { local: { command: /usr/bin/x } }
+  shared: { local: { command: node } }
+  hosted: { remote: { type: http, url: "https://example.com/mcp", headers: { Authorization: "Bearer ${TOKEN}" } } }"#,
+    );
+    f.bundle(
+        "b",
+        "items: {}\nrequires: [{ name: base }]\nmcps:\n  own: { local: { command: node } }\n  shared: { local: { command: node } }",
+    );
+    let result = f.codex("b").assert().success();
+    let stderr = String::from_utf8_lossy(&result.get_output().stderr);
+    for expected in [
+        "1 agent is not in the plugin (helper)",
+        "1 LSP server is not in the plugin (ra)",
+        "Codex ignores it (abs)",
+        "does not replace (hosted)",
+        "does not list (hosted)",
+    ] {
+        assert!(stderr.contains(expected), "{expected}: {stderr}");
+    }
+    let servers = f.json("b-codex/mcp.json");
+    let names: Vec<_> = servers["mcpServers"].as_object().unwrap().keys().collect();
+    assert_eq!(names, ["abs", "hosted", "own", "shared"]);
+
+    f.bundle(
+        "other",
+        "items: {}\nrequires: [{ name: base }]\nmcps:\n  shared: { local: { command: deno } }",
+    );
+    f.codex("other")
+        .assert()
+        .code(1)
+        .stderr(predicates::str::contains("MCP server `shared` is declared with different content by the bundles `base` and `other`"));
+    f.bundle(
+        "base",
+        "items: { skills: [alpha] }\nmcps:\n  s: { local: { command: node, env: { PLUGIN_ROOT: /x } } }",
+    );
+    f.codex("b")
+        .arg("--force")
+        .assert()
+        .code(1)
+        .stderr(predicates::str::contains(
+            "MCP server `s` sets `PLUGIN_ROOT` in `env`",
+        ));
+    f.item("user-only", "SKILL.md", "disable-model-invocation: true");
+    f.policy("user-only", "interface: {}\n");
+    f.bundle("base", "items: { skills: [user-only] }");
+    f.codex("b")
+        .arg("--force")
+        .assert()
+        .code(1)
+        .stderr(predicates::str::contains("skill `user-only`"));
+}
+
+#[test]
+fn a_codex_skill_has_no_fields_of_another_client() {
+    let f = Fixture::new();
+    f.item(
+        "s",
+        "SKILL.md",
+        "claude: { model: opus }\ncopilot: { model: gpt }\nopencode: { model: x }",
+    );
+    f.bundle("b", "items: { skills: [s] }");
+    f.codex("b").assert().success();
+    assert_eq!(
+        fs::read_to_string(f.out.join("b-codex/skills/s/SKILL.md")).unwrap(),
+        "---\nname: s\ndescription: Test item\n---\n\nText.\n"
+    );
+}
+
+#[test]
+fn rule_and_skill_resources_are_copied_with_their_modes() {
+    let f = Fixture::new();
+    f.item("r", "RULE.md", "license: MIT");
+    f.item("s", "SKILL.md", "license: MIT");
+    for item in ["r", "s"] {
+        let path = f.registry.join("items").join(item).join("check.sh");
+        fs::write(&path, "exit 0\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+    f.bundle("b", "items: { rules: [r], skills: [s] }");
+    f.codex("b").assert().success();
+    for path in ["b-codex/rules/r/check.sh", "b-codex/skills/s/check.sh"] {
+        let path = f.out.join(path);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "exit 0\n");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_ne!(
+                fs::metadata(&path).unwrap().permissions().mode() & 0o111,
+                0,
+                "{}",
+                path.display()
+            );
+        }
+    }
+    let text = f.json("b-codex/rules/r.session-start.json");
+    let text = text["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .unwrap();
+    assert!(text.ends_with("in its subdirectory `r`."), "{text}");
+}
+
+#[test]
+fn a_codex_rule_above_the_size_limit_is_refused() {
+    let f = Fixture::new();
+    f.item("long", "RULE.md", "license: MIT");
+    let path = f.registry.join("items/long/RULE.md");
+    let mut raw = fs::read_to_string(&path).unwrap();
+    raw.push_str(&"word ".repeat(2000));
+    fs::write(&path, raw).unwrap();
+    f.bundle("b", "items: { rules: [long] }");
+    f.codex("b")
+        .assert()
+        .code(1)
+        .stderr(predicates::str::contains("the limit is 10000 bytes"));
+    assert!(!f.out.exists());
+}
+
+#[test]
+fn every_context_hook_has_the_codex_limit() {
+    let f = Fixture::new();
+    f.item(
+        "ctx",
+        "HOOK.md",
+        "events: { prompt-submit: , post-tool: , subagent-start: }",
+    );
+    f.bundle("b", "items: { hooks: [ctx] }");
+    f.codex("b").assert().success();
+    let hooks = f.json("b-codex/hooks/hooks.json");
+    for event in ["UserPromptSubmit", "PostToolUse", "SubagentStart"] {
+        assert_eq!(
+            hooks["hooks"][event][0]["hooks"][0]["additionalContextLimit"], 5000,
+            "{event}"
+        );
+    }
+}
+
+#[test]
+fn different_lsp_declarations_fail_only_with_another_client() {
+    let f = Fixture::new();
+    f.bundle(
+        "base",
+        "items: { skills: [alpha] }\nlsps:\n  ra: { command: one, extensions: { .rs: rust } }",
+    );
+    f.bundle(
+        "b",
+        "items: {}\nrequires: [{ name: base }]\nlsps:\n  ra: { command: two, extensions: { .rs: rust } }",
+    );
+    f.pack(&["b", "--claude", "--codex"])
+        .assert()
+        .code(1)
+        .stderr(predicates::str::contains(
+            "LSP server `ra` is declared with different content",
+        ));
+    assert!(!f.out.exists());
+    f.codex("b").assert().success();
 }

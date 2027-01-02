@@ -148,6 +148,17 @@ impl Catalog {
                 fields.insert("owner".into(), json!({"name": owner}));
                 fields
             };
+            if client == PackClient::Codex {
+                let name = fields.get("name").and_then(Value::as_str).unwrap_or("");
+                anyhow::ensure!(
+                    !name.is_empty()
+                        && name
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b)),
+                    "{}: the name `{name}` is not valid: a Codex marketplace name must be nonempty and hold only ASCII letters, digits, '_' and '-'",
+                    path.display()
+                );
+            }
             let mut entries = Vec::new();
             if let Some(value) = fields.remove("plugins") {
                 let Value::Array(plugins) = value else {
@@ -349,6 +360,10 @@ mod tests {
         assert_eq!(
             marketplace_path(PackClient::Copilot),
             ".github/plugin/marketplace.json"
+        );
+        assert_eq!(
+            marketplace_path(PackClient::Codex),
+            ".agents/plugins/marketplace.json"
         );
     }
 

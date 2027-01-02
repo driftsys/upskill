@@ -153,9 +153,9 @@ writes.
    `add`, in which a link to a resource starts with `<name>/`, so the linked
    path is correct from that directory.
 9. **Rules with a path scope.** `pack` writes nothing for a rule with
-   `scope.paths`. It counts these rules on stderr and names `upskill add`.
-   AD-0046, Decision 13, still decides the case of a bundle with nothing to
-   pack.
+   `scope.paths`. It counts these rules on stderr and names `upskill add`,
+   except for Codex, which `add` does not support. AD-0046, Decision 13, still
+   decides the case of a bundle with nothing to pack.
 10. **No `init`.** `pack` no longer writes the `init` skill, and the `--source`
     option of `pack` is removed, because only the text of `init` used it. A
     plugin with rules needs no step in the repository and no `upskill` binary.
@@ -176,9 +176,8 @@ writes.
 15. **Status.** Plugin rules are experimental until a smoke test passes in each
     client with a hosted marketplace: two installed plugins that share a rule, a
     subagent, a clear where the client has one, a rule with a resource, and a
-    rule that the project also holds. The Codex part waits for the Codex output
-    of `pack` (AD-0049, Decision 7). The smoke test passed on 2027-01-01 in
-    Claude Code 2.1.358 and Copilot CLI 1.0.129
+    rule that the project also holds. The smoke test on Codex is open. The smoke
+    test passed on 2027-01-01 in Claude Code 2.1.358 and Copilot CLI 1.0.129
     ([technote T6](../technotes/t6-plugin-rules-smoke.md)), so plugin rules are
     no longer experimental in these two clients. On Claude Code this accepts two
     checks together: the hook output of the installed plugins at the start of a
@@ -331,7 +330,8 @@ decisions to a review by the model Fable on 2027-01-02.
   the list of clients of `add`, `update` and the config files, and its files use
   the layout of the Claude Code output.
 - A bundle name outside the name rule of the Agent Plugins manifest schema fails
-  the whole run, also with another client flag.
+  the whole run, also with another client flag. The same holds for a marketplace
+  name that Codex refuses.
 - A skill that only the user calls, with an `agents/openai.yaml` of the author
   that lacks the policy, is an error and not a change of the author's file.
 - An MCP server that Codex ignores stays in `mcp.json` with a warning, so that a
@@ -341,6 +341,9 @@ decisions to a review by the model Fable on 2027-01-02.
 - A matcher map without the key `codex` gives no warning, as a map without the
   key of another client does.
 - No bundle key is added for third-party plugins of Codex.
+- These points of earlier records do not hold for Codex: the file name
+  `.mcp.json` and the LSP servers in each output (AD-0046, Decisions 9 to 11),
+  and the agents in each output (AD-0044, Decision 1).
 
 ## Trial of the Codex output (2027-01-02)
 
@@ -459,7 +462,8 @@ are copies of each rule in one request.
 - The rule after a compaction with no new delivery. In every trial the hook ran
   again.
 - What a user sees in an interactive session. Every trial used prompt mode,
-  except the clear on Copilot CLI in T6, which a script controlled.
+  except the clear on Copilot CLI in T6 and the trust and clear steps on Codex,
+  which a script controlled.
 - The start of a subagent with the reader of AD-0049.
 - The samples are small: 3 runs for each cell, one session for each long
   session, and one run for each case of the trial of the packed output, of the

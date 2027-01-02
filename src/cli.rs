@@ -80,8 +80,9 @@ pub enum Commands {
     /// Build bundles as client plugin directories.
     ///
     /// Author command: reads the source registry in the current directory and builds
-    /// Claude Code and Copilot CLI plugin directories.
-    /// Without a client flag, writes both directories. Codex requires `--codex`.
+    /// Claude Code, Copilot CLI and Codex plugin directories.
+    /// Without a client flag, writes the Claude Code and Copilot CLI directories.
+    /// Codex requires `--codex`.
     /// A `requires` entry with a `source` is fetched from that source.
     #[command(display_order = 13)]
     Pack(PackArgs),

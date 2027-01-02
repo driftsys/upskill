@@ -1409,9 +1409,9 @@ Durable successors: [AD-0050](../adr/0050-plugin-rules-through-hooks.md);
 [command guide](../book/commands.md#upskill-pack-bundle---out-dir); the
 [recipe](../book/recipes.md#publish-a-bundle-as-client-plugins).
 
-Not implemented, as AD-0050 states: the Codex output of `pack`, the reader of
-[AD-0049](../adr/0049-codex-project-rules-reader.md) and the smoke test of
-Decision 15.
+Not implemented by #768: the Codex output of `pack` (see the next entry), the
+reader of [AD-0049](../adr/0049-codex-project-rules-reader.md) and the smoke
+test of Decision 15.
 
 ## Codex output of `pack`
 
@@ -1429,8 +1429,8 @@ which ran later.
 
 Implementation commits on branch `feat/pack-codex`: `4ea52e4` and `e111e9c`
 (code), `d1152b8` and `dd0ce21` (documentation). Completion evidence: the tests
-passed on the branch (2,606 tests). These are local commits, not a claim of a PR
-merge.
+passed on the branch. Pull request:
+[#786](https://github.com/driftsys/upskill/pull/786).
 
 Durable successors: [AD-0049](../adr/0049-codex-project-rules-reader.md),
 Decision 7 and its

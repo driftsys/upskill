@@ -1609,14 +1609,16 @@ line is a usage error (exit code 2).
 With `--catalog <root>`, `pack` writes the marketplace files
 `<root>/.claude-plugin/marketplace.json` for Claude Code and
 `<root>/.github/plugin/marketplace.json` for Copilot CLI, one file for each
-selected client. An excluded client's file is not read or changed. `--out` must
-equal `<root>` or be below it, else exit code 2. Both paths are made absolute
-and normalized by removing `.` and `..` components without following symbolic
-links, so a `..` after a symbolic link names the parent of the link. The plugin
-directories are written to the normalized `--out`, the same path that `source`
-is computed from, so the plugin directories and the marketplace files are always
-in one tree. The `Wrote` line of a plugin directory then prints that normalized
-absolute path, also when `--out` is relative.
+selected client. The file for Codex is in
+[Codex output](#codex-output-experimental). An excluded client's file is not
+read or changed. `--out` must equal `<root>` or be below it, else exit code 2.
+Both paths are made absolute and normalized by removing `.` and `..` components
+without following symbolic links, so a `..` after a symbolic link names the
+parent of the link. The plugin directories are written to the normalized
+`--out`, the same path that `source` is computed from, so the plugin directories
+and the marketplace files are always in one tree. The `Wrote` line of a plugin
+directory then prints that normalized absolute path, also when `--out` is
+relative.
 
 Each packed entry holds `name` (the bundle name), `source` (the path from the
 catalog root to the plugin directory, prefixed with `./`, with `/` separators)
@@ -1707,8 +1709,13 @@ test are open.
   again, also when no rule changed.
 - **Name.** The bundle name must have 1 to 64 characters of `a-z`, `0-9`, `.`
   and `-`, start and end with a letter or digit, and not contain `--` or `..`.
-  Another name fails the whole run with exit code 1 and writes nothing, also
-  with `--all` or with another client flag.
+  Another name fails the whole run and writes nothing, also with `--all` or with
+  another client flag. The exit code is 1, or 2 when the general name rule
+  already refuses a name of the command line.
+- **Catalog name.** The `name` of the marketplace file must be nonempty and hold
+  only ASCII letters, digits, `_` and `-`, because Codex refuses another name.
+  This applies to `--catalog-name` and to an existing file. Another name fails
+  the whole run with exit code 1 and writes nothing.
 - **Manifest.** It has `$schema`, and `extensions.com.openai.hooks` when the
   output has a hook file.
 - **User-only skills.** Codex ignores `disable-model-invocation: true`. `pack`
@@ -1734,12 +1741,14 @@ test are open.
   (from `http`) and `sse`. A server that sets `PLUGIN_ROOT` or `PLUGIN_DATA` in
   `env` fails the run with exit code 1, because the format reserves these names.
 
-`pack` prints one warning for each bundle and kind of part that is left out or
-that Codex does not fully use, also with `--quiet`. The warning about rules with
-a path scope does not name `upskill add`, which has no Codex client. With
-`--codex` alone, different LSP declarations of one name are not an error,
-because the output has no LSP file. For MCP servers, which stay in `mcp.json`,
-there are three warnings:
+`pack` prints one warning for each bundle and each of these kinds, also with
+`--quiet`: agents, LSP servers, rules with a path scope, and MCP servers that
+Codex does not fully use. It prints none for third-party plugins, and none for a
+hook whose matcher map has no key `codex`. The warning about rules with a path
+scope does not name `upskill add`, which has no Codex client. With `--codex`
+alone, different LSP declarations of one name are not an error, because the
+output has no LSP file. For MCP servers, which stay in `mcp.json`, there are
+three warnings:
 
 - Codex ignores a server with the type `sse`, and a local server whose command
   holds `/` or `\` and does not start with `./`.

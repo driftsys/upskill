@@ -424,13 +424,15 @@ agent makes correct workflow decisions in both cases.
 
 ## Bundle plugin output and project rules
 
-`upskill pack <bundle>... --out <dir>` builds Claude Code and Copilot CLI plugin
-directories from the current registry. Several bundle names can be given in one
-run; `--all` builds every bundle of the registry. With no client flag it writes
-both; `--claude`, `--copilot` and `--codex` select clients. It reads no lockfile
-and does not install or publish the output. With `--catalog <root>`, it writes
-`.claude-plugin/marketplace.json` and `.github/plugin/marketplace.json` below
-that root for the selected clients. A non-empty client directory needs
+`upskill pack <bundle>... --out <dir>` builds Claude Code, Copilot CLI and Codex
+plugin directories from the current registry. Several bundle names can be given
+in one run; `--all` builds every bundle of the registry. With no client flag it
+writes the Claude Code and Copilot CLI outputs; `--claude`, `--copilot` and
+`--codex` select clients. The next paragraphs describe the outputs for Claude
+Code and Copilot CLI; the Codex output is described after them. It reads no
+lockfile and does not install or publish the output. With `--catalog <root>`, it
+writes `.claude-plugin/marketplace.json` and `.github/plugin/marketplace.json`
+below that root for the selected clients. A non-empty client directory needs
 `--force`, which replaces it; the new content is written in full before any
 client directory changes. A smoke test with a hosted git marketplace passed in
 both clients on 2026-11-28, before `pack` wrote rules as hooks.
@@ -457,13 +459,15 @@ install it with `upskill add`. `pack` refuses a rule whose hook output is above
 10,000 bytes: shorten the rule or divide it.
 
 `--codex` writes an experimental Codex plugin, and with `--catalog` the file
-`.agents/plugins/marketplace.json`. Only this flag selects it. No hosted model
-has used this output in a trial. The user must trust the hooks in Codex; before
-that, the rules are absent and `codex exec` prints no message about it. After
-each plugin update the user must trust them again. Agents, LSP servers and rules
-with a path scope are not in the plugin. `pack` names them, and the MCP servers
-that Codex ignores or does not fully use, in warnings. In a `HOOK.md`, a matcher
-map without the key `codex` gives no Codex hook and no warning.
+`.agents/plugins/marketplace.json`. Its MCP file is `mcp.json`. Its rule hook
+prints the rule also when `upskill add` wrote a rule file with the same name.
+Only this flag selects it. No hosted model has used this output in a trial. The
+user must trust the hooks in Codex; before that, the rules are absent and
+`codex exec` prints no message about it. After each plugin update the user must
+trust them again. Agents, LSP servers and rules with a path scope are not in the
+plugin. `pack` names them, and the MCP servers that Codex ignores or does not
+fully use, in warnings. In a `HOOK.md`, a matcher map without the key `codex`
+gives no Codex hook and no warning.
 
 To install only the rules of a bundle in a repository, use
 `add <source> <bundle> --kind rule --project`. `add --kind` is repeatable for

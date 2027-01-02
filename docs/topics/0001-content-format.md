@@ -1002,7 +1002,7 @@ Codex output never has one; `pack` names the servers in a warning.
 
 Equal declarations of one server name in the bundle closure produce one entry.
 If their `command`, `args`, `env` or `extensions` differ, `pack` fails with exit
-code 1 before writing output:
+code 1 before writing output, except when Codex is the only selected client:
 
 ```text
 LSP server `<name>` is declared with different content by the bundles `<first>` and `<second>`
