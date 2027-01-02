@@ -45,7 +45,8 @@ manifest, hook, MCP and catalog forms inside `src/pack.rs`, `src/pack/` and
 4. **Plugin name.** The manifest schema allows 1 to 64 characters of `a-z`,
    `0-9`, `.` and `-`, with a letter or digit at each end and without `--` or
    `..`. `pack` accepts more in a bundle name, so the Codex output refuses a
-   name outside this rule.
+   name outside this rule. The error stops the whole run, also with `--all` or
+   with another client flag.
 5. **Scoped rules.** The warning for Codex has no advice to use `upskill add`,
    because `add` has no Codex client.
 6. **Matcher defaults.** `^(startup|clear|compact)$` applies to the rule hooks
@@ -54,12 +55,21 @@ manifest, hook, MCP and catalog forms inside `src/pack.rs`, `src/pack/` and
    call, show more losses than the absolute path of the design. Codex lists no
    `sse` server, and no server whose command holds `/` or `\` and does not start
    with `./`. In `args` and `env` it replaces `${PLUGIN_ROOT}` and
-   `${PLUGIN_DATA}`, and no other `${...}`. `url` and most headers keep the
-   text, and an `Authorization` header with a variable is dropped. `pack`
-   therefore gives two warnings: servers that Codex ignores, and servers with a
-   variable that Codex does not replace. The servers stay in `mcp.json`.
+   `${PLUGIN_DATA}`, and no other `${...}`; `url` and headers keep the text. It
+   lists no `Authorization` header, also not one with a literal value. `pack`
+   therefore gives three warnings: servers that Codex ignores, servers with a
+   variable that Codex does not replace, and servers with an `Authorization`
+   header. The servers stay in `mcp.json`, so that a later Codex release needs
+   no new pack.
 8. **Event names.** In the same checks Codex listed all ten events of the Claude
-   Code form, and reduced a `SessionEnd` timeout to 3 seconds.
+   Code form, and reduced a `SessionEnd` timeout of 10 seconds to 3. No hook
+   ran.
+9. **A matcher map without `codex`** gives no Codex hook and no warning, as the
+   design says. The documentation states it.
+
+The maintainer delegated the design decisions to a review by Fable on
+2027-01-02. It confirmed the points above and decided the scope of the name
+error (point 4), point 9, and that ignored servers stay in `mcp.json`.
 
 ## Review Focus
 
@@ -235,10 +245,11 @@ manifest, hook, MCP and catalog forms inside `src/pack.rs`, `src/pack/` and
 **Interfaces:**
 
 - Consumes: `PackClient::Codex` and the fixture of Task 1.
-- Produces: four fields of `PluginDir`, filled for Codex and empty for the other
+- Produces: five fields of `PluginDir`, filled for Codex and empty for the other
   clients, each sorted by name: `agents: Vec<String>`,
   `lsp_servers: Vec<String>`, `ignored_mcp_servers: Vec<String>`,
-  `mcp_servers_with_variables: Vec<String>`.
+  `mcp_servers_with_variables: Vec<String>`,
+  `mcp_servers_with_authorization: Vec<String>`.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -277,14 +288,17 @@ manifest, hook, MCP and catalog forms inside `src/pack.rs`, `src/pack/` and
     warning: bundle `b` for Codex: 1 LSP server is not in the plugin (ra)
     warning: bundle `b` for Codex: 1 MCP server is in the plugin, but Codex ignores it (abs): use a command on PATH or a path that starts with `./`, and not the transport `sse`
     warning: bundle `b` for Codex: 1 MCP server holds a `${...}` variable that Codex does not replace (hosted)
+    warning: bundle `b` for Codex: 1 MCP server holds an `Authorization` header that Codex does not list (hosted)
     ```
 
     With two of each, the names are joined with `, `, and the texts are
     `2 rules with a path scope are`, `2 agents are`, `2 LSP servers are`,
     `2 MCP servers are in the plugin, but Codex ignores them` and
-    `2 MCP servers hold a`. The servers stay in `mcp.json`. An agent with
-    `audience: [claude]` is not named. `--claude --copilot` gives no warning
-    about agents, LSP servers or MCP servers.
+    `2 MCP servers hold` for the last two. The header name is matched without
+    case, and a literal value also gives the warning. The servers stay in
+    `mcp.json`. An agent with `audience: [claude]` is not named.
+    `--claude --copilot` gives no warning about agents, LSP servers or MCP
+    servers.
   - `codex_ignores_sse_and_most_command_paths` (unit test in `src/pack.rs`):
     ignored are the transport `sse` and the commands `/usr/bin/x`, `C:\x.exe`,
     `bin/x`, `~/x` and `${PLUGIN_ROOT}/x`; not ignored are `node`, `./x` and the
@@ -297,6 +311,9 @@ manifest, hook, MCP and catalog forms inside `src/pack.rs`, `src/pack/` and
     `a--b`, `a.` and a name of 65 characters give exit code 1 and no output with
     `--codex`, and success with `--claude`. Stderr contains the name and
     `a Codex plugin name must have 1 to 64 lowercase ASCII letters, digits, '.' and '-', start and end with a letter or digit, and not contain '--' or '..'`.
+    With `--claude --codex`, and with `--all --codex` and `--catalog` in a
+    registry that holds one such bundle, the exit code is also 1, and no
+    directory and no marketplace file is written.
   - `a_bundle_with_only_agents_has_nothing_to_pack_for_codex`: exit code 2 and
     no output for `--codex`.
   - `third_party_plugins_give_no_skill_for_codex`: `demo-codex` has no
@@ -342,9 +359,10 @@ manifest, hook, MCP and catalog forms inside `src/pack.rs`, `src/pack/` and
   server of each type, with `--catalog`. With a temporary `HOME` and
   `CODEX_HOME`, run `codex plugin marketplace add`, `codex plugin add`,
   `codex mcp list`, `codex debug prompt-input` and `hooks/list` of
-  `codex app-server`. No model call. Expected: every hook is listed as
-  untrusted, the user-only skill is absent from the prompt, and each server is
-  listed.
+  `codex app-server`. No model call. Expected: every hook is listed as untrusted
+  with its `additionalContextLimit`, the user-only skill is absent from the
+  prompt, the `stdio` server on PATH and the `streamable-http` server are
+  listed, and the `sse` server is absent.
 
 - [ ] **Step 2: Answer the open free checks of the design**: a header and an
       `env` value with a variable that is set, and a stdio server with
@@ -357,7 +375,11 @@ manifest, hook, MCP and catalog forms inside `src/pack.rs`, `src/pack/` and
       experimental and that the paid trial is open; that the rules are absent
       until the user trusts the hooks; that an update probably needs a new
       trust; that `codex exec` prints no message about it; and what is left out.
-      Record the facts of the probe and of Steps 1 and 2 in AD-0049 and AD-0050.
+      State also that a matcher map without `codex` gives no Codex hook, that no
+      hook event has run in a trial, that Codex reduces a `session-end` timeout
+      to 3 seconds, and that it is not known whether Codex sends an
+      `Authorization` header that it does not list. Record the facts of the
+      probe and of Steps 1 and 2 in AD-0049 and AD-0050.
 
 - [ ] **Step 5: Run** `just fmt`, `just verify`, `just sanity`,
       `just msrv-check` and `just book`. Expected: all pass.
